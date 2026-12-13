@@ -4,6 +4,25 @@ All notable changes to KrakenHashes, newest release first. This file tracks tagg
 releases; the complete per-tag history is available on the [GitHub Releases page](https://github.com/ZerkerEOD/krakenhashes/releases).
 Patch releases are rolled into their minor version's section.
 
+## 3.3.0 - 2026-12-13
+
+John the Ripper (jumbo) joins hashcat as a cracking engine. You pick the engine per attack, on a custom job, a preset, or a workflow step, and a single hashlist can be worked by hashcat jobs and John jobs at the same time. Cracked hashes are removed from the hashlist as they are found, so the two engines work through the remaining uncracked hashes rather than repeating each other. hashcat stays the default and its behaviour is unchanged.
+
+### What's new
+
+- John the Ripper engine. Run John for the hash types it supports, including types hashcat cannot crack. John runs wordlist (with or without John-format rules) and mask attacks this release. Combinator, hybrid and association attacks, along with loopback, wordlist filtering, multiple or compressed wordlists, and mask increment, stay hashcat only and are hidden when John is selected.
+- Loading John. Upload a John jumbo binary from the Binaries menu, the same way you add a hashcat binary. Once a John binary is registered, John appears as an engine option on jobs, presets and workflow steps.
+- Capability-aware scheduling. Agents report their John build's version and the formats it supports. The scheduler only sends a John job to an agent whose build supports the hash type's John format and meets any per-type minimum John version, and it still dispatches to agents that have not reported yet so a rollout does not stall jobs.
+- Distributed like hashcat. John jobs tile across your agents using interleaved node ranges. A John chunk is atomic: if it is stopped or interrupted it reopens whole rather than resuming mid-chunk, and the scheduler reserves the final node so a John job always reaches 100%.
+- John-format rules. A John job uses John-type rule files and a hashcat job uses hashcat-type rules; the rule picker filters to the matching library automatically.
+- Compute preference. A John job carries an Auto, CPU, or OpenCL preference. Every value runs on CPU this release; John's OpenCL path is not wired yet, and the setting is stored for forward compatibility.
+
+### Upgrade notes
+
+Seven additive schema migrations run automatically on startup and are reversible: engine columns on preset jobs, job executions and benchmarks (existing rows default to hashcat); John capability columns on agents; John format and version columns on hash types; and the validated John hash-type mappings. Existing hashcat presets, jobs and workflows keep working and are recorded as the hashcat engine. Back up your database before upgrading, as always.
+
+John has been in the works and running through testing for a couple of weeks ahead of this release. It has passed every end-to-end test I have, but those only cover the cases I thought to check and I am sure I missed some, so expect bugs: please report anything you hit while this bakes on dev, before I tag the next release. In the meantime I am picking the issue backlog back up and reviewing the pull request already in the queue.
+
 ## 3.2.0 - 2026-11-16
 
 A maintenance release on top of 3.1.0, resolving a batch of operator-reported issues. All components are aligned at 3.2.0.
