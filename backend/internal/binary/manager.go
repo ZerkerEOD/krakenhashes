@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/md5"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -21,6 +22,19 @@ const (
 	maxDownloadAttempts = 3
 	retryDelay          = 5 * time.Second
 )
+
+// ErrNotServerExecutable is returned by ExtractBinary and GetLocalBinaryPath
+// for a binary the backend never executes. Only hashcat runs on the server
+// (keyspace pre-flight, increment layer sizing); John archives are only
+// stored and served to agents, so they are never extracted server-side and
+// have no local executable path. Check with errors.Is.
+var ErrNotServerExecutable = errors.New("binary type is not executed on the server")
+
+// isServerExecutable reports whether the backend extracts and runs binaries
+// of this type. Only hashcat.
+func isServerExecutable(t BinaryType) bool {
+	return t == BinaryTypeHashcat
+}
 
 // manager implements the Manager interface
 type manager struct {
@@ -136,8 +150,13 @@ func (m *manager) AddVersion(ctx context.Context, version *BinaryVersion) error 
 		return fmt.Errorf("failed to verify binary integrity: %w", err)
 	}
 
-	// Extract the binary for server-side use
-	if err := m.ExtractBinary(ctx, version.ID); err != nil {
+	// Extract the binary for server-side use. Only hashcat runs on the
+	// server; a John archive is stored and served to agents but never
+	// extracted here (that would only log a misleading "hashcat binary not
+	// found" warning).
+	if !isServerExecutable(version.BinaryType) {
+		debug.Info("Skipping server-side extraction for %s binary version %d (not executed on the server)", version.BinaryType, version.ID)
+	} else if err := m.ExtractBinary(ctx, version.ID); err != nil {
 		debug.Warning("Failed to extract binary version %d: %v", version.ID, err)
 		// Don't fail the entire operation if extraction fails
 		// It can be extracted on-demand when needed
@@ -202,8 +221,13 @@ func (m *manager) AddVersionFromUpload(ctx context.Context, version *BinaryVersi
 		return fmt.Errorf("failed to update version record: %w", err)
 	}
 
-	// Extract the binary for server-side use
-	if err := m.ExtractBinary(ctx, version.ID); err != nil {
+	// Extract the binary for server-side use. Only hashcat runs on the
+	// server; a John archive is stored and served to agents but never
+	// extracted here (that would only log a misleading "hashcat binary not
+	// found" warning).
+	if !isServerExecutable(version.BinaryType) {
+		debug.Info("Skipping server-side extraction for %s binary version %d (not executed on the server)", version.BinaryType, version.ID)
+	} else if err := m.ExtractBinary(ctx, version.ID); err != nil {
 		debug.Warning("Failed to extract binary version %d: %v", version.ID, err)
 		// Don't fail the entire operation if extraction fails
 		// It can be extracted on-demand when needed
@@ -507,6 +531,11 @@ func (m *manager) GetDefault(ctx context.Context, binaryType BinaryType) (*Binar
 	return m.store.GetDefault(ctx, binaryType)
 }
 
+// CountActiveBinaries implements Manager.CountActiveBinaries
+func (m *manager) CountActiveBinaries(ctx context.Context, binaryType BinaryType) (int, error) {
+	return m.store.CountActiveBinaries(ctx, binaryType)
+}
+
 // getBinaryPath returns the full path for a binary version
 func (m *manager) getBinaryPath(version *BinaryVersion) string {
 	path := filepath.Join(m.config.DataDir, fmt.Sprintf("%d", version.ID), version.FileName)
@@ -521,6 +550,12 @@ func (m *manager) ExtractBinary(ctx context.Context, id int64) error {
 	version, err := m.store.GetVersion(ctx, id)
 	if err != nil {
 		return fmt.Errorf("failed to get version: %w", err)
+	}
+
+	// Only hashcat is extracted server-side; never look for a hashcat
+	// executable inside another engine's archive.
+	if !isServerExecutable(version.BinaryType) {
+		return fmt.Errorf("%w: binary version %d is type %q", ErrNotServerExecutable, id, version.BinaryType)
 	}
 
 	// Check if already extracted
@@ -582,6 +617,13 @@ func (m *manager) GetLocalBinaryPath(ctx context.Context, id int64) (string, err
 	version, err := m.store.GetVersion(ctx, id)
 	if err != nil {
 		return "", fmt.Errorf("failed to get version: %w", err)
+	}
+
+	// Only hashcat has a server-side executable. Callers are all hashcat
+	// paths (keyspace pre-flight, increment layers) and resolve hashcat-only
+	// binary ids, so this is a backstop, not a normal outcome.
+	if !isServerExecutable(version.BinaryType) {
+		return "", fmt.Errorf("%w: binary version %d is type %q", ErrNotServerExecutable, id, version.BinaryType)
 	}
 
 	// Get the local directory

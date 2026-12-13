@@ -16,6 +16,7 @@ package scheduler
 import (
 	"context"
 
+	"github.com/ZerkerEOD/krakenhashes/backend/internal/models"
 	"github.com/google/uuid"
 )
 
@@ -100,6 +101,12 @@ type UnitInfo struct {
 
 	BinaryVersion string
 
+	// Engine is the PARENT JOB's cracking engine (job_executions.engine),
+	// populated by buildUnitInfos. Empty means hashcat (tests that build
+	// synthetic units leave it unset). Read by BenchmarkScopeFor to pick the
+	// benchmark scope of (agent, unit) pairs.
+	Engine models.BinaryType
+
 	// ActiveAgentCount is the count of currently-assigned-or-running
 	// tasks across ALL units of the same parent job — not just this
 	// unit. The allocator subtracts it from MaxAgents to compute
@@ -155,9 +162,14 @@ type UnitInfo struct {
 
 // AgentInfo is what the allocator needs to know about an agent.
 type AgentInfo struct {
-	ID             int
-	BinaryVersion  string
-	BenchmarkSpeed int64 // hashes/sec, from agent_benchmarks cache
+	ID int
+	// BinaryVersion is the agent's hashcat version pattern
+	// (agents.binary_version); JohnBinaryVersion is its John pattern
+	// (agents.john_binary_version). Compatibility with a unit compares the
+	// pattern for the UNIT'S engine (AgentPatternForEngine).
+	BinaryVersion     string
+	JohnBinaryVersion string
+	BenchmarkSpeed    int64 // hashes/sec, from agent_benchmarks cache
 
 	// IsCloud marks an ephemeral rented agent.
 	//
@@ -196,6 +208,21 @@ type AgentInfo struct {
 	HeldFiles map[string]bool
 }
 
+// AgentPatternForEngine returns the agent's binary version pattern for the
+// given engine: the hashcat pattern for hashcat (an empty engine means
+// hashcat), the John pattern for John. Any other value returns ok=false so
+// callers can refuse it (treat as incompatible).
+func AgentPatternForEngine(hashcatPattern, johnPattern string, engine models.BinaryType) (pattern string, ok bool) {
+	switch models.NormalizeEngine(engine) {
+	case models.BinaryTypeHashcat:
+		return hashcatPattern, true
+	case models.BinaryTypeJohn:
+		return johnPattern, true
+	default:
+		return "", false
+	}
+}
+
 // Allocation is one (unit, agent) pair the allocator decided on for this
 // scheduling cycle. The dispatcher consumes the list and inserts the
 // corresponding intervals + tasks.
@@ -220,13 +247,17 @@ type CloudAgentLocks interface {
 	LoadAgentJobLocks(ctx context.Context) (map[int]uuid.UUID, error)
 }
 
-// BinaryResolver picks the hashcat binary version ID to use for a given
+// BinaryResolver picks the binary version ID to use for a given
 // (agent, job_execution) pair. Production implementation is
 // services.JobExecutionService.DetermineBinaryForTask, which walks the
 // agent + job binary-version patterns through the version resolver.
+// engine is the job's engine as the caller already knows it (UnitInfo.Engine
+// or the benchmark gap's scope); empty means hashcat. Only binaries of that
+// engine are ever returned, and the agent pattern used is the agent's pattern
+// for that engine.
 // The interface keeps the scheduler package free of a circular import.
 type BinaryResolver interface {
-	DetermineBinaryForTask(ctx context.Context, agentID int, jobExecutionID uuid.UUID) (int64, error)
+	DetermineBinaryForTask(ctx context.Context, agentID int, jobExecutionID uuid.UUID, engine models.BinaryType) (int64, error)
 }
 
 // JobExecutionStarter transitions a job_execution from 'pending' to

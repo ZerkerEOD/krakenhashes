@@ -166,6 +166,12 @@ type PresetJob struct {
 	// not consume that budget. NULL derives the cap from remaining budget.
 	CloudMaxInstances *int `json:"cloud_max_instances,omitempty" db:"cloud_max_instances"`
 
+	// Engine is the cracking engine for jobs created from this preset (hashcat
+	// or john). Empty in a request means hashcat.
+	Engine BinaryType `json:"engine" db:"engine"`
+	// EngineOptions holds engine-specific settings; always empty for hashcat.
+	EngineOptions EngineOptions `json:"engine_options" db:"engine_options"`
+
 	CreatedAt time.Time `json:"created_at" db:"created_at"`
 	UpdatedAt time.Time `json:"updated_at" db:"updated_at"`
 
@@ -203,6 +209,12 @@ type JobWorkflow struct {
 	// StepCount is the number of steps in the workflow, populated by ListWorkflows so
 	// callers can show "N steps" without the steps themselves being fetched (GH #78).
 	StepCount int `json:"step_count"`
+
+	// StepEngines is the distinct set of cracking engines across the workflow's steps
+	// (e.g. ["hashcat", "john"]), populated by ListWorkflows via a cheap aggregate so
+	// the list UI can badge a workflow's engines WITHOUT loading its steps. Empty for a
+	// stepless workflow; "hashcat"/absent for every pre-John workflow.
+	StepEngines []string `json:"step_engines,omitempty"`
 }
 
 // JobWorkflowStep mirrors the job_workflow_steps table structure.
@@ -238,6 +250,10 @@ type JobWorkflowStep struct {
 	PresetJobBinaryName    string     `json:"preset_job_binary_name,omitempty" db:"preset_job_binary_name"`
 	PresetJobWordlistIDs   IDArray    `json:"preset_job_wordlist_ids,omitempty" db:"preset_job_wordlist_ids"`
 	PresetJobRuleIDs       IDArray    `json:"preset_job_rule_ids,omitempty" db:"preset_job_rule_ids"`
+	// PresetJobEngine is the step's preset's cracking engine ("hashcat" or
+	// "john"), joined from preset_jobs, so the workflow UI can badge each step by
+	// engine. Empty/"hashcat" for every existing step.
+	PresetJobEngine string `json:"preset_job_engine,omitempty" db:"preset_job_engine"`
 }
 
 // PresetJobBasic represents minimal information about a preset job
@@ -334,6 +350,14 @@ type JobExecution struct {
 	IncrementMin              *int               `json:"increment_min,omitempty" db:"increment_min"`   // Starting mask length for increment mode
 	IncrementMax              *int               `json:"increment_max,omitempty" db:"increment_max"`   // Maximum mask length for increment mode
 
+	// Engine is the cracking engine for this job (hashcat or john), copied from
+	// the preset for preset and workflow jobs. Only the full-row queries
+	// (GetByID and the scheduler/self-contained config queries) populate it;
+	// partial list queries leave it empty, which callers must treat as hashcat.
+	Engine BinaryType `json:"engine" db:"engine"`
+	// EngineOptions holds engine-specific settings; always empty for hashcat.
+	EngineOptions EngineOptions `json:"engine_options" db:"engine_options"`
+
 	// Enhanced chunking fields
 	BaseKeyspace         *int64  `json:"base_keyspace" db:"base_keyspace"`                 // Wordlist-only keyspace
 	EffectiveKeyspace    *BigInt `json:"effective_keyspace" db:"effective_keyspace"`       // Base × rules × salts (NUMERIC; can exceed int64). Single source of truth for keyspace math.
@@ -429,6 +453,8 @@ type AgentBenchmark struct {
 	Speed      int64      `json:"speed" db:"speed"`           // hashes per second
 	CreatedAt  time.Time  `json:"created_at" db:"created_at"`
 	UpdatedAt  time.Time  `json:"updated_at" db:"updated_at"`
+	// BenchmarkScope (engine, compute) is part of the cache key.
+	BenchmarkScope
 }
 
 // MetricType represents the type of metric being tracked
@@ -501,6 +527,8 @@ type AgentBenchmarkHistory struct {
 	ErrorMessage *string    `json:"error_message" db:"error_message"`
 	RecordedAt   time.Time  `json:"recorded_at" db:"recorded_at"`
 	Source       string     `json:"source" db:"source"` // "speedtest" or "observed_task"
+	// BenchmarkScope (engine, compute) the sample was recorded under.
+	BenchmarkScope
 }
 
 // BenchmarkHistorySource values for AgentBenchmarkHistory.Source.
@@ -539,6 +567,8 @@ type AgentBenchmarkBlocklist struct {
 	CreatedAt      time.Time  `json:"created_at" db:"created_at"`
 	ClearedAt      *time.Time `json:"cleared_at" db:"cleared_at"`
 	ClearedBy      *uuid.UUID `json:"cleared_by" db:"cleared_by"`
+	// BenchmarkScope (engine, compute) the entry blocks.
+	BenchmarkScope
 
 	// Populated by JOINs for the /jobs/{id} panel.
 	AgentName    *string `json:"agent_name,omitempty" db:"agent_name"`

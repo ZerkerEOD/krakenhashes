@@ -150,7 +150,7 @@ func (h *UserNotificationHub) run() {
 					case client.send <- broadcast.Message:
 					default:
 						// Buffer full, client is slow
-						debug.Warning("Client send buffer full, dropping message", map[string]interface{}{
+						debug.Warning("Client send buffer full, dropping message %v", map[string]interface{}{
 							"user_id": broadcast.UserID,
 						})
 					}
@@ -430,7 +430,7 @@ func (h *UserNotificationHub) BroadcastSystemAlert(alert *models.SystemAlert) {
 				select {
 				case client.send <- data:
 				default:
-					debug.Warning("Admin client send buffer full, dropping system alert", map[string]interface{}{
+					debug.Warning("Admin client send buffer full, dropping system alert %v", map[string]interface{}{
 						"user_id": adminID,
 					})
 				}

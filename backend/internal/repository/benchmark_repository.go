@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"strconv"
 	"strings"
 	"time"
 
@@ -27,6 +28,10 @@ func NewBenchmarkRepository(db *db.DB) *BenchmarkRepository {
 // salt_count is non-nil only for salted hash types where benchmark speed
 // varies with salt count. For non-salted hashes the value is NULL.
 //
+// scope is the (engine, compute) half of the key; it is normalized and written
+// to benchmark.BenchmarkScope, overriding whatever the struct carried, so the
+// caller states the scope explicitly at every write.
+//
 // Implementation note: the unique constraint on (agent_id, attack_mode,
 // hash_type, salt_count) was created NULLS DISTINCT (Postgres default), so
 // an `INSERT ... ON CONFLICT (..., salt_count) DO UPDATE` never fires when
@@ -40,7 +45,10 @@ func NewBenchmarkRepository(db *db.DB) *BenchmarkRepository {
 // than relying on the constraint alone (it skips a wasted INSERT attempt
 // when the row already exists) and survives a future schema change that
 // might drop NULLS NOT DISTINCT.
-func (r *BenchmarkRepository) CreateOrUpdateAgentBenchmark(ctx context.Context, benchmark *models.AgentBenchmark) error {
+func (r *BenchmarkRepository) CreateOrUpdateAgentBenchmark(ctx context.Context, scope models.BenchmarkScope, benchmark *models.AgentBenchmark) error {
+	scope = scope.Normalize()
+	benchmark.BenchmarkScope = scope
+
 	tx, err := r.db.BeginTx(ctx, nil)
 	if err != nil {
 		return fmt.Errorf("begin: %w", err)
@@ -59,10 +67,12 @@ func (r *BenchmarkRepository) CreateOrUpdateAgentBenchmark(ctx context.Context, 
 		SELECT id FROM agent_benchmarks
 		WHERE agent_id = $1 AND attack_mode = $2 AND hash_type = $3
 		  AND salt_count IS NOT DISTINCT FROM $4
+		  AND engine = $5 AND compute = $6
 		ORDER BY updated_at DESC
 		LIMIT 1
 		FOR UPDATE`,
 		benchmark.AgentID, benchmark.AttackMode, benchmark.HashType, benchmark.SaltCount,
+		scope.Engine, scope.Compute,
 	).Scan(&existingID)
 	if err != nil && err != sql.ErrNoRows {
 		return fmt.Errorf("lock existing benchmark: %w", err)
@@ -81,11 +91,11 @@ func (r *BenchmarkRepository) CreateOrUpdateAgentBenchmark(ctx context.Context, 
 		}
 	} else {
 		err = tx.QueryRowContext(ctx, `
-			INSERT INTO agent_benchmarks (agent_id, attack_mode, hash_type, salt_count, speed)
-			VALUES ($1, $2, $3, $4, $5)
+			INSERT INTO agent_benchmarks (agent_id, attack_mode, hash_type, salt_count, speed, engine, compute)
+			VALUES ($1, $2, $3, $4, $5, $6, $7)
 			RETURNING id, created_at, updated_at`,
 			benchmark.AgentID, benchmark.AttackMode, benchmark.HashType,
-			benchmark.SaltCount, benchmark.Speed,
+			benchmark.SaltCount, benchmark.Speed, scope.Engine, scope.Compute,
 		).Scan(&benchmark.ID, &benchmark.CreatedAt, &benchmark.UpdatedAt)
 		if err != nil {
 			return fmt.Errorf("insert agent benchmark: %w", err)
@@ -95,10 +105,11 @@ func (r *BenchmarkRepository) CreateOrUpdateAgentBenchmark(ctx context.Context, 
 	// History is append-only and supplementary — failure here doesn't
 	// invalidate the current-best estimate above.
 	if _, histErr := tx.ExecContext(ctx, `
-		INSERT INTO agent_benchmark_history (agent_id, attack_mode, hash_type, salt_count, speed, source)
-		VALUES ($1, $2, $3, $4, $5, $6)`,
+		INSERT INTO agent_benchmark_history (agent_id, attack_mode, hash_type, salt_count, speed, source, engine, compute)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
 		benchmark.AgentID, benchmark.AttackMode, benchmark.HashType,
 		benchmark.SaltCount, benchmark.Speed, models.BenchmarkHistorySourceSpeedtest,
+		scope.Engine, scope.Compute,
 	); histErr != nil {
 		fmt.Printf("[WARNING] Failed to record benchmark history: %v\n", histErr)
 	}
@@ -114,17 +125,20 @@ func (r *BenchmarkRepository) CreateOrUpdateAgentBenchmark(ctx context.Context, 
 // Uses IS NOT DISTINCT FROM for NULL-safe comparison of salt_count.
 // ORDER BY ... LIMIT 1 mirrors IsRecentBenchmark — defensive against any
 // pre-migration-000144 duplicate rows still present in the table.
-func (r *BenchmarkRepository) GetAgentBenchmark(ctx context.Context, agentID int, attackMode models.AttackMode, hashType int, saltCount *int) (*models.AgentBenchmark, error) {
+func (r *BenchmarkRepository) GetAgentBenchmark(ctx context.Context, agentID int, scope models.BenchmarkScope, attackMode models.AttackMode, hashType int, saltCount *int) (*models.AgentBenchmark, error) {
+	scope = scope.Normalize()
 	query := `
-		SELECT id, agent_id, attack_mode, hash_type, salt_count, speed, created_at, updated_at
+		SELECT id, agent_id, attack_mode, hash_type, salt_count, speed, created_at, updated_at,
+		       engine, compute
 		FROM agent_benchmarks
 		WHERE agent_id = $1 AND attack_mode = $2 AND hash_type = $3
 		  AND salt_count IS NOT DISTINCT FROM $4
+		  AND engine = $5 AND compute = $6
 		ORDER BY updated_at DESC
 		LIMIT 1`
 
 	var benchmark models.AgentBenchmark
-	err := r.db.QueryRowContext(ctx, query, agentID, attackMode, hashType, saltCount).Scan(
+	err := r.db.QueryRowContext(ctx, query, agentID, attackMode, hashType, saltCount, scope.Engine, scope.Compute).Scan(
 		&benchmark.ID,
 		&benchmark.AgentID,
 		&benchmark.AttackMode,
@@ -133,6 +147,8 @@ func (r *BenchmarkRepository) GetAgentBenchmark(ctx context.Context, agentID int
 		&benchmark.Speed,
 		&benchmark.CreatedAt,
 		&benchmark.UpdatedAt,
+		&benchmark.Engine,
+		&benchmark.Compute,
 	)
 
 	if err == sql.ErrNoRows {
@@ -145,13 +161,16 @@ func (r *BenchmarkRepository) GetAgentBenchmark(ctx context.Context, agentID int
 	return &benchmark, nil
 }
 
-// GetAgentBenchmarks retrieves all benchmarks for an agent
+// GetAgentBenchmarks retrieves all benchmarks for an agent, in every scope.
+// Unscoped on purpose (a listing); each row carries its engine and compute so
+// callers that need one scope filter on BenchmarkScope.
 func (r *BenchmarkRepository) GetAgentBenchmarks(ctx context.Context, agentID int) ([]models.AgentBenchmark, error) {
 	query := `
-		SELECT id, agent_id, attack_mode, hash_type, salt_count, speed, created_at, updated_at
+		SELECT id, agent_id, attack_mode, hash_type, salt_count, speed, created_at, updated_at,
+		       engine, compute
 		FROM agent_benchmarks
 		WHERE agent_id = $1
-		ORDER BY attack_mode, hash_type, salt_count NULLS FIRST`
+		ORDER BY attack_mode, hash_type, salt_count NULLS FIRST, engine, compute`
 
 	rows, err := r.db.QueryContext(ctx, query, agentID)
 	if err != nil {
@@ -171,6 +190,8 @@ func (r *BenchmarkRepository) GetAgentBenchmarks(ctx context.Context, agentID in
 			&benchmark.Speed,
 			&benchmark.CreatedAt,
 			&benchmark.UpdatedAt,
+			&benchmark.Engine,
+			&benchmark.Compute,
 		)
 		if err != nil {
 			return nil, fmt.Errorf("failed to scan agent benchmark: %w", err)
@@ -190,17 +211,19 @@ func (r *BenchmarkRepository) GetAgentBenchmarks(ctx context.Context, agentID in
 // salt_count is NULL (see CreateOrUpdateAgentBenchmark for the history). Even
 // after the dedupe migration, this is cheap and prevents a regression if any
 // future code path forgets the upsert pattern.
-func (r *BenchmarkRepository) IsRecentBenchmark(ctx context.Context, agentID int, attackMode models.AttackMode, hashType int, saltCount *int, cacheDuration time.Duration) (bool, error) {
+func (r *BenchmarkRepository) IsRecentBenchmark(ctx context.Context, agentID int, scope models.BenchmarkScope, attackMode models.AttackMode, hashType int, saltCount *int, cacheDuration time.Duration) (bool, error) {
+	scope = scope.Normalize()
 	query := `
 		SELECT updated_at
 		FROM agent_benchmarks
 		WHERE agent_id = $1 AND attack_mode = $2 AND hash_type = $3
 		  AND salt_count IS NOT DISTINCT FROM $4
+		  AND engine = $5 AND compute = $6
 		ORDER BY updated_at DESC
 		LIMIT 1`
 
 	var updatedAt time.Time
-	err := r.db.QueryRowContext(ctx, query, agentID, attackMode, hashType, saltCount).Scan(&updatedAt)
+	err := r.db.QueryRowContext(ctx, query, agentID, attackMode, hashType, saltCount, scope.Engine, scope.Compute).Scan(&updatedAt)
 
 	if err == sql.ErrNoRows {
 		return false, nil
@@ -502,7 +525,8 @@ func (r *BenchmarkRepository) GetBenchmarkHistory(ctx context.Context, agentID *
 	// Fetch page
 	dataQuery := fmt.Sprintf(`
 		SELECT abh.id, abh.agent_id, abh.attack_mode, abh.hash_type, abh.salt_count,
-		       abh.speed, abh.success, abh.error_message, abh.recorded_at, abh.source
+		       abh.speed, abh.success, abh.error_message, abh.recorded_at, abh.source,
+		       abh.engine, abh.compute
 		FROM agent_benchmark_history abh
 		WHERE %s
 		ORDER BY abh.recorded_at DESC
@@ -519,7 +543,8 @@ func (r *BenchmarkRepository) GetBenchmarkHistory(ctx context.Context, agentID *
 	for rows.Next() {
 		var e models.AgentBenchmarkHistory
 		if err := rows.Scan(&e.ID, &e.AgentID, &e.AttackMode, &e.HashType, &e.SaltCount,
-			&e.Speed, &e.Success, &e.ErrorMessage, &e.RecordedAt, &e.Source); err != nil {
+			&e.Speed, &e.Success, &e.ErrorMessage, &e.RecordedAt, &e.Source,
+			&e.Engine, &e.Compute); err != nil {
 			return nil, 0, fmt.Errorf("failed to scan benchmark history: %w", err)
 		}
 		entries = append(entries, e)
@@ -546,7 +571,8 @@ func (r *BenchmarkRepository) GetBenchmarkTrends(ctx context.Context, agentID in
 	}
 
 	query := fmt.Sprintf(`
-		SELECT id, agent_id, attack_mode, hash_type, salt_count, speed, success, error_message, recorded_at, source
+		SELECT id, agent_id, attack_mode, hash_type, salt_count, speed, success, error_message, recorded_at, source,
+		       engine, compute
 		FROM agent_benchmark_history
 		WHERE %s
 		ORDER BY recorded_at ASC`, strings.Join(where, " AND "))
@@ -561,7 +587,8 @@ func (r *BenchmarkRepository) GetBenchmarkTrends(ctx context.Context, agentID in
 	for rows.Next() {
 		var e models.AgentBenchmarkHistory
 		if err := rows.Scan(&e.ID, &e.AgentID, &e.AttackMode, &e.HashType, &e.SaltCount,
-			&e.Speed, &e.Success, &e.ErrorMessage, &e.RecordedAt, &e.Source); err != nil {
+			&e.Speed, &e.Success, &e.ErrorMessage, &e.RecordedAt, &e.Source,
+			&e.Engine, &e.Compute); err != nil {
 			return nil, fmt.Errorf("failed to scan benchmark trend: %w", err)
 		}
 		entries = append(entries, e)
@@ -590,6 +617,7 @@ func (r *BenchmarkRepository) DeleteOldBenchmarkHistory(ctx context.Context, bef
 func (r *BenchmarkRepository) UpdateSpeedEMA(
 	ctx context.Context,
 	agentID int,
+	scope models.BenchmarkScope,
 	attackMode models.AttackMode,
 	hashType int,
 	saltCount *int,
@@ -602,6 +630,7 @@ func (r *BenchmarkRepository) UpdateSpeedEMA(
 	if observedSpeed <= 0 {
 		return 0, 0, fmt.Errorf("invalid observed speed %d", observedSpeed)
 	}
+	scope = scope.Normalize()
 
 	tx, err := r.db.Begin()
 	if err != nil {
@@ -622,10 +651,11 @@ func (r *BenchmarkRepository) UpdateSpeedEMA(
 		SELECT id, speed FROM agent_benchmarks
 		WHERE agent_id = $1 AND attack_mode = $2 AND hash_type = $3
 		  AND salt_count IS NOT DISTINCT FROM $4
+		  AND engine = $5 AND compute = $6
 		ORDER BY updated_at DESC
 		LIMIT 1
 		FOR UPDATE`,
-		agentID, attackMode, hashType, saltCount,
+		agentID, attackMode, hashType, saltCount, scope.Engine, scope.Compute,
 	).Scan(&existingID, &existingSpeed)
 	if err != nil && err != sql.ErrNoRows {
 		return 0, 0, fmt.Errorf("lock existing benchmark: %w", err)
@@ -657,18 +687,19 @@ func (r *BenchmarkRepository) UpdateSpeedEMA(
 		}
 	} else {
 		if _, err = tx.ExecContext(ctx, `
-			INSERT INTO agent_benchmarks (agent_id, attack_mode, hash_type, salt_count, speed)
-			VALUES ($1, $2, $3, $4, $5)`,
-			agentID, attackMode, hashType, saltCount, newSpeed,
+			INSERT INTO agent_benchmarks (agent_id, attack_mode, hash_type, salt_count, speed, engine, compute)
+			VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+			agentID, attackMode, hashType, saltCount, newSpeed, scope.Engine, scope.Compute,
 		); err != nil {
 			return 0, 0, fmt.Errorf("insert benchmark: %w", err)
 		}
 	}
 
 	_, err = tx.ExecContext(ctx, `
-		INSERT INTO agent_benchmark_history (agent_id, attack_mode, hash_type, salt_count, speed, source)
-		VALUES ($1, $2, $3, $4, $5, $6)`,
+		INSERT INTO agent_benchmark_history (agent_id, attack_mode, hash_type, salt_count, speed, source, engine, compute)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
 		agentID, attackMode, hashType, saltCount, observedSpeed, models.BenchmarkHistorySourceObservedTask,
+		scope.Engine, scope.Compute,
 	)
 	if err != nil {
 		return 0, 0, fmt.Errorf("append observed history: %w", err)
@@ -763,11 +794,13 @@ func (r *BenchmarkRepository) AddBlocklistEntry(
 	ctx context.Context,
 	agentID int,
 	jobExecutionID *uuid.UUID,
+	scope models.BenchmarkScope,
 	attackMode models.AttackMode,
 	hashType int,
 	reason string,
 	expiresAt time.Time,
 ) (*models.AgentBenchmarkBlocklist, error) {
+	scope = scope.Normalize()
 	var (
 		query string
 		args  []interface{}
@@ -775,34 +808,35 @@ func (r *BenchmarkRepository) AddBlocklistEntry(
 	if jobExecutionID != nil {
 		query = `
 			INSERT INTO agent_benchmark_blocklist (
-				agent_id, job_execution_id, attack_mode, hash_type, reason, expires_at
+				agent_id, job_execution_id, attack_mode, hash_type, reason, expires_at, engine, compute
 			)
-			VALUES ($1, $2, $3, $4, $5, $6)
-			ON CONFLICT (agent_id, job_execution_id, attack_mode, hash_type)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+			ON CONFLICT (agent_id, job_execution_id, attack_mode, hash_type, engine, compute)
 				WHERE cleared_at IS NULL AND job_execution_id IS NOT NULL
 			DO UPDATE SET
 				expires_at = GREATEST(agent_benchmark_blocklist.expires_at, EXCLUDED.expires_at),
 				reason     = EXCLUDED.reason
 			RETURNING id, created_at, expires_at`
-		args = []interface{}{agentID, *jobExecutionID, attackMode, hashType, reason, expiresAt}
+		args = []interface{}{agentID, *jobExecutionID, attackMode, hashType, reason, expiresAt, scope.Engine, scope.Compute}
 	} else {
 		query = `
 			INSERT INTO agent_benchmark_blocklist (
-				agent_id, job_execution_id, attack_mode, hash_type, reason, expires_at
+				agent_id, job_execution_id, attack_mode, hash_type, reason, expires_at, engine, compute
 			)
-			VALUES ($1, NULL, $2, $3, $4, $5)
-			ON CONFLICT (agent_id, attack_mode, hash_type)
+			VALUES ($1, NULL, $2, $3, $4, $5, $6, $7)
+			ON CONFLICT (agent_id, attack_mode, hash_type, engine, compute)
 				WHERE cleared_at IS NULL AND job_execution_id IS NULL
 			DO UPDATE SET
 				expires_at = GREATEST(agent_benchmark_blocklist.expires_at, EXCLUDED.expires_at),
 				reason     = EXCLUDED.reason
 			RETURNING id, created_at, expires_at`
-		args = []interface{}{agentID, attackMode, hashType, reason, expiresAt}
+		args = []interface{}{agentID, attackMode, hashType, reason, expiresAt, scope.Engine, scope.Compute}
 	}
 
 	var entry models.AgentBenchmarkBlocklist
 	entry.AgentID = agentID
 	entry.JobExecutionID = jobExecutionID
+	entry.BenchmarkScope = scope
 	entry.AttackMode = attackMode
 	entry.HashType = hashType
 	entry.Reason = reason
@@ -820,25 +854,31 @@ func (r *BenchmarkRepository) GetActiveBlocklistEntry(
 	ctx context.Context,
 	agentID int,
 	jobExecutionID *uuid.UUID,
+	scope models.BenchmarkScope,
 	attackMode models.AttackMode,
 	hashType int,
 ) (*models.AgentBenchmarkBlocklist, error) {
+	scope = scope.Normalize()
 	query := `
 		SELECT id, agent_id, job_execution_id, attack_mode, hash_type,
-		       reason, expires_at, created_at, cleared_at, cleared_by
+		       reason, expires_at, created_at, cleared_at, cleared_by,
+		       engine, compute
 		FROM agent_benchmark_blocklist
 		WHERE agent_id = $1
 		  AND job_execution_id IS NOT DISTINCT FROM $2
 		  AND attack_mode = $3
 		  AND hash_type = $4
+		  AND engine = $5
+		  AND compute = $6
 		  AND cleared_at IS NULL
 		  AND expires_at > CURRENT_TIMESTAMP
 		ORDER BY created_at DESC
 		LIMIT 1`
 	var e models.AgentBenchmarkBlocklist
-	err := r.db.QueryRowContext(ctx, query, agentID, jobExecutionID, attackMode, hashType).Scan(
+	err := r.db.QueryRowContext(ctx, query, agentID, jobExecutionID, attackMode, hashType, scope.Engine, scope.Compute).Scan(
 		&e.ID, &e.AgentID, &e.JobExecutionID, &e.AttackMode, &e.HashType,
 		&e.Reason, &e.ExpiresAt, &e.CreatedAt, &e.ClearedAt, &e.ClearedBy,
+		&e.Engine, &e.Compute,
 	)
 	if err == sql.ErrNoRows {
 		return nil, nil
@@ -855,9 +895,11 @@ func (r *BenchmarkRepository) IsBlocklisted(
 	ctx context.Context,
 	agentID int,
 	jobExecutionID uuid.UUID,
+	scope models.BenchmarkScope,
 	attackMode models.AttackMode,
 	hashType int,
 ) (bool, error) {
+	scope = scope.Normalize()
 	query := `
 		SELECT EXISTS (
 			SELECT 1 FROM agent_benchmark_blocklist
@@ -865,11 +907,13 @@ func (r *BenchmarkRepository) IsBlocklisted(
 			  AND (job_execution_id = $2 OR job_execution_id IS NULL)
 			  AND attack_mode = $3
 			  AND hash_type = $4
+			  AND engine = $5
+			  AND compute = $6
 			  AND cleared_at IS NULL
 			  AND expires_at > CURRENT_TIMESTAMP
 		)`
 	var exists bool
-	if err := r.db.QueryRowContext(ctx, query, agentID, jobExecutionID, attackMode, hashType).Scan(&exists); err != nil {
+	if err := r.db.QueryRowContext(ctx, query, agentID, jobExecutionID, attackMode, hashType, scope.Engine, scope.Compute).Scan(&exists); err != nil {
 		return false, fmt.Errorf("check blocklist: %w", err)
 	}
 	return exists, nil
@@ -944,6 +988,7 @@ func (r *BenchmarkRepository) ListBlocklistForJob(
 	query := `
 		SELECT b.id, b.agent_id, b.job_execution_id, b.attack_mode, b.hash_type,
 		       b.reason, b.expires_at, b.created_at, b.cleared_at, b.cleared_by,
+		       b.engine, b.compute,
 		       a.name AS agent_name,
 		       f.failure_count, f.last_error
 		FROM agent_benchmark_blocklist b
@@ -970,6 +1015,7 @@ func (r *BenchmarkRepository) ListBlocklistForJob(
 		if err := rows.Scan(
 			&e.ID, &e.AgentID, &e.JobExecutionID, &e.AttackMode, &e.HashType,
 			&e.Reason, &e.ExpiresAt, &e.CreatedAt, &e.ClearedAt, &e.ClearedBy,
+			&e.Engine, &e.Compute,
 			&e.AgentName, &e.FailureCount, &e.LastError,
 		); err != nil {
 			return nil, fmt.Errorf("scan blocklist entry: %w", err)
@@ -987,10 +1033,12 @@ func (r *BenchmarkRepository) ListBlocklistForJob(
 func (r *BenchmarkRepository) CountAgentsWithRecentBenchmark(
 	ctx context.Context,
 	excludeAgentID int,
+	scope models.BenchmarkScope,
 	attackMode models.AttackMode,
 	hashType int,
 	cacheDuration time.Duration,
 ) (int, error) {
+	scope = scope.Normalize()
 	query := `
 		SELECT COUNT(*)
 		FROM agent_benchmarks
@@ -998,10 +1046,13 @@ func (r *BenchmarkRepository) CountAgentsWithRecentBenchmark(
 		  AND attack_mode = $2
 		  AND hash_type = $3
 		  AND speed > 0
-		  AND updated_at > $4`
+		  AND updated_at > $4
+		  AND engine = $5
+		  AND compute = $6`
 	var n int
 	err := r.db.QueryRowContext(ctx, query,
 		excludeAgentID, attackMode, hashType, time.Now().Add(-cacheDuration),
+		scope.Engine, scope.Compute,
 	).Scan(&n)
 	if err != nil {
 		return 0, fmt.Errorf("count agents with recent benchmark: %w", err)
@@ -1167,6 +1218,139 @@ func (r *BenchmarkRepository) GetOverCapTuples(
 		out = append(out, t)
 	}
 	return out, nil
+}
+
+// GetTaskBenchmarkScope returns the benchmark scope a task runs under: the
+// engine of its job (job_executions.engine) and the compute it was dispatched
+// with (job_tasks.compute). Progress- and completion-driven speed updates and
+// task-failure attribution use it so they touch only the benchmark rows of
+// the task's own scope. Tasks written before migration 20261117120200, and
+// every hashcat task, read back as HashcatScope().
+func (r *BenchmarkRepository) GetTaskBenchmarkScope(ctx context.Context, taskID uuid.UUID) (models.BenchmarkScope, error) {
+	var scope models.BenchmarkScope
+	err := r.db.QueryRowContext(ctx, `
+		SELECT je.engine, jt.compute
+		FROM job_tasks jt
+		JOIN job_executions je ON je.id = jt.job_execution_id
+		WHERE jt.id = $1`, taskID).Scan(&scope.Engine, &scope.Compute)
+	if err == sql.ErrNoRows {
+		return models.BenchmarkScope{}, ErrNotFound
+	}
+	if err != nil {
+		return models.BenchmarkScope{}, fmt.Errorf("get task benchmark scope: %w", err)
+	}
+	return scope.Normalize(), nil
+}
+
+// PendingBenchmarkRequest is one uncompleted benchmark_requests row.
+type PendingBenchmarkRequest struct {
+	ID             uuid.UUID
+	JobExecutionID uuid.UUID
+	Scope          models.BenchmarkScope
+	RequestedAt    time.Time
+}
+
+// FindPendingBenchmarkRequest picks the in-flight benchmark_requests row a
+// benchmark result answers, so the result can be filed under the scope that
+// was stored at dispatch time rather than anything the agent reports.
+//
+// The agent's benchmark_result echoes only (job_execution_id, attack_mode,
+// hash_type) — there is no request id on the wire — so the row is matched on
+// (agent_id, attack_mode, hash_type, completed_at IS NULL) and, when more than
+// one scope is outstanding for that triple, disambiguated by the echoed job:
+//
+//  1. A pending row whose job_execution_id is one of jobIDs (the entity the
+//     agent echoed and, for an increment layer, its parent job) wins; newest
+//     first. A job has exactly one engine, so this row's scope is the job's.
+//  2. Otherwise, if every pending row has the same scope, the newest one is
+//     returned (the request was re-pointed at another job of the same scope by
+//     the dispatcher's upsert, or the agent echoed an unexpected id).
+//  3. Otherwise nil: no row, or rows of several scopes and no job match. The
+//     caller decides the fallback.
+//
+// attackMode is compared as text because benchmark_requests.attack_mode is
+// VARCHAR (migration 000083).
+func (r *BenchmarkRepository) FindPendingBenchmarkRequest(
+	ctx context.Context,
+	agentID int,
+	attackMode int,
+	hashType int,
+	jobIDs ...uuid.UUID,
+) (*PendingBenchmarkRequest, error) {
+	rows, err := r.db.QueryContext(ctx, `
+		SELECT id, job_execution_id, engine, compute, requested_at
+		FROM benchmark_requests
+		WHERE agent_id = $1
+		  AND attack_mode = $2
+		  AND hash_type = $3
+		  AND completed_at IS NULL
+		ORDER BY requested_at DESC, id`,
+		agentID, strconv.Itoa(attackMode), hashType)
+	if err != nil {
+		return nil, fmt.Errorf("query pending benchmark requests: %w", err)
+	}
+	defer rows.Close()
+
+	var pending []PendingBenchmarkRequest
+	for rows.Next() {
+		var p PendingBenchmarkRequest
+		if err := rows.Scan(&p.ID, &p.JobExecutionID, &p.Scope.Engine, &p.Scope.Compute, &p.RequestedAt); err != nil {
+			return nil, fmt.Errorf("scan pending benchmark request: %w", err)
+		}
+		p.Scope = p.Scope.Normalize()
+		pending = append(pending, p)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate pending benchmark requests: %w", err)
+	}
+	if len(pending) == 0 {
+		return nil, nil
+	}
+
+	for i := range pending {
+		for _, id := range jobIDs {
+			if id != uuid.Nil && pending[i].JobExecutionID == id {
+				return &pending[i], nil
+			}
+		}
+	}
+	for i := 1; i < len(pending); i++ {
+		if pending[i].Scope != pending[0].Scope {
+			return nil, nil
+		}
+	}
+	return &pending[0], nil
+}
+
+// CompleteBenchmarkRequests marks every uncompleted benchmark_requests row for
+// (agent, attack_mode, hash_type) in the given scope complete. With the
+// scope-aware unique key that is at most one row, so passing the scope that
+// FindPendingBenchmarkRequest returned completes exactly that request.
+func (r *BenchmarkRepository) CompleteBenchmarkRequests(
+	ctx context.Context,
+	agentID int,
+	scope models.BenchmarkScope,
+	attackMode int,
+	hashType int,
+	success bool,
+	errMsg string,
+) error {
+	scope = scope.Normalize()
+	if _, err := r.db.ExecContext(ctx, `
+		UPDATE benchmark_requests
+		SET completed_at = CURRENT_TIMESTAMP,
+		    success = $1,
+		    error_message = $2
+		WHERE agent_id = $3
+		  AND attack_mode = $4
+		  AND hash_type = $5
+		  AND engine = $6
+		  AND compute = $7
+		  AND completed_at IS NULL`,
+		success, errMsg, agentID, strconv.Itoa(attackMode), hashType, scope.Engine, scope.Compute); err != nil {
+		return fmt.Errorf("complete benchmark requests: %w", err)
+	}
+	return nil
 }
 
 // DeleteOldMetrics deletes metrics older than the retention period

@@ -76,51 +76,67 @@ func TestDeleteHashlistAndOrphanedHashes(t *testing.T) {
 	hashlistID := int64(1)
 	userID := uuid.New()
 
-	// Mock GetByID to return hashlist with file path
-	mock.ExpectQuery("SELECT id, name, user_id, client_id, hash_type_id, file_path").
+	// Mock GetByID. It now LEFT JOINs clients and scans 24 columns; the original
+	// hashlist file (used for association attacks) lives in original_file_path,
+	// which is what the service securely deletes.
+	mock.ExpectQuery(`h\.id, h\.name, h\.user_id, h\.client_id, h\.hash_type_id,`).
 		WithArgs(hashlistID).
 		WillReturnRows(
-			sqlmock.NewRows([]string{"id", "name", "user_id", "client_id", "hash_type_id", "file_path", "total_hashes", "cracked_hashes", "status", "error_message", "exclude_from_potfile", "created_at", "updated_at"}).
-				AddRow(hashlistID, "Test Hashlist", userID, nil, 1, testFile, 10, 0, "completed", nil, false, time.Now(), time.Now()),
+			sqlmock.NewRows([]string{
+				"id", "name", "user_id", "client_id", "hash_type_id",
+				"total_hashes", "cracked_hashes", "status", "error_message",
+				"exclude_from_potfile", "exclude_from_client_potfile", "original_file_path", "has_mixed_work_factors",
+				"invalid_count", "total_input_lines", "validation_notice",
+				"created_at", "updated_at", "archived_at",
+				"client_name", "client_exclude_from_global", "client_exclude_from_client",
+				"remove_from_global_potfile_on_hashlist_delete", "remove_from_client_potfile_on_hashlist_delete",
+			}).AddRow(
+				hashlistID, "Test Hashlist", userID.String(), nil, 1,
+				10, 0, "completed", nil,
+				false, false, testFile, false,
+				0, 0, nil,
+				time.Now(), time.Now(), nil,
+				nil, nil, nil,
+				nil, nil,
+			),
 		)
+
+	// Before the delete transaction the flow clears association wordlists (not in
+	// a transaction): a SELECT of their file paths followed by a DELETE.
+	mock.ExpectQuery(`SELECT file_path FROM association_wordlists WHERE hashlist_id`).
+		WithArgs(hashlistID).
+		WillReturnRows(sqlmock.NewRows([]string{"file_path"}))
+	mock.ExpectExec(`DELETE FROM association_wordlists WHERE hashlist_id`).
+		WithArgs(hashlistID).
+		WillReturnResult(sqlmock.NewResult(0, 0))
 
 	// Mock transaction begin
 	mock.ExpectBegin()
 
-	// Mock getting hash IDs
+	// Mock getting the hash IDs associated with the hashlist
 	hashID1 := uuid.New()
 	hashID2 := uuid.New()
-	mock.ExpectQuery("SELECT hash_id FROM hashlist_hashes").
+	mock.ExpectQuery(`SELECT hash_id FROM hashlist_hashes`).
 		WithArgs(hashlistID).
 		WillReturnRows(
 			sqlmock.NewRows([]string{"hash_id"}).
-				AddRow(hashID1).
-				AddRow(hashID2),
+				AddRow(hashID1.String()).
+				AddRow(hashID2.String()),
 		)
 
-	// Mock deleting hashlist_hashes associations
-	mock.ExpectExec("DELETE FROM hashlist_hashes").
-		WithArgs(hashlistID).
-		WillReturnResult(sqlmock.NewResult(0, 2))
-
-	// Mock deleting hashlist
-	mock.ExpectExec("DELETE FROM hashlists").
+	// Mock deleting the hashlist (this cascades to hashlist_hashes)
+	mock.ExpectExec(`DELETE FROM hashlists`).
 		WithArgs(hashlistID).
 		WillReturnResult(sqlmock.NewResult(0, 1))
 
-	// Mock checking if hashes are orphaned
-	mock.ExpectQuery("SELECT EXISTS").
-		WithArgs(hashID1).
-		WillReturnRows(sqlmock.NewRows([]string{"exists"}).AddRow(false)) // orphaned
+	// Orphan detection is now a single batched "NOT EXISTS" query that returns
+	// only the orphaned hash IDs (hashID1); hashID2 is still referenced elsewhere.
+	mock.ExpectQuery(`SELECT id FROM hashes`).
+		WillReturnRows(sqlmock.NewRows([]string{"id"}).AddRow(hashID1.String()))
 
-	// Mock deleting orphaned hash
-	mock.ExpectExec("DELETE FROM hashes").
-		WithArgs(hashID1).
+	// Mock deleting the orphaned hash(es) in a batch
+	mock.ExpectExec(`DELETE FROM hashes WHERE id = ANY`).
 		WillReturnResult(sqlmock.NewResult(0, 1))
-
-	mock.ExpectQuery("SELECT EXISTS").
-		WithArgs(hashID2).
-		WillReturnRows(sqlmock.NewRows([]string{"exists"}).AddRow(true)) // not orphaned
 
 	// Mock transaction commit
 	mock.ExpectCommit()
@@ -156,96 +172,140 @@ func TestPurgeOldHashlists(t *testing.T) {
 
 	ctx := context.Background()
 
-	// Mock getting default retention setting
+	// Mock getting default retention setting.
+	// GetSetting scans key, value, description, updated_at.
 	retentionMonths := "6"
-	mock.ExpectQuery("SELECT (.+) FROM client_settings").
+	mock.ExpectQuery(`SELECT key, value, description, updated_at`).
 		WithArgs("default_data_retention_months").
 		WillReturnRows(
-			sqlmock.NewRows([]string{"key", "value", "created_at", "updated_at"}).
-				AddRow("default_data_retention_months", &retentionMonths, time.Now(), time.Now()),
+			sqlmock.NewRows([]string{"key", "value", "description", "updated_at"}).
+				AddRow("default_data_retention_months", &retentionMonths, nil, time.Now()),
 		)
 
-	// Mock listing clients - match the exact query from ListClientsQuery
+	// Mock listing clients. ListClientsQuery now returns 11 columns, adding the
+	// potfile-exclusion and remove-on-delete flags.
 	clientID := uuid.New()
 	clientRetention := 3
 	description := "Test client description"
 	contactInfo := "test@example.com"
-	mock.ExpectQuery("SELECT id, name, description, contact_info, data_retention_months, created_at, updated_at FROM clients ORDER BY name ASC").
+	mock.ExpectQuery(`SELECT id, name, description, contact_info, data_retention_months, exclude_from_potfile, exclude_from_client_potfile, remove_from_global_potfile_on_hashlist_delete, remove_from_client_potfile_on_hashlist_delete, created_at, updated_at`).
 		WillReturnRows(
-			sqlmock.NewRows([]string{"id", "name", "description", "contact_info", "data_retention_months", "created_at", "updated_at"}).
-				AddRow(clientID, "Test Client", &description, &contactInfo, &clientRetention, time.Now(), time.Now()),
+			sqlmock.NewRows([]string{
+				"id", "name", "description", "contact_info", "data_retention_months",
+				"exclude_from_potfile", "exclude_from_client_potfile",
+				"remove_from_global_potfile_on_hashlist_delete", "remove_from_client_potfile_on_hashlist_delete",
+				"created_at", "updated_at",
+			}).AddRow(
+				clientID.String(), "Test Client", &description, &contactInfo, &clientRetention,
+				false, false,
+				nil, nil,
+				time.Now(), time.Now(),
+			),
 		)
 
-	// Mock listing hashlists (first batch) - need to match the LEFT JOIN query
+	// Hashlist dates: one older than the 3-month client retention (expired), one
+	// recent (retained).
 	oldDate := time.Now().Add(-365 * 24 * time.Hour) // 1 year old
 	newDate := time.Now().Add(-24 * time.Hour)       // 1 day old
 	userID := uuid.New()
 
 	// Mock the count query first
-	mock.ExpectQuery("SELECT COUNT\\(h\\.id\\) FROM hashlists h LEFT JOIN clients c").
+	mock.ExpectQuery(`SELECT COUNT\(h\.id\) FROM hashlists h LEFT JOIN clients c`).
 		WillReturnRows(sqlmock.NewRows([]string{"count"}).AddRow(2))
 
-	// Then mock the actual select query
-	mock.ExpectQuery("SELECT h\\.id, h\\.name, h\\.user_id, h\\.client_id, h\\.hash_type_id, h\\.file_path, h\\.total_hashes, h\\.cracked_hashes, h\\.status, h\\.error_message, h\\.exclude_from_potfile, h\\.created_at, h\\.updated_at, c\\.name AS client_name FROM hashlists h LEFT JOIN clients c").
+	// Then mock the paginated select. List now returns 24 columns (validation,
+	// archive and client-potfile columns), matching GetByID's shape plus the
+	// client_name join column.
+	hashlistRows := func() *sqlmock.Rows {
+		return sqlmock.NewRows([]string{
+			"id", "name", "user_id", "client_id", "hash_type_id",
+			"total_hashes", "cracked_hashes", "status", "error_message",
+			"exclude_from_potfile", "exclude_from_client_potfile", "original_file_path", "has_mixed_work_factors",
+			"invalid_count", "total_input_lines", "validation_notice",
+			"created_at", "updated_at", "archived_at",
+			"client_name", "client_exclude_from_global", "client_exclude_from_client",
+			"remove_from_global_potfile_on_hashlist_delete", "remove_from_client_potfile_on_hashlist_delete",
+		})
+	}
+	mock.ExpectQuery(`h\.id, h\.name, h\.user_id, h\.client_id, h\.hash_type_id,`).
 		WillReturnRows(
-			sqlmock.NewRows([]string{"id", "name", "user_id", "client_id", "hash_type_id", "file_path", "total_hashes", "cracked_hashes", "status", "error_message", "exclude_from_potfile", "created_at", "updated_at", "client_name"}).
-				AddRow(1, "Old Hashlist", userID, clientID, 1, "/tmp/old.txt", 100, 50, "completed", nil, false, oldDate, oldDate, "Test Client").
-				AddRow(2, "New Hashlist", userID, clientID, 1, "/tmp/new.txt", 200, 100, "completed", nil, false, newDate, newDate, "Test Client"),
+			hashlistRows().AddRow(
+				1, "Old Hashlist", userID.String(), clientID.String(), 1,
+				100, 50, "completed", nil,
+				false, false, nil, false,
+				0, 0, nil,
+				oldDate, oldDate, nil,
+				"Test Client", nil, nil,
+				nil, nil,
+			).AddRow(
+				2, "New Hashlist", userID.String(), clientID.String(), 1,
+				200, 100, "completed", nil,
+				false, false, nil, false,
+				0, 0, nil,
+				newDate, newDate, nil,
+				"Test Client", nil, nil,
+				nil, nil,
+			),
 		)
 
-	// For the old hashlist that will be deleted
-	// Mock GetByID
-	mock.ExpectQuery("SELECT id, name, user_id, client_id, hash_type_id, file_path").
+	// Only the expired hashlist (ID 1) is deleted. Its GetByID is fetched first.
+	mock.ExpectQuery(`h\.id, h\.name, h\.user_id, h\.client_id, h\.hash_type_id,`).
 		WithArgs(int64(1)).
 		WillReturnRows(
-			sqlmock.NewRows([]string{"id", "name", "user_id", "client_id", "hash_type_id", "file_path", "total_hashes", "cracked_hashes", "status", "error_message", "exclude_from_potfile", "created_at", "updated_at"}).
-				AddRow(1, "Old Hashlist", userID, clientID, 1, "/tmp/old.txt", 100, 50, "completed", nil, false, oldDate, oldDate),
+			hashlistRows().AddRow(
+				1, "Old Hashlist", userID.String(), clientID.String(), 1,
+				100, 50, "completed", nil,
+				false, false, nil, false,
+				0, 0, nil,
+				oldDate, oldDate, nil,
+				"Test Client", nil, nil,
+				nil, nil,
+			),
 		)
 
-	// Mock transaction for deletion
-	mock.ExpectBegin()
-	mock.ExpectQuery("SELECT hash_id FROM hashlist_hashes").
+	// Association wordlist cleanup (outside the transaction): SELECT then DELETE.
+	mock.ExpectQuery(`SELECT file_path FROM association_wordlists WHERE hashlist_id`).
 		WithArgs(int64(1)).
-		WillReturnRows(sqlmock.NewRows([]string{"hash_id"}))
-	mock.ExpectExec("DELETE FROM hashlist_hashes").
+		WillReturnRows(sqlmock.NewRows([]string{"file_path"}))
+	mock.ExpectExec(`DELETE FROM association_wordlists WHERE hashlist_id`).
 		WithArgs(int64(1)).
 		WillReturnResult(sqlmock.NewResult(0, 0))
-	mock.ExpectExec("DELETE FROM hashlists").
+
+	// Deletion transaction. No associated hashes, so no orphan cleanup runs.
+	mock.ExpectBegin()
+	mock.ExpectQuery(`SELECT hash_id FROM hashlist_hashes`).
+		WithArgs(int64(1)).
+		WillReturnRows(sqlmock.NewRows([]string{"hash_id"}))
+	mock.ExpectExec(`DELETE FROM hashlists`).
 		WithArgs(int64(1)).
 		WillReturnResult(sqlmock.NewResult(0, 1))
 	mock.ExpectCommit()
 
-	// Mock second batch (empty)
-	mock.ExpectQuery("SELECT COUNT\\(h\\.id\\) FROM hashlists h LEFT JOIN clients c").
-		WillReturnRows(sqlmock.NewRows([]string{"count"}).AddRow(0))
-
-	mock.ExpectQuery("SELECT h\\.id, h\\.name, h\\.user_id, h\\.client_id, h\\.hash_type_id, h\\.file_path, h\\.total_hashes, h\\.cracked_hashes, h\\.status, h\\.error_message, h\\.exclude_from_potfile, h\\.created_at, h\\.updated_at, c\\.name AS client_name FROM hashlists h LEFT JOIN clients c").
-		WillReturnRows(
-			sqlmock.NewRows([]string{"id", "name", "user_id", "client_id", "hash_type_id", "file_path", "total_hashes", "cracked_hashes", "status", "error_message", "exclude_from_potfile", "created_at", "updated_at", "client_name"}),
-		)
-
-	// Mock VACUUM operations (these will fail in test but that's ok)
+	// The loop stops after the first batch (offset == total), so only one List
+	// pass occurs. A deletion happened, so VACUUM runs on all six affected tables.
 	mock.ExpectExec("VACUUM ANALYZE hashlists").
-		WillReturnError(nil)
+		WillReturnResult(sqlmock.NewResult(0, 0))
 	mock.ExpectExec("VACUUM ANALYZE hashlist_hashes").
-		WillReturnError(nil)
+		WillReturnResult(sqlmock.NewResult(0, 0))
 	mock.ExpectExec("VACUUM ANALYZE hashes").
-		WillReturnError(nil)
+		WillReturnResult(sqlmock.NewResult(0, 0))
 	mock.ExpectExec("VACUUM ANALYZE agent_hashlists").
-		WillReturnError(nil)
+		WillReturnResult(sqlmock.NewResult(0, 0))
 	mock.ExpectExec("VACUUM ANALYZE job_executions").
-		WillReturnError(nil)
+		WillReturnResult(sqlmock.NewResult(0, 0))
+	mock.ExpectExec("VACUUM ANALYZE analytics_reports").
+		WillReturnResult(sqlmock.NewResult(0, 0))
 
-	// Mock updating last purge timestamp
-	mock.ExpectExec("INSERT INTO client_settings").
+	// Mock updating the last purge timestamp (SetSetting issues an UPDATE).
+	mock.ExpectExec("UPDATE client_settings").
 		WillReturnResult(sqlmock.NewResult(1, 1))
 
 	// Execute the purge
 	err = service.PurgeOldHashlists(ctx)
 	assert.NoError(t, err)
 
-	// Verify most expectations were met (VACUUM might not work in test)
-	// We're mainly checking the flow works
+	// Verify all expectations were met
+	assert.NoError(t, mock.ExpectationsWereMet())
 }
 
 // TestVacuumTables tests the VACUUM operation

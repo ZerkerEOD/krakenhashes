@@ -244,6 +244,12 @@ type BenchmarkRequest struct {
 	CharsetFiles            map[string]jobs.CharsetFileInfo `json:"charset_files,omitempty"`             // File-based charset references
 	HexCharset              bool                            `json:"hex_charset,omitempty"`               // Hex-encoded inline charsets
 	JobAdditionalArgs       string                          `json:"job_additional_args,omitempty"`       // Job-level additional hashcat args
+	// Engine is the cracking engine for this benchmark ("hashcat" or "john");
+	// empty means hashcat. JohnFormat is the resolved John --format. Wire twins
+	// of the backend BenchmarkRequestPayload fields — unmarshal targets only; no
+	// agent logic reads them yet (a later phase adds the John executor).
+	Engine     string `json:"engine,omitempty"`
+	JohnFormat string `json:"john_format,omitempty"`
 }
 
 // BenchmarkResult represents the result of a speed test
@@ -679,6 +685,14 @@ type Connection struct {
 	preferredBinaryVersion int64
 	binaryMutex            sync.RWMutex
 
+	// binariesDir is <dataDir>/binaries, resolved once at construction from the
+	// same config the hardware monitor and jobs use. createAgentStatusMessage
+	// scans it (sync.ReadyEngines) to advertise exactly the engines whose binary
+	// is extracted on disk, so it is captured here rather than re-deriving the
+	// data directory -- and re-creating it via config.GetDataDirs -- on every
+	// periodic agent_status.
+	binariesDir string
+
 	// Mutex for write synchronization
 	writeMux sync.Mutex
 
@@ -1005,6 +1019,7 @@ func NewConnection(urlConfig *config.URLConfig) (*Connection, error) {
 	conn := &Connection{
 		urlConfig:         urlConfig,
 		hwMonitor:         hwMonitor,
+		binariesDir:       filepath.Join(cfg.DataDirectory, "binaries"),
 		outbound:          make(chan *WSMessage, 4096),
 		done:              make(chan struct{}),
 		updateExit:        make(chan struct{}),
@@ -1933,6 +1948,8 @@ func (c *Connection) readPump() {
 					CharsetFiles:            benchmarkPayload.CharsetFiles,            // File-based charset references
 					HexCharset:              benchmarkPayload.HexCharset,              // Hex charset flag
 					JobAdditionalArgs:       benchmarkPayload.JobAdditionalArgs,       // Job-level additional args
+					Engine:                  benchmarkPayload.Engine,                  // Cracking engine ("" => hashcat); selects the executor below
+					JohnFormat:              benchmarkPayload.JohnFormat,              // Resolved John --format (empty for hashcat)
 				}
 
 				// Default test duration to 120s if backend didn't supply one
@@ -1996,8 +2013,11 @@ func (c *Connection) readPump() {
 					return
 				}
 
-				// Get the executor from job manager
-				executor := jobManager.GetExecutor()
+				// Get the executor from job manager, routed by engine so a John
+				// benchmark runs the John executor's RunSpeedTest. For an empty
+				// engine (hashcat) this returns the SAME executor as GetExecutor(),
+				// so the hashcat benchmark path is byte-identical.
+				executor := jobManager.GetExecutorForEngine(benchmarkPayload.Engine)
 				totalSpeed, deviceSpeeds, totalEffectiveKeyspace, agentBaseKeyspace, err := executor.RunSpeedTest(ctx, assignment, testDuration, minStatusUpdates)
 
 				if err != nil {
@@ -2820,6 +2840,26 @@ func (c *Connection) createAgentStatusMessage() (*WSMessage, error) {
 	// Get detailed OS information
 	osInfo := getDetailedOSInfo()
 
+	// Which cracking engines are ready on disk (see "capabilities" below).
+	// Computed once here so the John version/format probe can reuse the
+	// readiness decision rather than re-scanning the binaries tree.
+	engines := filesync.ReadyEngines(c.binariesDir)
+
+	// John build version + supported formats, for backend storage + UI display
+	// only — nothing here gates scheduling. Populated ONLY when a John binary is
+	// ready; otherwise the agent reports "" + an empty (non-nil) slice so the
+	// keys always marshal (version as "", formats as []). A newer backend treats
+	// the keys' presence as "this agent reported", and their absence (older
+	// agent) as "do not touch the stored values".
+	johnVersion := ""
+	johnFormats := []string{}
+	for _, e := range engines {
+		if e == "john" {
+			johnVersion, johnFormats = jobs.ProbeJohnCapabilities(c.binariesDir)
+			break
+		}
+	}
+
 	// Create status payload
 	statusPayload := map[string]interface{}{
 		"status":     "active",
@@ -2845,6 +2885,28 @@ func (c *Connection) createAgentStatusMessage() (*WSMessage, error) {
 			"hostname": hostname,
 		},
 		"os_info": osInfo,
+		// capabilities advertises the cracking engines this agent can run. The
+		// backend uses it as a fail-closed capability gate: a non-hashcat engine
+		// (John) is only ever scheduled onto an agent that lists it here, and an
+		// absent/empty set means hashcat-only.
+		//
+		// Readiness-gated: we advertise an engine ONLY when its binary is
+		// confirmed extracted on disk, for hashcat and John alike. A just-started
+		// agent with nothing extracted therefore advertises an empty set, which
+		// the backend treats as hashcat-allowed, so hashcat still runs once
+		// ensureBinary fetches its binary on the first task. Once a hashcat .7z
+		// and/or a John .zip is synced+extracted, exactly those engines are
+		// listed. Fail-closed: an unreadable/missing binaries dir advertises
+		// nothing rather than a hardcoded engine.
+		"capabilities": engines,
+		// john_version / john_formats report THIS agent's John build (version
+		// string + supported format names) to the backend for storage + display.
+		// Always present on a current agent ("" and [] when there is no John
+		// binary). An older agent omits both keys; the backend's no-clobber parse
+		// leaves the stored values untouched in that case. Display only — nothing
+		// gates scheduling on these.
+		"john_version": johnVersion,
+		"john_formats": johnFormats,
 	}
 
 	// Marshal status payload to JSON

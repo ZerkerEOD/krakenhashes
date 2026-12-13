@@ -490,6 +490,9 @@ func (h *AdminJobsHandler) ListJobWorkflows(w http.ResponseWriter, r *http.Reque
 			"loopback_all_eligible":      workflow.LoopbackAllEligible,
 			"cloud_burst_enabled":        workflow.CloudBurstEnabled,
 			"step_count":                 workflow.StepCount,
+			// Distinct engines across the workflow's steps, from ListWorkflows' cheap
+			// aggregate, so the list engine column has data without loading full steps.
+			"step_engines": workflow.StepEngines,
 		}
 
 		// Emit the JOIN-populated steps fetched above rather than workflow.Steps, which

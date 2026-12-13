@@ -89,17 +89,17 @@ func createCompletionTestJob(t *testing.T, database *db.DB) (uuid.UUID, uuid.UUI
 	var hashlistID int64
 	if err := database.QueryRowContext(ctx, `
 		INSERT INTO hashlists (name, user_id, hash_type_id, status)
-		VALUES ('completion-test', $1, 0, $2)
+		VALUES ($1, $2, 0, $3)
 		RETURNING id
-	`, user.ID, models.HashListStatusReady).Scan(&hashlistID); err != nil {
+	`, "completion-test-"+suffix, user.ID, models.HashListStatusReady).Scan(&hashlistID); err != nil {
 		t.Fatalf("failed to create test hashlist: %v", err)
 	}
 
 	presetJobID := uuid.New()
 	if _, err := database.ExecContext(ctx, `
 		INSERT INTO preset_jobs (id, name, attack_mode, priority, chunk_size_seconds)
-		VALUES ($1, 'completion-test', 0, 0, 60)
-	`, presetJobID); err != nil {
+		VALUES ($1, $2, 0, 0, 60)
+	`, presetJobID, "completion-test-"+suffix); err != nil {
 		t.Fatalf("failed to create test preset_job: %v", err)
 	}
 

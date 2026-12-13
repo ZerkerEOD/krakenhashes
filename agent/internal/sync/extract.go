@@ -1,6 +1,7 @@
 package sync
 
 import (
+	"archive/zip"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -118,15 +119,153 @@ func hashcatExecutableNames() []string {
 	return []string{"hashcat.bin", "hashcat"}
 }
 
-// hasHashcatExecutable reports whether an OS-appropriate hashcat executable is
-// present directly in binaryDir.
-func hasHashcatExecutable(binaryDir string) bool {
-	for _, name := range hashcatExecutableNames() {
+// johnExecutableNames mirrors the names resolveJohnBinary probes for. Unlike
+// hashcat, a John the Ripper (jumbo) build keeps its executable under a run/
+// subdirectory, so the run/ forms are listed first with the bare forms kept as
+// a fallback for layouts that flatten it. The names are filepath.Join'd so the
+// run/ separator is correct on every OS.
+func johnExecutableNames() []string {
+	if runtime.GOOS == "windows" {
+		return []string{
+			filepath.Join("run", "john.exe"),
+			filepath.Join("run", "john"),
+			"john.exe",
+			"john",
+		}
+	}
+	return []string{
+		filepath.Join("run", "john"),
+		"john",
+	}
+}
+
+// hasExecutableNamed reports whether any of names resolves to a non-directory
+// entry under binaryDir. Shared by the per-engine helpers so they cannot drift
+// in how they probe.
+func hasExecutableNamed(binaryDir string, names []string) bool {
+	for _, name := range names {
 		if info, err := os.Stat(filepath.Join(binaryDir, name)); err == nil && !info.IsDir() {
 			return true
 		}
 	}
 	return false
+}
+
+// hasHashcatExecutable reports whether an OS-appropriate hashcat executable is
+// present directly in binaryDir.
+func hasHashcatExecutable(binaryDir string) bool {
+	return hasExecutableNamed(binaryDir, hashcatExecutableNames())
+}
+
+// hasJohnExecutable reports whether an OS-appropriate John executable is present
+// in binaryDir (including under its run/ subdirectory).
+func hasJohnExecutable(binaryDir string) bool {
+	return hasExecutableNamed(binaryDir, johnExecutableNames())
+}
+
+/*
+ * hasAnyEngineExecutable reports whether binaryDir holds a usable executable for
+ * ANY supported engine (hashcat or John).
+ *
+ * NOTE(phase 2c/3): the extraction-completion checks in this file cannot see
+ * which engine a given binary belongs to -- that signal lives in the
+ * download-time FileInfo / binary metadata and is deliberately NOT plumbed into
+ * IsBinaryExtracted / EnsureBinaryExtracted by this package (doing so would mean
+ * reworking the sync/download protocol, which is another phase's job). Until it
+ * is, "a usable tree" means "an executable for EITHER engine is present": a
+ * hashcat .7z and a John .zip are each accepted by whichever executable they
+ * produce. The engine-AWARE name discovery a real run uses lives in
+ * resolveHashcatBinary / resolveJohnBinary, which each know their own engine.
+ */
+func hasAnyEngineExecutable(binaryDir string) bool {
+	return hasHashcatExecutable(binaryDir) || hasJohnExecutable(binaryDir)
+}
+
+/*
+ * ReadyEngines reports which cracking engines this agent can actually run right
+ * now, by scanning every binary-version subdirectory under binariesRoot for a
+ * usable executable. It is what createAgentStatusMessage advertises to the
+ * backend's fail-closed capability gate: an engine is named ONLY once its
+ * binary is confirmed present on disk, for hashcat and John alike.
+ *
+ * Consequences of that readiness gate, both intended:
+ *   - A brand-new agent with nothing extracted advertises an EMPTY set. The
+ *     backend treats empty as hashcat-allowed, so it still receives (and, via
+ *     the per-task ensureBinary chain, self-heals) hashcat work -- the same
+ *     practical result as the old hardcoded {"hashcat"} once any hashcat binary
+ *     lands.
+ *   - "john" appears only after a John binary has been synced AND extracted, so
+ *     a John task is never scheduled onto an agent that could not run it.
+ *
+ * The probing is deliberately delegated to hasHashcatExecutable /
+ * hasJohnExecutable so this cannot drift from how the executor and device
+ * detection decide what is runnable. The result is in a STABLE order (hashcat
+ * before john) and de-duplicated across subdirectories, so one hashcat build
+ * and three John builds still yield ["hashcat","john"].
+ *
+ * Fail closed: a missing or unreadable binariesRoot yields an empty slice, never
+ * a hardcoded engine. The slice is always non-nil so it marshals to [] rather
+ * than null.
+ */
+func ReadyEngines(binariesRoot string) []string {
+	engines := make([]string, 0, 2)
+
+	entries, err := os.ReadDir(binariesRoot)
+	if err != nil {
+		// No binaries directory yet (fresh agent), or it is unreadable: advertise
+		// nothing. The backend's empty-means-hashcat-allowed rule keeps hashcat
+		// working while ensureBinary fetches a binary on the first task.
+		return engines
+	}
+
+	var haveHashcat, haveJohn bool
+	for _, e := range entries {
+		if !e.IsDir() {
+			continue
+		}
+		dir := filepath.Join(binariesRoot, e.Name())
+		if !haveHashcat && hasHashcatExecutable(dir) {
+			haveHashcat = true
+		}
+		if !haveJohn && hasJohnExecutable(dir) {
+			haveJohn = true
+		}
+		if haveHashcat && haveJohn {
+			break
+		}
+	}
+
+	if haveHashcat {
+		engines = append(engines, "hashcat")
+	}
+	if haveJohn {
+		engines = append(engines, "john")
+	}
+	return engines
+}
+
+// isZipArchiveName reports whether path names a .zip archive (case-insensitive).
+func isZipArchiveName(path string) bool {
+	return strings.HasSuffix(strings.ToLower(path), ".zip")
+}
+
+// isBinaryArchiveName reports whether name is a binary archive this agent knows
+// how to extract: a hashcat .7z or a John .zip.
+func isBinaryArchiveName(name string) bool {
+	lower := strings.ToLower(name)
+	return strings.HasSuffix(lower, ".7z") || strings.HasSuffix(lower, ".zip")
+}
+
+// binaryArchiveGlob lists every binary archive (.7z or .zip) in dir, so the
+// "is there an archive to verify against?" probes treat both engines alike.
+func binaryArchiveGlob(dir string) []string {
+	var out []string
+	for _, pat := range []string{"*.7z", "*.zip"} {
+		if m, err := filepath.Glob(filepath.Join(dir, pat)); err == nil {
+			out = append(out, m...)
+		}
+	}
+	return out
 }
 
 func readMarker(binaryDir string) (*ExtractionMarker, bool) {
@@ -191,14 +330,14 @@ func writeMarkerAtomic(binaryDir string, m ExtractionMarker) error {
  * 467 MB download.
  */
 func IsBinaryExtracted(binaryDir string) bool {
-	if !hasHashcatExecutable(binaryDir) {
+	if !hasAnyEngineExecutable(binaryDir) {
 		return false
 	}
 	if _, ok := readMarker(binaryDir); ok {
 		return true
 	}
 
-	archives, _ := filepath.Glob(filepath.Join(binaryDir, "*.7z"))
+	archives := binaryArchiveGlob(binaryDir)
 	if len(archives) == 0 {
 		debug.Warning("Binary directory %s has an executable and no archive to verify against; "+
 			"treating it as extracted", binaryDir)
@@ -217,6 +356,13 @@ type archiveEntry struct {
 }
 
 func readArchiveEntries(archivePath string) ([]archiveEntry, error) {
+	if isZipArchiveName(archivePath) {
+		return readZipArchiveEntries(archivePath)
+	}
+	return read7zArchiveEntries(archivePath)
+}
+
+func read7zArchiveEntries(archivePath string) ([]archiveEntry, error) {
 	f, err := os.Open(archivePath)
 	if err != nil {
 		return nil, fmt.Errorf("open archive: %w", err)
@@ -239,6 +385,37 @@ func readArchiveEntries(archivePath string) ([]archiveEntry, error) {
 
 	out := make([]archiveEntry, 0, len(sz.File))
 	for _, file := range sz.File {
+		if file.FileInfo().IsDir() {
+			continue
+		}
+		out = append(out, archiveEntry{
+			relPath: archiveRelPath(file.Name, commonPrefix, hasCommonPrefix),
+			size:    file.FileInfo().Size(),
+			mode:    file.Mode(),
+		})
+	}
+	return out, nil
+}
+
+// readZipArchiveEntries is the .zip parallel of read7zArchiveEntries, used for
+// John (jumbo) binaries which ship as .zip. archive/zip reads only the central
+// directory here -- the payload is never decompressed -- so verification stays
+// as cheap as the 7z path.
+func readZipArchiveEntries(archivePath string) ([]archiveEntry, error) {
+	zr, err := zip.OpenReader(archivePath)
+	if err != nil {
+		return nil, fmt.Errorf("read archive: %w", err)
+	}
+	defer zr.Close()
+
+	names := make([]string, 0, len(zr.File))
+	for _, file := range zr.File {
+		names = append(names, file.Name)
+	}
+	commonPrefix, hasCommonPrefix := archiveCommonPrefixOfNames(names)
+
+	out := make([]archiveEntry, 0, len(zr.File))
+	for _, file := range zr.File {
 		if file.FileInfo().IsDir() {
 			continue
 		}
@@ -316,7 +493,7 @@ func (fs *FileSync) EnsureBinaryExtracted(archivePath, binaryDir string) error {
 
 	// Fast path: a marker that names this exact archive, plus an executable.
 	if m, ok := readMarker(binaryDir); ok && markerMatchesArchive(m, archivePath, archiveInfo) {
-		if hasHashcatExecutable(binaryDir) {
+		if hasAnyEngineExecutable(binaryDir) {
 			return nil
 		}
 		debug.Warning("Binary directory %s has a current marker but no executable; re-extracting", binaryDir)
@@ -329,7 +506,7 @@ func (fs *FileSync) EnsureBinaryExtracted(archivePath, binaryDir string) error {
 
 	// Adoption: a complete tree from before markers existed, or from an earlier
 	// run of this code whose marker write was lost.
-	if verifyTreeAgainstArchive(binaryDir, entries) && hasHashcatExecutable(binaryDir) {
+	if verifyTreeAgainstArchive(binaryDir, entries) && hasAnyEngineExecutable(binaryDir) {
 		debug.Info("Binary directory %s already matches %s; recording marker without re-extracting",
 			binaryDir, filepath.Base(archivePath))
 		return writeMarkerAtomic(binaryDir, ExtractionMarker{
@@ -428,7 +605,7 @@ func pruneExtractedTree(binaryDir string) {
 	}
 	for _, e := range entries {
 		name := e.Name()
-		if strings.HasSuffix(strings.ToLower(name), ".7z") ||
+		if isBinaryArchiveName(name) ||
 			strings.HasPrefix(name, extractTempPrefix) ||
 			name == ExtractionMarkerName {
 			continue

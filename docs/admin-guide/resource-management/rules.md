@@ -70,6 +70,50 @@ The system automatically assigns a rule type based on the file path:
 - Otherwise, it's classified as Hashcat
 - Administrators can change the type after import if needed
 
+## John the Ripper Rule Format and Upload
+
+Rules are **engine-specific**. A John job uses only **John-type** rule files and a hashcat job only
+**Hashcat-type** files — the two libraries never mix, and the job forms filter the rule picker to the
+selected engine. Set the correct **Type** when uploading so the file lands in the right library. See
+[The John the Ripper Engine](../../user-guide/john-engine.md) for the engine model.
+
+### A John rule file is a rule *body* — no `[section]` headers
+
+In a John configuration file, rules live inside a named section, for example:
+
+```
+[List.Rules:Wordlist]
+:
+c
+$[0-9]
+```
+
+A rule file uploaded to KrakenHashes must contain **only the rule lines** — the body of a single
+section — and **must not** contain any `[section]` header line. KrakenHashes writes a per-task John
+config that wraps the uploaded body in exactly one section, so a header in the file would produce an
+invalid, nested configuration.
+
+!!! warning "Uploads with a `[section]` header are rejected"
+    If an uploaded John rule file contains a line like `[List.Rules:...]`, the upload is rejected.
+    Strip the header and upload only the rule lines beneath it.
+
+**Valid John rule file (body only):**
+
+```
+# One John rule per line, no section header
+:
+c
+$[0-9]
+$[0-9]$[0-9]
+l $[0-9]
+```
+
+### Rule counting is an estimate for John
+
+John rule syntax can expand a single line into many generated rules (for example with
+character-class ranges). KrakenHashes uses a John-aware counter for John-type files — hashcat's
+counter miscounts John syntax — and the result is reported as an **estimate**, not an exact total.
+
 ## Rule Splitting for Large Files
 
 KrakenHashes includes an intelligent rule splitting system for distributing work across multiple agents:

@@ -30,6 +30,31 @@ export interface Agent {
     };
     version: string;
     hardware: AgentHardware;
+    /**
+     * Cracking engines this agent advertises (e.g. `["hashcat"]`,
+     * `["hashcat","john"]`). Serialized as `capabilities` (JSONB on the agent).
+     * Empty or absent means hashcat-only (fail-closed) — display treats it as
+     * a single "hashcat" engine.
+     */
+    capabilities?: string[];
+    /**
+     * John the Ripper binary version pattern (same syntax as `binaryVersion`,
+     * e.g. "default", "1.9.x"). Serialized as `john_binary_version`. Empty when
+     * the agent has no John binary.
+     */
+    john_binary_version?: string;
+    /**
+     * Version string of the John build the agent probed and reported (e.g.
+     * "1.9.0-jumbo-1"). Serialized as `john_version`. Empty when the agent has
+     * no John binary / never reported it. Display only — no scheduling gating.
+     */
+    john_version?: string;
+    /**
+     * Format names the agent's John build supports (e.g. `["nt","raw-md5"]`),
+     * as probed and reported. Serialized as `john_formats`. Empty = none known.
+     * Display only.
+     */
+    john_formats?: string[];
     teams: {
         id: string;
         name: string;
@@ -163,6 +188,15 @@ export interface AgentDevice {
     enabled: boolean;
     runtime_options: RuntimeOption[];
     selected_runtime: string;
+    /**
+     * OpenCL device number John the Ripper would target for this device. Only a
+     * GPU agent running an OpenCL John build reports it; it is absent on
+     * hashcat-only agents, on CPU devices, and on agents that have not reported
+     * a John OpenCL device list. The agent-detail view renders an em-dash when
+     * it is unset, so the display degrades gracefully to empty rather than
+     * erroring. Serialized as `john_opencl_device_id` (additive; omitted today).
+     */
+    john_opencl_device_id?: number | null;
     created_at: string;
     updated_at: string;
 }

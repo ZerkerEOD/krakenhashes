@@ -7,14 +7,14 @@ import (
 
 func TestParse(t *testing.T) {
 	tests := []struct {
-		name        string
-		pattern     string
-		wantType    PatternType
-		wantMajor   *int
-		wantMinor   *int
-		wantPatch   *int
-		wantSuffix  string
-		wantErr     bool
+		name       string
+		pattern    string
+		wantType   PatternType
+		wantMajor  *int
+		wantMinor  *int
+		wantPatch  *int
+		wantSuffix string
+		wantErr    bool
 	}{
 		{
 			name:     "default pattern",
@@ -269,7 +269,7 @@ func TestVersionCompare(t *testing.T) {
 		{"7.0.0", "7.1.0", -1},
 		{"7.1.2", "7.1.1", 1},
 		{"8.0.0", "7.9.9", 1},
-		{"7.1.2", "7.1.2-NTLMv3", -1}, // No suffix < with suffix alphabetically
+		{"7.1.2", "7.1.2-NTLMv3", -1},     // No suffix < with suffix alphabetically
 		{"7.1.2-NTLMv3", "7.1.2-aaa", -1}, // NTLMv3 < aaa (uppercase < lowercase in ASCII)
 	}
 
@@ -287,14 +287,14 @@ func TestVersionCompare(t *testing.T) {
 
 func TestGenerateAvailablePatterns(t *testing.T) {
 	binaries := []BinaryInfo{
-		{ID: 1, Version: "6.2.6", IsDefault: false, IsActive: true},
-		{ID: 2, Version: "7.1.1", IsDefault: false, IsActive: true},
-		{ID: 3, Version: "7.1.2", IsDefault: false, IsActive: true},
-		{ID: 4, Version: "7.1.2-NTLMv3", IsDefault: true, IsActive: true},
-		{ID: 5, Version: "7.2.1", IsDefault: false, IsActive: true},
+		{ID: 1, Type: BinaryTypeHashcat, Version: "6.2.6", IsDefault: false, IsActive: true},
+		{ID: 2, Type: BinaryTypeHashcat, Version: "7.1.1", IsDefault: false, IsActive: true},
+		{ID: 3, Type: BinaryTypeHashcat, Version: "7.1.2", IsDefault: false, IsActive: true},
+		{ID: 4, Type: BinaryTypeHashcat, Version: "7.1.2-NTLMv3", IsDefault: true, IsActive: true},
+		{ID: 5, Type: BinaryTypeHashcat, Version: "7.2.1", IsDefault: false, IsActive: true},
 	}
 
-	resp := GenerateAvailablePatterns(binaries)
+	resp := GenerateAvailablePatterns(BinaryTypeHashcat, binaries)
 
 	// Check patterns exist
 	if len(resp.Patterns) < 3 {
@@ -364,13 +364,19 @@ type mockBinaryStore struct {
 	binaries []BinaryInfo
 }
 
-func (m *mockBinaryStore) ListActive(ctx context.Context) ([]BinaryInfo, error) {
-	return m.binaries, nil
+func (m *mockBinaryStore) ListActive(ctx context.Context, binaryType BinaryType) ([]BinaryInfo, error) {
+	var out []BinaryInfo
+	for _, b := range m.binaries {
+		if b.Type == binaryType {
+			out = append(out, b)
+		}
+	}
+	return out, nil
 }
 
-func (m *mockBinaryStore) GetDefault(ctx context.Context) (*BinaryInfo, error) {
+func (m *mockBinaryStore) GetDefault(ctx context.Context, binaryType BinaryType) (*BinaryInfo, error) {
 	for _, b := range m.binaries {
-		if b.IsDefault {
+		if b.IsDefault && b.Type == binaryType {
 			return &b, nil
 		}
 	}
@@ -380,11 +386,11 @@ func (m *mockBinaryStore) GetDefault(ctx context.Context) (*BinaryInfo, error) {
 func TestResolver_ResolveForTask(t *testing.T) {
 	store := &mockBinaryStore{
 		binaries: []BinaryInfo{
-			{ID: 1, Version: "6.2.6", IsDefault: false, IsActive: true},
-			{ID: 2, Version: "7.1.1", IsDefault: false, IsActive: true},
-			{ID: 3, Version: "7.1.2", IsDefault: true, IsActive: true},
-			{ID: 4, Version: "7.1.2-NTLMv3", IsDefault: false, IsActive: true},
-			{ID: 5, Version: "7.2.1", IsDefault: false, IsActive: true},
+			{ID: 1, Type: BinaryTypeHashcat, Version: "6.2.6", IsDefault: false, IsActive: true},
+			{ID: 2, Type: BinaryTypeHashcat, Version: "7.1.1", IsDefault: false, IsActive: true},
+			{ID: 3, Type: BinaryTypeHashcat, Version: "7.1.2", IsDefault: true, IsActive: true},
+			{ID: 4, Type: BinaryTypeHashcat, Version: "7.1.2-NTLMv3", IsDefault: false, IsActive: true},
+			{ID: 5, Type: BinaryTypeHashcat, Version: "7.2.1", IsDefault: false, IsActive: true},
 		},
 	}
 	resolver := NewResolver(store)
@@ -408,7 +414,7 @@ func TestResolver_ResolveForTask(t *testing.T) {
 		{"agent default, job 7.1.2-NTLMv3", "default", "7.1.2-NTLMv3", 4, false},
 
 		// Both specific
-		{"agent 7.x, job 7.1.2", "7.x", "7.1.2", 3, false}, // Default matches
+		{"agent 7.x, job 7.1.2", "7.x", "7.1.2", 3, false},     // Default matches
 		{"agent 7.1.x, job 7.1.2", "7.1.x", "7.1.2", 3, false}, // Default matches
 		{"agent 7.1.2, job 7.1.2-NTLMv3", "7.1.2", "7.1.2-NTLMv3", 4, false},
 
@@ -419,7 +425,7 @@ func TestResolver_ResolveForTask(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			id, err := resolver.ResolveForTaskStr(context.Background(), tt.agentPattern, tt.jobPattern)
+			id, err := resolver.ResolveForTaskStr(context.Background(), BinaryTypeHashcat, tt.agentPattern, tt.jobPattern)
 			if (err != nil) != tt.wantErr {
 				t.Errorf("ResolveForTask() error = %v, wantErr %v", err, tt.wantErr)
 				return

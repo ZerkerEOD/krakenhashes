@@ -50,6 +50,7 @@ import {
   JobWorkflowStep,
   isLoopbackEligible
 } from '../../types/adminJobs';
+import { useEngines } from '../../hooks/useEngines';
 
 // Helper function to get attack mode display name
 const getAttackModeName = (mode?: AttackMode): string => {
@@ -66,6 +67,9 @@ const getAttackModeName = (mode?: AttackMode): string => {
 
 const JobWorkflowFormPage: React.FC = () => {
   const { t } = useTranslation('admin');
+  // The per-step engine badge is shown only while the John gate is on; with it
+  // off a step's engine is always hashcat and the badge is not rendered.
+  const { johnEnabled } = useEngines();
   const { jobWorkflowId } = useParams<{ jobWorkflowId?: string }>();
   const navigate = useNavigate();
   const isEditing = Boolean(jobWorkflowId);
@@ -539,6 +543,14 @@ const JobWorkflowFormPage: React.FC = () => {
                                     secondary={
                                       <Stack spacing={1} sx={{ mt: 1 }}>
                                         <Box display="flex" flexWrap="wrap" gap={1}>
+                                          {johnEnabled && workflowStep?.preset_job_engine && workflowStep.preset_job_engine !== 'hashcat' && (
+                                            <Chip
+                                              label={t('workflows.form.engineBadge', { engine: workflowStep.preset_job_engine === 'john' ? 'John' : workflowStep.preset_job_engine }) as string}
+                                              size="small"
+                                              color="info"
+                                              variant="outlined"
+                                            />
+                                          )}
                                           {workflowStep?.preset_job_attack_mode !== undefined && (
                                             <Chip
                                               label={getAttackModeName(workflowStep.preset_job_attack_mode)}

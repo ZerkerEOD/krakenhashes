@@ -47,27 +47,49 @@ func (s *store) CreateVersion(ctx context.Context, version *BinaryVersion) error
 	return nil
 }
 
+// rowScanner is satisfied by both *sql.Row and *sql.Rows, letting
+// scanBinaryVersion serve single-row and multi-row queries alike.
+type rowScanner interface {
+	Scan(dest ...any) error
+}
+
+// scanBinaryVersion scans one binary_versions row (the canonical 16-column
+// order used by every SELECT in this store) into v. source_url is nullable in
+// the schema (e.g. uploaded binaries have no source URL), so it is scanned via
+// a sql.NullString and flattened to "" — scanning a NULL straight into the
+// plain-string field crashes the scan and, because ListVersions sits on the
+// scheduler's benchmark hot path, wedges all dispatch. description and version
+// are already *string and tolerate NULL natively.
+func scanBinaryVersion(row rowScanner, v *BinaryVersion) error {
+	var sourceURL sql.NullString
+	if err := row.Scan(
+		&v.ID,
+		&v.BinaryType,
+		&v.CompressionType,
+		&sourceURL,
+		&v.FileName,
+		&v.MD5Hash,
+		&v.FileSize,
+		&v.CreatedAt,
+		&v.CreatedBy,
+		&v.IsActive,
+		&v.IsDefault,
+		&v.LastVerifiedAt,
+		&v.VerificationStatus,
+		&v.SourceType,
+		&v.Description,
+		&v.Version,
+	); err != nil {
+		return err
+	}
+	v.SourceURL = sourceURL.String
+	return nil
+}
+
 // GetVersion implements Store.GetVersion
 func (s *store) GetVersion(ctx context.Context, id int64) (*BinaryVersion, error) {
 	version := &BinaryVersion{}
-	err := s.db.QueryRowContext(ctx, queries.GetBinaryVersion, id).Scan(
-		&version.ID,
-		&version.BinaryType,
-		&version.CompressionType,
-		&version.SourceURL,
-		&version.FileName,
-		&version.MD5Hash,
-		&version.FileSize,
-		&version.CreatedAt,
-		&version.CreatedBy,
-		&version.IsActive,
-		&version.IsDefault,
-		&version.LastVerifiedAt,
-		&version.VerificationStatus,
-		&version.SourceType,
-		&version.Description,
-		&version.Version,
-	)
+	err := scanBinaryVersion(s.db.QueryRowContext(ctx, queries.GetBinaryVersion, id), version)
 	if err == sql.ErrNoRows {
 		return nil, fmt.Errorf("binary version not found: %d", id)
 	}
@@ -113,25 +135,7 @@ func (s *store) ListVersions(ctx context.Context, filters map[string]interface{}
 	var versions []*BinaryVersion
 	for rows.Next() {
 		version := &BinaryVersion{}
-		err := rows.Scan(
-			&version.ID,
-			&version.BinaryType,
-			&version.CompressionType,
-			&version.SourceURL,
-			&version.FileName,
-			&version.MD5Hash,
-			&version.FileSize,
-			&version.CreatedAt,
-			&version.CreatedBy,
-			&version.IsActive,
-			&version.IsDefault,
-			&version.LastVerifiedAt,
-			&version.VerificationStatus,
-			&version.SourceType,
-			&version.Description,
-			&version.Version,
-		)
-		if err != nil {
+		if err := scanBinaryVersion(rows, version); err != nil {
 			return nil, fmt.Errorf("failed to scan binary version: %w", err)
 		}
 		versions = append(versions, version)
@@ -199,24 +203,7 @@ func (s *store) DeleteVersion(ctx context.Context, id int64) error {
 // GetLatestActive implements Store.GetLatestActive
 func (s *store) GetLatestActive(ctx context.Context, binaryType BinaryType) (*BinaryVersion, error) {
 	version := &BinaryVersion{}
-	err := s.db.QueryRowContext(ctx, queries.GetLatestActiveBinaryVersion, binaryType).Scan(
-		&version.ID,
-		&version.BinaryType,
-		&version.CompressionType,
-		&version.SourceURL,
-		&version.FileName,
-		&version.MD5Hash,
-		&version.FileSize,
-		&version.CreatedAt,
-		&version.CreatedBy,
-		&version.IsActive,
-		&version.IsDefault,
-		&version.LastVerifiedAt,
-		&version.VerificationStatus,
-		&version.SourceType,
-		&version.Description,
-		&version.Version,
-	)
+	err := scanBinaryVersion(s.db.QueryRowContext(ctx, queries.GetLatestActiveBinaryVersion, binaryType), version)
 	if err == sql.ErrNoRows {
 		return nil, fmt.Errorf("no active verified version found for type: %s", binaryType)
 	}
@@ -284,24 +271,7 @@ func (s *store) SetDefault(ctx context.Context, id int64) error {
 // GetDefault implements Store.GetDefault
 func (s *store) GetDefault(ctx context.Context, binaryType BinaryType) (*BinaryVersion, error) {
 	version := &BinaryVersion{}
-	err := s.db.QueryRowContext(ctx, queries.GetDefaultBinaryVersion, binaryType).Scan(
-		&version.ID,
-		&version.BinaryType,
-		&version.CompressionType,
-		&version.SourceURL,
-		&version.FileName,
-		&version.MD5Hash,
-		&version.FileSize,
-		&version.CreatedAt,
-		&version.CreatedBy,
-		&version.IsActive,
-		&version.IsDefault,
-		&version.LastVerifiedAt,
-		&version.VerificationStatus,
-		&version.SourceType,
-		&version.Description,
-		&version.Version,
-	)
+	err := scanBinaryVersion(s.db.QueryRowContext(ctx, queries.GetDefaultBinaryVersion, binaryType), version)
 	if err == sql.ErrNoRows {
 		return nil, fmt.Errorf("no default binary version found for type: %s", binaryType)
 	}

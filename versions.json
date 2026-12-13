@@ -1,9 +1,9 @@
 {
-    "release": "3.2.0",
-    "backend": "3.2.0",
-    "frontend": "3.2.0",
-    "agent": "3.2.0",
-    "launcher": "3.2.0",
-    "api": "3.2.0",
-    "database": "3.2.0"
+    "release": "3.3.0",
+    "backend": "3.3.0",
+    "frontend": "3.3.0",
+    "agent": "3.3.0",
+    "launcher": "3.3.0",
+    "api": "3.3.0",
+    "database": "3.3.0"
 }

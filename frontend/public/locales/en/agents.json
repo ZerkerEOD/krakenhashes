@@ -44,6 +44,7 @@
     "name": "Name",
     "runtime": "Runtime",
     "specs": "Specs",
+    "johnOpenclDevice": "John OpenCL Device",
     "defaultDeviceType": "GPU"
   },
   "actions": {
@@ -233,6 +234,12 @@
     "enabled": "Enabled",
     "binaryConfiguration": "Agent Binary Configuration",
     "hashcatBinary": "Hashcat Binary",
+    "johnBinary": "John Binary",
+    "johnVersion": "John Version",
+    "johnFormats": "John Formats",
+    "engines": "Engines",
+    "processors": "Processor(s)",
+    "cpuCoresThreads": "{{cores}} cores / {{threads}} threads",
     "lastActivity": "Last Activity",
     "action": "Action",
     "time": "Time",

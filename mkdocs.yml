@@ -125,6 +125,7 @@ nav:
     - Teams: user-guide/teams.md
     - Managing Hashlists: user-guide/hashlists.md
     - Jobs & Workflows: user-guide/jobs-workflows.md
+    - Cracking Engines (hashcat & John): user-guide/john-engine.md
     - Loopback: user-guide/loopback.md
     - Wordlists & Rules: user-guide/wordlists-rules.md
     - Wordlist Filtering: user-guide/wordlist-filtering.md
@@ -218,6 +219,7 @@ nav:
       - Increment Mode: reference/architecture/increment-mode.md
       - Job Completion System: reference/architecture/job-completion-system.md
       - Job Update System: reference/architecture/job-update-system.md
+      - John Engine: reference/architecture/john-engine.md
       - Loopback Sessions: reference/architecture/loopback.md
       - Network Share Storage: reference/architecture/network-share-storage.md
       - Notification System: reference/architecture/notification-system.md

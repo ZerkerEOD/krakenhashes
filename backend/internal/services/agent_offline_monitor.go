@@ -202,7 +202,7 @@ func (m *AgentOfflineMonitor) sendOfflineNotification(ctx context.Context, buffe
 		return fmt.Errorf("failed to get agent: %w", err)
 	}
 	if agent == nil {
-		debug.Warning("Agent not found, skipping notification", map[string]interface{}{
+		debug.Warning("Agent not found, skipping notification %v", map[string]interface{}{
 			"agent_id": buffer.AgentID,
 		})
 		return nil
@@ -210,7 +210,7 @@ func (m *AgentOfflineMonitor) sendOfflineNotification(ctx context.Context, buffe
 
 	// Get agent owner
 	if agent.OwnerID == nil {
-		debug.Warning("Agent has no owner, skipping notification", map[string]interface{}{
+		debug.Warning("Agent has no owner, skipping notification %v", map[string]interface{}{
 			"agent_id": buffer.AgentID,
 		})
 		return nil

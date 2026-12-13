@@ -49,6 +49,8 @@ import { listAccessibleCharsets } from '../../services/customCharsetService';
 import FilterCriteriaForm, { isFilterEmpty } from '../wordlists/FilterCriteriaForm';
 import { WordlistFilter } from '../../types/wordlists';
 import { formatKeyspace } from '../../utils/jobProgress';
+import { useEngines } from '../../hooks/useEngines';
+import { EngineId, EngineOptions, JohnCompute } from '../../types/adminJobs';
 
 interface PresetJob {
   id: string;
@@ -65,6 +67,10 @@ interface PresetJob {
   keyspace?: number | null;
   effective_keyspace?: string | null;
   is_accurate_keyspace?: boolean;
+  // Cracking engine so a John preset is badged distinctly from hashcat.
+  // Absent/"hashcat" for every pre-John preset.
+  engine?: EngineId;
+  engine_options?: EngineOptions;
 }
 
 interface JobWorkflow {
@@ -82,6 +88,7 @@ interface JobWorkflow {
     allow_high_priority_override?: boolean;
     loopback_enabled?: boolean; // GH #64
     loopback_effective?: boolean; // Server-computed eligibility - do not recompute here (GH #78)
+    preset_job_engine?: string; // Step's preset engine ("hashcat"/"john") for the badge
   }>;
 }
 
@@ -110,7 +117,7 @@ interface ClientPotfile {
 
 interface FormData {
   wordlists: Array<{ id: number; name: string; file_size: number }>;
-  rules: Array<{ id: number; name: string; rule_count: number }>;
+  rules: Array<{ id: number; name: string; rule_count: number; rule_type?: string }>;
   binary_versions: Array<{ id: number; version: string; type: string }>;
   client_wordlists?: ClientWordlist[];
   client_potfile?: ClientPotfile | null;
@@ -154,6 +161,10 @@ export default function CreateJobDialog({
 }: CreateJobDialogProps) {
   const navigate = useNavigate();
   const { t } = useTranslation('hashlists');
+  // John is selectable in the custom-job path only when the backend gate is on.
+  // While it is off, johnEnabled is false and this dialog renders exactly as
+  // before John: no engine selector, no compute control, hashcat modes/rules.
+  const { johnEnabled } = useEngines();
   const [loading, setLoading] = useState(false);
   const [loadingMessage, setLoadingMessage] = useState(t('createJob.loadingDefault') as string);
   const [error, setError] = useState<string | null>(null);
@@ -173,6 +184,13 @@ export default function CreateJobDialog({
   const [combWordlist1, setCombWordlist1] = useState<string>('');
   const [combWordlist2, setCombWordlist2] = useState<string>('');
   const [maxAgentsLimit, setMaxAgentsLimit] = useState<number>(0); // 0 = no limit (GH #126)
+
+  // Engine selection (John integration). Kept OUT of the customJob object so the
+  // hashcat payload stays byte-identical: engine/engine_options are attached to
+  // the request only when John is both enabled and selected.
+  const [engine, setEngine] = useState<EngineId>('hashcat');
+  const [johnCompute, setJohnCompute] = useState<JohnCompute>('auto');
+  const isJohn = johnEnabled && engine === 'john';
   const [customJob, setCustomJob] = useState({
     name: '',
     attack_mode: 0,
@@ -259,6 +277,16 @@ export default function CreateJobDialog({
 
     return options;
   }, [formData, t]);
+
+  // Rules offered for the selected engine. Dormant: while John is disabled the
+  // list is returned unfiltered, identical to pre-John. Only once John is on do
+  // we split rules by engine (john rules for John, hashcat/custom otherwise).
+  const engineFilteredRules = useMemo(() => {
+    const all = formData?.rules || [];
+    if (!johnEnabled) return all;
+    if (engine === 'john') return all.filter(r => r.rule_type === 'john');
+    return all.filter(r => r.rule_type !== 'john');
+  }, [formData, johnEnabled, engine]);
 
   // Fetch available jobs and workflows
   useEffect(() => {
@@ -415,6 +443,13 @@ export default function CreateJobDialog({
           customJobPayload.loopback = true;
         }
 
+        // Engine is attached ONLY for a John job. A hashcat job sends no engine
+        // fields, keeping the request byte-identical to the pre-John behavior.
+        if (isJohn) {
+          customJobPayload.engine = 'john';
+          customJobPayload.engine_options = { john_compute: johnCompute };
+        }
+
         payload = {
           type: 'custom',
           custom_job: customJobPayload,
@@ -512,6 +547,9 @@ export default function CreateJobDialog({
       });
       setTabValue(0);
       setCustomJobName('');
+      // Reset engine selection (John integration)
+      setEngine('hashcat');
+      setJohnCompute('auto');
       // Reset ephemeral filter state
       setFilterEnabled(false);
       setCustomFilter({});
@@ -648,8 +686,23 @@ export default function CreateJobDialog({
                                       label={t('createJob.canInterrupt') as string}
                                       color="error"
                                       variant="filled"
+                                      sx={{ mr: 1 }}
                                     />
                                   )}
+                                  {johnEnabled && Array.from(new Set(
+                                    (workflow.steps || [])
+                                      .map(s => s.preset_job_engine)
+                                      .filter((e): e is string => !!e && e !== 'hashcat')
+                                  )).map(e => (
+                                    <Chip
+                                      key={e}
+                                      size="small"
+                                      color="info"
+                                      variant="outlined"
+                                      label={e === 'john' ? (t('createJob.form.engineJohn') as string) : e}
+                                      sx={{ mr: 1 }}
+                                    />
+                                  ))}
                                 </Box>
                                 {workflow.steps && workflow.steps.length > 0 && (
                                   <Typography variant="caption" display="block" sx={{ mt: 1 }}>
@@ -748,6 +801,15 @@ export default function CreateJobDialog({
                                   </Typography>
                                 )}
                                 <Box sx={{ mt: 1 }}>
+                                  {johnEnabled && job.engine && job.engine !== 'hashcat' && (
+                                    <Chip
+                                      size="small"
+                                      color="info"
+                                      variant="outlined"
+                                      label={job.engine === 'john' ? (t('createJob.form.engineJohn') as string) : job.engine}
+                                      sx={{ mr: 1 }}
+                                    />
+                                  )}
                                   <Chip
                                     size="small"
                                     label={getAttackModeName(job.attack_mode)}
@@ -809,6 +871,75 @@ export default function CreateJobDialog({
                     />
                   </Grid>
 
+                  {/* Engine selector — only when the John gate is on. With it off
+                      this is not rendered and the engine is implicitly hashcat,
+                      so the form is identical to pre-John. Selecting John
+                      restricts the attack modes to wordlist (0) and mask (3). */}
+                  {johnEnabled && (
+                    <Grid item xs={12} sm={isJohn ? 6 : 12}>
+                      <FormControl fullWidth>
+                        <InputLabel>{t('createJob.form.engineLabel') as string}</InputLabel>
+                        <Select
+                          value={engine}
+                          onChange={(e) => {
+                            const newEngine = e.target.value as EngineId;
+                            setEngine(newEngine);
+                            if (newEngine === 'john') {
+                              // John can only run wordlist (0) / mask (3): reset the
+                              // attack mode if the current one is not supported. John
+                              // also does not support mask increment this release, so
+                              // force increment_mode off either way (a stale value would
+                              // otherwise be submitted and rejected by the backend).
+                              if (![0, 3].includes(customJob.attack_mode)) {
+                                setCustomJob(prev => ({
+                                  ...prev,
+                                  attack_mode: 0,
+                                  wordlist_ids: [],
+                                  rule_ids: [],
+                                  mask: '',
+                                  association_wordlist_id: undefined,
+                                  custom_charsets: null,
+                                  custom_charset_file_ids: null,
+                                  hex_charset: false,
+                                  increment_mode: 'off'
+                                }));
+                                setCombWordlist1('');
+                                setCombWordlist2('');
+                                setSelectedAssociationWordlist('');
+                              } else {
+                                setCustomJob(prev => ({ ...prev, increment_mode: 'off' }));
+                              }
+                            }
+                          }}
+                          label={t('createJob.form.engineLabel') as string}
+                        >
+                          <MenuItem value="hashcat">{t('createJob.form.engineHashcat') as string}</MenuItem>
+                          <MenuItem value="john">{t('createJob.form.engineJohn') as string}</MenuItem>
+                        </Select>
+                        <FormHelperText>{t('createJob.form.engineHelper') as string}</FormHelperText>
+                      </FormControl>
+                    </Grid>
+                  )}
+
+                  {/* John compute preference (auto/cpu/opencl) — John only. */}
+                  {isJohn && (
+                    <Grid item xs={12} sm={6}>
+                      <FormControl fullWidth>
+                        <InputLabel>{t('createJob.form.johnComputeLabel') as string}</InputLabel>
+                        <Select
+                          value={johnCompute}
+                          onChange={(e) => setJohnCompute(e.target.value as JohnCompute)}
+                          label={t('createJob.form.johnComputeLabel') as string}
+                        >
+                          <MenuItem value="auto">{t('createJob.form.johnComputeAuto') as string}</MenuItem>
+                          <MenuItem value="cpu">{t('createJob.form.johnComputeCpu') as string}</MenuItem>
+                          <MenuItem value="opencl">{t('createJob.form.johnComputeOpencl') as string}</MenuItem>
+                        </Select>
+                        <FormHelperText>{t('createJob.form.johnComputeHelper') as string}</FormHelperText>
+                      </FormControl>
+                    </Grid>
+                  )}
+
                   <Grid item xs={12} sm={6}>
                     <FormControl fullWidth>
                       <InputLabel>{t('createJob.form.attackModeLabel') as string}</InputLabel>
@@ -836,18 +967,20 @@ export default function CreateJobDialog({
                         label={t('createJob.form.attackModeLabel') as string}
                       >
                         <MenuItem value={0}>{t('createJob.form.attackModeDictionary') as string}</MenuItem>
-                        <MenuItem value={1}>{t('createJob.form.attackModeCombination') as string}</MenuItem>
+                        {!isJohn && <MenuItem value={1}>{t('createJob.form.attackModeCombination') as string}</MenuItem>}
                         <MenuItem value={3}>{t('createJob.form.attackModeBruteforce') as string}</MenuItem>
-                        <MenuItem value={6}>{t('createJob.form.attackModeHybridWordlistMask') as string}</MenuItem>
-                        <MenuItem value={7}>{t('createJob.form.attackModeHybridMaskWordlist') as string}</MenuItem>
-                        <MenuItem
-                          value={9}
-                          disabled={hasMixedWorkFactors || associationWordlists.length === 0}
-                        >
-                          {t('createJob.form.attackModeAssociation') as string}
-                          {hasMixedWorkFactors && (t('createJob.form.associationBlockedMixed') as string)}
-                          {!hasMixedWorkFactors && associationWordlists.length === 0 && (t('createJob.form.associationNoWordlists') as string)}
-                        </MenuItem>
+                        {!isJohn && <MenuItem value={6}>{t('createJob.form.attackModeHybridWordlistMask') as string}</MenuItem>}
+                        {!isJohn && <MenuItem value={7}>{t('createJob.form.attackModeHybridMaskWordlist') as string}</MenuItem>}
+                        {!isJohn && (
+                          <MenuItem
+                            value={9}
+                            disabled={hasMixedWorkFactors || associationWordlists.length === 0}
+                          >
+                            {t('createJob.form.attackModeAssociation') as string}
+                            {hasMixedWorkFactors && (t('createJob.form.associationBlockedMixed') as string)}
+                            {!hasMixedWorkFactors && associationWordlists.length === 0 && (t('createJob.form.associationNoWordlists') as string)}
+                          </MenuItem>
+                        )}
                       </Select>
                     </FormControl>
                   </Grid>
@@ -857,6 +990,7 @@ export default function CreateJobDialog({
                       value={customJob.binary_version}
                       onChange={(value) => setCustomJob(prev => ({ ...prev, binary_version: value }))}
                       margin="none"
+                      engine={isJohn ? 'john' : undefined}
                       helperText={t('createJob.form.binaryVersionHelper') as string}
                     />
                   </Grid>
@@ -914,9 +1048,9 @@ export default function CreateJobDialog({
                       </Grid>
                       <Grid item xs={12}>
                         <Autocomplete
-                          options={formData?.rules || []}
+                          options={engineFilteredRules}
                           getOptionLabel={(option) => t('createJob.form.ruleOptionLabel', { name: option.name, count: option.rule_count }) as string}
-                          value={formData?.rules?.find(r => customJob.rule_ids.includes(String(r.id))) || null}
+                          value={engineFilteredRules.find(r => customJob.rule_ids.includes(String(r.id))) || null}
                           onChange={(e, newValue) => {
                             setCustomJob(prev => ({
                               ...prev,
@@ -1269,8 +1403,9 @@ export default function CreateJobDialog({
                     </Grid>
                   )}
 
-                  {/* Increment Mode - only for mask-based attacks */}
-                  {(customJob.attack_mode === 3 || customJob.attack_mode === 6 || customJob.attack_mode === 7) && (
+                  {/* Increment Mode - only for mask-based attacks.
+                      Hidden for John: mask increment is unsupported this release. */}
+                  {!isJohn && (customJob.attack_mode === 3 || customJob.attack_mode === 6 || customJob.attack_mode === 7) && (
                     <>
                       <Grid item xs={12}>
                         <FormControl fullWidth>
@@ -1374,9 +1509,9 @@ export default function CreateJobDialog({
                       </Grid>
                       <Grid item xs={12}>
                         <Autocomplete
-                          options={formData?.rules || []}
+                          options={engineFilteredRules}
                           getOptionLabel={(option) => t('createJob.form.ruleOptionLabel', { name: option.name, count: option.rule_count }) as string}
-                          value={formData?.rules?.find(r => customJob.rule_ids.includes(String(r.id))) || null}
+                          value={engineFilteredRules.find(r => customJob.rule_ids.includes(String(r.id))) || null}
                           onChange={(e, newValue) => {
                             setCustomJob(prev => ({
                               ...prev,

@@ -984,7 +984,10 @@ func (s *AgentService) HasEnabledDevices(agentID int) (bool, error) {
 // storageTier and networkShareMountPath are pointers so a partial settings PUT
 // (e.g. an enable toggle that omits them) PRESERVES the current values instead
 // of resetting the tier to full_cache. nil = keep existing.
-func (s *AgentService) UpdateAgent(ctx context.Context, agentID int, isEnabled bool, ownerID *string, extraParameters string, binaryVersion string, storageTier *string, networkShareMountPath *string) error {
+// johnBinaryVersion follows the same rule: nil keeps the stored John pattern
+// (a request that omits it never touches it); an explicit empty string means
+// "default", exactly like binaryVersion.
+func (s *AgentService) UpdateAgent(ctx context.Context, agentID int, isEnabled bool, ownerID *string, extraParameters string, binaryVersion string, johnBinaryVersion *string, storageTier *string, networkShareMountPath *string) error {
 	// First check if agent exists; capture prior IsEnabled so a false→true
 	// transition can reset the benchmark health counters. Without this
 	// reset, manually re-enabling an auto-quarantined agent leaves its
@@ -999,6 +1002,16 @@ func (s *AgentService) UpdateAgent(ctx context.Context, agentID int, isEnabled b
 	// Default to "default" if empty
 	if binaryVersion == "" {
 		binaryVersion = "default"
+	}
+
+	// John pattern: preserve the stored value when omitted; same "empty means
+	// default" validation as the hashcat pattern when given.
+	johnVersion := existing.JohnBinaryVersion
+	if johnBinaryVersion != nil {
+		johnVersion = *johnBinaryVersion
+	}
+	if johnVersion == "" {
+		johnVersion = "default"
 	}
 
 	// Resolve tier + mount path, preserving the current values when the caller
@@ -1025,7 +1038,7 @@ func (s *AgentService) UpdateAgent(ctx context.Context, agentID int, isEnabled b
 	}
 
 	// Update agent in database
-	if err := s.agentRepo.UpdateAgentSettings(ctx, agentID, isEnabled, ownerID, extraParameters, binaryVersion, tier, mountPath); err != nil {
+	if err := s.agentRepo.UpdateAgentSettings(ctx, agentID, isEnabled, ownerID, extraParameters, binaryVersion, johnVersion, tier, mountPath); err != nil {
 		return err
 	}
 
@@ -1056,6 +1069,22 @@ func (s *AgentService) UpdateAgent(ctx context.Context, agentID int, isEnabled b
 // UpdateAgentOSInfo updates an agent's OS information
 func (s *AgentService) UpdateAgentOSInfo(ctx context.Context, agentID int, osInfo map[string]interface{}) error {
 	return s.agentRepo.UpdateOSInfo(ctx, agentID, osInfo)
+}
+
+// UpdateAgentCapabilities persists the engine capability set an agent
+// advertised in its status payload. Thin pass-through, same shape as
+// UpdateAgentOSInfo.
+func (s *AgentService) UpdateAgentCapabilities(ctx context.Context, agentID int, caps []string) error {
+	return s.agentRepo.UpdateAgentCapabilities(ctx, agentID, caps)
+}
+
+// UpdateAgentJohnCapabilities persists the John build version + supported
+// formats an agent probed and reported in its status payload. Thin pass-through,
+// same shape as UpdateAgentCapabilities. Display only — nothing gates scheduling
+// on these. An empty version is stored as SQL NULL and a nil/empty formats slice
+// as an empty JSON array by the repository.
+func (s *AgentService) UpdateAgentJohnCapabilities(ctx context.Context, agentID int, version string, formats []string) error {
+	return s.agentRepo.UpdateAgentJohnCapabilities(ctx, agentID, version, formats)
 }
 
 // GetUserAgentsWithTasks retrieves agents owned by a user along with their current task information

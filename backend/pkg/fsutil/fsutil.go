@@ -6,6 +6,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 )
 
@@ -243,6 +244,81 @@ func CountHashcatRules(filePath string) (int64, error) {
 	return count, nil
 }
 
+// johnSectionHeaderRE matches a john.conf-style section header line, e.g.
+// "[List.Rules:Wordlist]". Leading/trailing whitespace is tolerated.
+var johnSectionHeaderRE = regexp.MustCompile(`^\s*\[.+\]\s*$`)
+
+// RuleFileHasSectionHeader reports whether the file contains any john.conf-style
+// [section] header line (matching ^\s*\[.+\]\s*$).
+//
+// An uploaded John rule file must be the BODY of a single john.conf rule section
+// only; the agent wraps that body in a section header at run time. A [section]
+// header in the uploaded file means the user pasted a full john.conf fragment,
+// which the run-time wrapper cannot accept, so such uploads are rejected.
+func RuleFileHasSectionHeader(filePath string) (bool, error) {
+	file, err := os.Open(filePath)
+	if err != nil {
+		return false, err
+	}
+	defer file.Close()
+
+	scanner := bufio.NewScanner(file)
+	buf := make([]byte, 1024*1024)
+	scanner.Buffer(buf, 1024*1024)
+
+	for scanner.Scan() {
+		if johnSectionHeaderRE.Match(scanner.Bytes()) {
+			return true, nil
+		}
+	}
+
+	if err := scanner.Err(); err != nil {
+		return false, err
+	}
+
+	return false, nil
+}
+
+// CountJohnRules estimates the number of rules in a John the Ripper rule file.
+//
+// Unlike hashcat (CountHashcatRules), John does not treat an empty line as a
+// passthrough rule, and John rule comments begin with '#'. This counts
+// non-empty, non-comment lines.
+//
+// The result is explicitly an ESTIMATE: John's preprocessor and rule-expansion
+// syntax (e.g. [...] character-class preprocessor directives) can make the true
+// generated-rule count differ from the line count. KrakenHashes uses this only
+// for display/metadata, not for scheduling.
+func CountJohnRules(filePath string) (int64, error) {
+	file, err := os.Open(filePath)
+	if err != nil {
+		return 0, err
+	}
+	defer file.Close()
+
+	var count int64
+	scanner := bufio.NewScanner(file)
+	buf := make([]byte, 1024*1024)
+	scanner.Buffer(buf, 1024*1024)
+
+	for scanner.Scan() {
+		line := strings.TrimSpace(scanner.Text())
+		if line == "" {
+			continue
+		}
+		if strings.HasPrefix(line, "#") {
+			continue
+		}
+		count++
+	}
+
+	if err := scanner.Err(); err != nil {
+		return 0, err
+	}
+
+	return count, nil
+}
+
 // SanitizeFilename sanitizes a filename for safe storage
 // It replaces spaces and path separators with hyphens and converts to lowercase
 func SanitizeFilename(filename string) string {
@@ -266,11 +342,11 @@ func ExtractBaseNameWithoutExt(filename string) string {
 	// This preserves multi-part names like name.v2.dive
 	ext := filepath.Ext(base)
 	nameWithoutExt := strings.TrimSuffix(base, ext)
-	
+
 	// If the result is empty (hidden files like .gitignore), return the original base
 	if nameWithoutExt == "" {
 		return base
 	}
-	
+
 	return nameWithoutExt
 }

@@ -9,7 +9,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -17,6 +16,7 @@ import (
 	"github.com/ZerkerEOD/krakenhashes/backend/internal/binary"
 	"github.com/ZerkerEOD/krakenhashes/backend/internal/binary/version"
 	"github.com/ZerkerEOD/krakenhashes/backend/internal/db"
+	"github.com/ZerkerEOD/krakenhashes/backend/internal/john"
 	"github.com/ZerkerEOD/krakenhashes/backend/internal/models"
 	"github.com/ZerkerEOD/krakenhashes/backend/internal/repository"
 	"github.com/ZerkerEOD/krakenhashes/backend/internal/storagepaths"
@@ -140,116 +140,13 @@ func (s *JobExecutionService) GetHashTypeByID(ctx context.Context, hashTypeID in
 	return s.hashTypeRepo.GetByID(ctx, hashTypeID)
 }
 
-// binaryStoreAdapter adapts binary.Manager to version.BinaryStore interface
-type binaryStoreAdapter struct {
-	manager binary.Manager
-}
-
-func (a *binaryStoreAdapter) ListActive(ctx context.Context) ([]version.BinaryInfo, error) {
-	versions, err := a.manager.ListVersions(ctx, map[string]interface{}{"is_active": true})
-	if err != nil {
-		return nil, err
-	}
-
-	result := make([]version.BinaryInfo, 0, len(versions))
-	for _, v := range versions {
-		versionStr := ""
-		if v.Version != nil {
-			versionStr = *v.Version
-		} else {
-			// Fallback: extract version from filename (e.g., "hashcat-7.1.2.7z" -> "7.1.2")
-			versionStr = extractVersionFromFilename(v.FileName)
-			if versionStr == "" {
-				debug.Warning("Binary ID %d has no version info and version cannot be extracted from filename %q, skipping", v.ID, v.FileName)
-				continue
-			}
-			debug.Warning("Binary ID %d has NULL version, extracted %q from filename", v.ID, versionStr)
-		}
-		result = append(result, version.BinaryInfo{
-			ID:        v.ID,
-			Version:   versionStr,
-			IsDefault: v.IsDefault,
-			IsActive:  v.IsActive,
-		})
-	}
-	return result, nil
-}
-
-// extractVersionFromFilename extracts hashcat version from filename
-// Examples: "hashcat-7.1.2.7z" -> "7.1.2", "hashcat-7.1.2+154-clang.7z" -> "7.1.2"
-func extractVersionFromFilename(filename string) string {
-	re := regexp.MustCompile(`hashcat-(\d+\.\d+\.\d+)`)
-	matches := re.FindStringSubmatch(filename)
-	if len(matches) >= 2 {
-		return matches[1]
-	}
-	return ""
-}
-
-func (a *binaryStoreAdapter) GetDefault(ctx context.Context) (*version.BinaryInfo, error) {
-	bv, err := a.manager.GetDefault(ctx, binary.BinaryTypeHashcat)
-	if err != nil {
-		return nil, err
-	}
-	if bv == nil || bv.Version == nil {
-		return nil, nil
-	}
-	return &version.BinaryInfo{
-		ID:        bv.ID,
-		Version:   *bv.Version,
-		IsDefault: bv.IsDefault,
-		IsActive:  bv.IsActive,
-	}, nil
-}
-
-// resolveBinaryVersionPattern resolves a version pattern string to an actual binary ID.
-// For keyspace calculation and other operations that need a specific binary.
-func (s *JobExecutionService) resolveBinaryVersionPattern(ctx context.Context, pattern string) (int64, error) {
-	if pattern == "" {
-		pattern = "default"
-	}
-
-	// If pattern is "default", just get the system default
-	if pattern == "default" {
-		defaultBinary, err := s.binaryManager.GetDefault(ctx, binary.BinaryTypeHashcat)
-		if err != nil {
-			return 0, fmt.Errorf("failed to get default binary: %w", err)
-		}
-		if defaultBinary == nil {
-			return 0, fmt.Errorf("no default binary configured")
-		}
-		return defaultBinary.ID, nil
-	}
-
-	// For specific patterns, use the resolver
-	adapter := &binaryStoreAdapter{manager: s.binaryManager}
-	resolver := version.NewResolver(adapter)
-
-	// Parse the pattern
-	parsedPattern, err := version.Parse(pattern)
-	if err != nil {
-		return 0, fmt.Errorf("invalid version pattern %q: %w", pattern, err)
-	}
-
-	// Get matching binaries
-	matching, err := resolver.GetMatchingBinaries(ctx, parsedPattern)
-	if err != nil {
-		return 0, fmt.Errorf("failed to find matching binaries: %w", err)
-	}
-
-	if len(matching) == 0 {
-		return 0, fmt.Errorf("no binary matches pattern %q", pattern)
-	}
-
-	// Return the highest matching version (or default if in list)
-	for _, b := range matching {
-		if b.IsDefault {
-			return b.ID, nil
-		}
-	}
-
-	// Return highest version (matching is already sorted by version desc in GetMatchingBinaries)
-	return matching[0].ID, nil
+// resolveBinaryVersionPattern resolves a version pattern string to an actual
+// hashcat binary ID for server-side execution (keyspace calculation and other
+// operations that run hashcat on the backend). engine is the engine of the
+// job/preset being probed; a non-hashcat engine returns
+// ErrServerBinaryHashcatOnly (see resolveServerBinaryPattern).
+func (s *JobExecutionService) resolveBinaryVersionPattern(ctx context.Context, engine models.BinaryType, pattern string) (int64, error) {
+	return resolveServerBinaryPattern(ctx, s.binaryManager, engine, pattern)
 }
 
 // CustomJobConfig contains the configuration for a custom job
@@ -283,6 +180,23 @@ type CustomJobConfig struct {
 	// container. Independent of CloudBurstEnabled: a job may legitimately burst
 	// to SOC 2 capacity while never touching someone else's machine.
 	CloudAllowCommunityHosts bool
+
+	// Engine is the cracking engine (hashcat or john); empty means hashcat.
+	// EngineOptions holds engine-specific settings and must be empty for
+	// hashcat. Both are checked by ValidateJobEngine in CreatePreparingJob.
+	Engine        models.BinaryType
+	EngineOptions models.EngineOptions
+}
+
+// validateJobEngineForHashType loads the hash type a job will crack and runs
+// ValidateJobEngine against it. A failure to load the hash type is returned as
+// an internal error, not as invalid input.
+func (s *JobExecutionService) validateJobEngineForHashType(ctx context.Context, engine models.BinaryType, opts models.EngineOptions, hashTypeID int) error {
+	hashType, err := s.GetHashTypeByID(ctx, hashTypeID)
+	if err != nil {
+		return fmt.Errorf("failed to get hash type %d for engine check: %w", hashTypeID, err)
+	}
+	return ValidateJobEngine(ctx, engine, opts, hashType, NewJohnAvailabilityCheck(s.binaryManager))
 }
 
 // CreateJobExecution creates a new job execution from a preset job and hashlist
@@ -296,6 +210,21 @@ func (s *JobExecutionService) CreateJobExecution(ctx context.Context, presetJobI
 	presetJob, err := s.presetJobRepo.GetByID(ctx, presetJobID)
 	if err != nil {
 		return nil, fmt.Errorf("failed to get preset job: %w", err)
+	}
+
+	// Get the hashlist. Loaded before the keyspace refresh below so the engine
+	// check can reject an unsupported engine/hash type pairing before any
+	// keyspace work runs.
+	hashlist, err := s.hashlistRepo.GetByID(ctx, hashlistID)
+	if err != nil {
+		return nil, fmt.Errorf("failed to get hashlist: %w", err)
+	}
+
+	// The job inherits the preset's engine; check it against the hashlist's
+	// hash type. Errors wrap models.ErrInvalidInput (a 400 for the caller).
+	engine := models.NormalizeEngine(presetJob.Engine)
+	if err := s.validateJobEngineForHashType(ctx, engine, presetJob.EngineOptions, hashlist.HashTypeID); err != nil {
+		return nil, err
 	}
 
 	// Refresh the preset's keyspace if stale BEFORE reading its pre-calculated
@@ -312,12 +241,6 @@ func (s *JobExecutionService) CreateJobExecution(ctx context.Context, presetJobI
 		debug.Warning("CreateJobExecution: preset keyspace refresh failed for %s: %v", presetJobID, ferr)
 	} else if fresh != nil {
 		presetJob = fresh
-	}
-
-	// Get the hashlist
-	hashlist, err := s.hashlistRepo.GetByID(ctx, hashlistID)
-	if err != nil {
-		return nil, fmt.Errorf("failed to get hashlist: %w", err)
 	}
 
 	// Use pre-calculated keyspace from preset job if available
@@ -437,6 +360,8 @@ func (s *JobExecutionService) CreateJobExecution(ctx context.Context, presetJobI
 		IncrementMode:             presetJob.IncrementMode,
 		IncrementMin:              presetJob.IncrementMin,
 		IncrementMax:              presetJob.IncrementMax,
+		Engine:                    engine,
+		EngineOptions:             presetJob.EngineOptions,
 
 		// Keyspace values from preset or calculated
 		BaseKeyspace:         totalKeyspace,
@@ -620,6 +545,9 @@ func buildTempPresetFromConfig(config CustomJobConfig, hashTypeID, chunkSize int
 		IncrementMode:             config.IncrementMode,
 		IncrementMin:              config.IncrementMin,
 		IncrementMax:              config.IncrementMax,
+		// Carried so the hashcat-only keyspace pre-flight can refuse a
+		// non-hashcat job (resolveServerBinaryPattern).
+		Engine: models.NormalizeEngine(config.Engine),
 	}
 	if config.AssociationWordlistID != nil {
 		assocIDStr := config.AssociationWordlistID.String()
@@ -639,6 +567,14 @@ func (s *JobExecutionService) CreatePreparingJob(ctx context.Context, config Cus
 	if err != nil {
 		return nil, fmt.Errorf("failed to get hashlist: %w", err)
 	}
+
+	// Engine check against the hashlist's hash type. Errors wrap
+	// models.ErrInvalidInput (a 400 for the caller).
+	engine := models.NormalizeEngine(config.Engine)
+	if err := s.validateJobEngineForHashType(ctx, engine, config.EngineOptions, hashlist.HashTypeID); err != nil {
+		return nil, err
+	}
+
 	chunkSize := s.resolveChunkSize(ctx, config.ChunkSizeSeconds)
 
 	jobExecution := &models.JobExecution{
@@ -669,6 +605,8 @@ func (s *JobExecutionService) CreatePreparingJob(ctx context.Context, config Cus
 		IncrementMode:             config.IncrementMode,
 		IncrementMin:              config.IncrementMin,
 		IncrementMax:              config.IncrementMax,
+		Engine:                    engine,
+		EngineOptions:             config.EngineOptions,
 		MultiplicationFactor:      1,
 	}
 	if err := s.jobExecRepo.Create(ctx, jobExecution); err != nil {
@@ -702,6 +640,9 @@ func (s *JobExecutionService) FinalizeJob(ctx context.Context, jobID uuid.UUID, 
 	}
 
 	tempPreset := buildTempPresetFromConfig(config, hashlist.HashTypeID, job.ChunkSizeSeconds)
+	// The stored row is authoritative for the engine (GetByID populates it);
+	// the keyspace pre-flight refuses a non-hashcat engine.
+	tempPreset.Engine = models.NormalizeEngine(job.Engine)
 
 	ks, err := s.computeKeyspaceStrategy(ctx, tempPreset, hashlist)
 	if err != nil {
@@ -803,8 +744,25 @@ func (s *JobExecutionService) calculateKeyspaceDetailed(ctx context.Context, pre
 		"data_directory": s.dataDirectory,
 	})
 
-	// Resolve binary version pattern to actual binary ID
-	binaryVersionID, err := s.resolveBinaryVersionPattern(ctx, presetJob.BinaryVersion)
+	// John engine: size the keyspace WITHOUT running any john/hashcat process.
+	// A John unit is distributed as VIRTUAL NODES — base_keyspace is a node-count
+	// TOTAL and each chunk is later dispatched (Package B) as `--node=a-b/TOTAL`.
+	// We derive that TOTAL from a pure-Go candidate count and a static reference
+	// speed (there is no server-side --keyspace probe for John), and mark the
+	// result accurate so the scheduler's forced-benchmark gate opens immediately
+	// — the same "accurate at creation" contract attack-mode 9 relies on below.
+	// Strictly gated on engine==john: the hashcat path that follows is
+	// byte-identical for every other engine.
+	if models.NormalizeEngine(presetJob.Engine) == models.BinaryTypeJohn {
+		return s.calculateJohnKeyspace(ctx, presetJob)
+	}
+
+	// Resolve binary version pattern to actual binary ID. The keyspace
+	// pre-flight runs hashcat on the server, so it is hashcat-only: passing the
+	// job's engine (carried on the preset or temp preset) makes a John job
+	// fail here (ErrServerBinaryHashcatOnly) instead of being probed with a
+	// hashcat binary.
+	binaryVersionID, err := s.resolveBinaryVersionPattern(ctx, presetJob.Engine, presetJob.BinaryVersion)
 	if err != nil {
 		debug.Error("Failed to resolve binary version pattern: pattern=%s, error=%v",
 			presetJob.BinaryVersion, err)
@@ -981,7 +939,7 @@ func (s *JobExecutionService) calculateKeyspaceDetailed(ctx context.Context, pre
 	args = append(args, "--restore-disable")
 
 	// Add a unique session ID to allow concurrent executions
-	sessionID := fmt.Sprintf("job_keyspace_%s_%d", hashlist.ID, time.Now().UnixNano())
+	sessionID := fmt.Sprintf("job_keyspace_%d_%d", hashlist.ID, time.Now().UnixNano())
 	args = append(args, "--session", sessionID)
 
 	// Add --quiet flag to suppress unnecessary output
@@ -1153,6 +1111,73 @@ func (s *JobExecutionService) calculateKeyspaceDetailed(ctx context.Context, pre
 	})
 
 	return keyspaceResult{base: &keyspace, effective: effectiveKeyspacePtr, isAccurate: isAccurate}, nil
+}
+
+// calculateJohnKeyspace sizes a John unit's keyspace at job creation with NO
+// john/hashcat process execution. It returns:
+//
+//   - base = the virtual-node TOTAL (the node count a chunk's `--node=a-b/TOTAL`
+//     is expressed against), derived from the candidate count and a static
+//     reference speed in the pure-Go john package; and
+//   - effective = the pure-Go candidate count (wordlist lines × John rules, or
+//     mask cardinality).
+//
+// The result is flagged accurate because John has no server-side --keyspace
+// probe to refine later: without the flag the forced-benchmark gate would stall
+// the job forever waiting for an accuracy upgrade that never comes. The salt
+// adjustment and multiplication-factor derivation applied by the callers
+// (CreateJobExecution / computeKeyspaceStrategy) run on this result exactly as
+// they do for hashcat; base (a node count) is salt-independent and stays put,
+// while effective picks up the salt factor, which keeps effective > base.
+//
+// Phase 4 covers wordlist (-a 0) and mask (-a 3) only; every other John attack
+// mode is rejected via john.CandidateCount (bounded-incremental is Phase 6).
+func (s *JobExecutionService) calculateJohnKeyspace(ctx context.Context, presetJob *models.PresetJob) (keyspaceResult, error) {
+	// Resolve the pure-Go candidate inputs for wordlist mode from the same
+	// line-count / rule-count helpers the hashcat estimator uses. Mask mode needs
+	// neither (CandidateCount reads the mask), so they stay zero there.
+	var wordlistLines, ruleCount int64 = 0, 1
+	if presetJob.AttackMode == models.AttackModeStraight {
+		for _, wordlistIDStr := range presetJob.WordlistIDs {
+			wordlistLines += s.getWordlistWordCount(ctx, wordlistIDStr)
+		}
+		rc, rcErr := s.GetTotalRuleCount(ctx, presetJob.RuleIDs)
+		if rcErr != nil {
+			debug.Warning("John keyspace: rule count lookup failed for %q: %v — assuming 1", presetJob.Name, rcErr)
+			rc = 1
+		}
+		ruleCount = rc
+	}
+
+	effective, err := john.CandidateCount(presetJob.AttackMode, wordlistLines, ruleCount, presetJob.Mask)
+	if err != nil {
+		return keyspaceResult{}, err
+	}
+	if !effective.IsPositive() {
+		// A wordlist attack whose only source is an uncountable list
+		// (client:/potfile: lists report 0 words) or an empty mask lands here.
+		// Refuse rather than fabricate a base so the operator sees why.
+		return keyspaceResult{}, fmt.Errorf(
+			"john keyspace: computed a non-positive candidate count for job %q (attack mode %d); check the wordlist/rule/mask inputs",
+			presetJob.Name, presetJob.AttackMode)
+	}
+
+	chunkDuration := s.resolveChunkSize(ctx, presetJob.ChunkSizeSeconds)
+	total := john.VirtualNodeTotal(effective, chunkDuration)
+
+	debug.Log("John keyspace sized without execution", map[string]interface{}{
+		"attack_mode":            presetJob.AttackMode,
+		"wordlist_lines":         wordlistLines,
+		"rule_count":             ruleCount,
+		"mask":                   presetJob.Mask,
+		"effective_candidates":   effective.String(),
+		"virtual_node_total":     total,
+		"chunk_duration_sec":     chunkDuration,
+		"reference_candidates_s": john.ReferenceCandidatesPerSecond,
+	})
+
+	effCopy := effective
+	return keyspaceResult{base: &total, effective: &effCopy, isAccurate: true}, nil
 }
 
 // describeHashcatOutput renders hashcat's captured streams for an error message.
@@ -2611,6 +2636,17 @@ func (s *JobExecutionService) UpdateTaskProgress(ctx context.Context, taskID uui
 		return fmt.Errorf("failed to get task for progress update: %w", err)
 	}
 
+	// Engine branch. John's node split is INTERLEAVED (line_number % node_count),
+	// so a John chunk covers no contiguous keyspace prefix and every piece of the
+	// hashcat base-unit / Step-11s derived-restore / keyspace-crossing math below
+	// (all of which assume a contiguous restore coordinate) is meaningless for it.
+	// Drive John's display progress straight from the status-line percent the
+	// agent already computed. Hashcat never enters this branch, so its progress
+	// path stays byte-identical.
+	if models.NormalizeEngine(s.taskEngine(ctx, task.JobExecutionID)) == models.BinaryTypeJohn {
+		return s.updateJohnTaskProgress(ctx, taskID, effectiveProgress, hashRate, progressPercent)
+	}
+
 	// Step 11r: recalculate progress_percent as a CHUNK-local fraction in
 	// BASE (wordlist) units. A single chunk should read 0% -> 100% over its
 	// own lifetime.
@@ -2710,6 +2746,56 @@ func (s *JobExecutionService) UpdateTaskProgress(ctx context.Context, taskID uui
 	return nil
 }
 
+// taskEngine returns the cracking engine of a task's parent job, read from
+// job_executions.engine. On ANY lookup error it returns hashcat — the engine
+// every job used before John existed — so a transient read failure can never
+// divert a real hashcat task onto the John progress path. A job carries
+// engine=john only when it was created on the John engine (available once a
+// verified John binary is registered), so this returns john only for those.
+func (s *JobExecutionService) taskEngine(ctx context.Context, jobExecutionID uuid.UUID) models.BinaryType {
+	var engine models.BinaryType
+	if err := s.db.QueryRowContext(ctx, `SELECT engine FROM job_executions WHERE id = $1`, jobExecutionID).Scan(&engine); err != nil {
+		debug.Warning("taskEngine: engine lookup for job %s failed, defaulting to hashcat: %v", jobExecutionID, err)
+		return models.BinaryTypeHashcat
+	}
+	return engine
+}
+
+// updateJohnTaskProgress writes an atomic John node chunk's progress. There is
+// no contiguous base coordinate to derive anything from, so this bypasses the
+// hashcat chunkLocalProgressPercent / Step-11s derived-restore path entirely:
+//
+//   - progress_percent: John's status-line percent, verbatim (clamped to
+//     [0, 99.99]; 100.0 stays reserved for terminal completion writes, same as
+//     the hashcat path).
+//   - effective_keyspace_processed: the agent's effective candidate count, so
+//     the chunk-overrun guard's MadeProgress check (restore_point advance OR
+//     effective_keyspace_processed > 0 OR cracks) still sees John is alive —
+//     John never advances restore_point, so this is its only non-crack liveness
+//     signal.
+//   - keyspace_processed: pinned at 0. John has no resumable mid-chunk
+//     coordinate; a stopped chunk re-opens its whole node range (see
+//     RecoverStoppedJohnTaskByID), so there is no "position" to record.
+//
+// UpdateProgress keeps both display columns forward-only via GREATEST and
+// admits the keyspace_processed=0 write (COALESCE(keyspace_processed,0) <= 0).
+func (s *JobExecutionService) updateJohnTaskProgress(ctx context.Context, taskID uuid.UUID, effectiveProgress int64, hashRate *int64, progressPercent float64) error {
+	percent := progressPercent
+	if percent < 0 {
+		percent = 0
+	}
+	if percent >= 100.0 {
+		percent = 99.99
+	}
+	if effectiveProgress < 0 {
+		effectiveProgress = 0
+	}
+	if err := s.jobTaskRepo.UpdateProgress(ctx, taskID, 0, models.NewBigInt(effectiveProgress), hashRate, percent); err != nil {
+		return fmt.Errorf("failed to update john task progress: %w", err)
+	}
+	return nil
+}
+
 // UpdateKeyspaceInfo updates the keyspace information for a job execution
 func (s *JobExecutionService) UpdateKeyspaceInfo(ctx context.Context, job *models.JobExecution) error {
 	return s.jobExecRepo.UpdateKeyspaceInfo(ctx, job)
@@ -2751,6 +2837,14 @@ func (s *JobExecutionService) RepairPendingJobKeyspaces(ctx context.Context) (in
 		if job.AttackMode == models.AttackModeAssociation {
 			continue
 		}
+		// John jobs are sized accurately at creation (base = a virtual-node
+		// count, effective = a pure-Go candidate count), so they are already
+		// caught by the is_accurate_keyspace skip above. Guard explicitly anyway:
+		// this repair path is hashcat-only — it would run calculateKeyspaceDetailed
+		// and then salt-multiply a node count as if it were a wordlist keyspace.
+		if models.NormalizeEngine(job.Engine) == models.BinaryTypeJohn {
+			continue
+		}
 		if job.IncrementMode != "" && job.IncrementMode != "off" {
 			continue
 		}
@@ -2774,6 +2868,7 @@ func (s *JobExecutionService) RepairPendingJobKeyspaces(ctx context.Context) (in
 			CustomCharsets:     job.CustomCharsets,
 			CustomCharsetFiles: job.CustomCharsetFiles,
 			HexCharset:         job.HexCharset,
+			Engine:             job.Engine,
 		}
 
 		ks, kErr := s.calculateKeyspaceDetailed(ctx, tempPreset, hashlist)
@@ -3083,7 +3178,8 @@ func (s *JobExecutionService) GetDynamicChunkSize(ctx context.Context, agentID i
 	// Get agent benchmark for this specific attack mode and hash type
 	// Note: saltCount is nil here as this function doesn't have job context
 	// For salt-aware lookups, use the chunk planning service which has full context
-	benchmark, err := s.benchmarkRepo.GetAgentBenchmark(ctx, agentID, models.AttackMode(attackMode), hashType, nil)
+	// Legacy helper (no callers in scheduler-v2): hashcat scope only.
+	benchmark, err := s.benchmarkRepo.GetAgentBenchmark(ctx, agentID, models.HashcatScope(), models.AttackMode(attackMode), hashType, nil)
 	if err != nil {
 		debug.Log("No benchmark found, using default chunk size", map[string]interface{}{
 			"agent_id":    agentID,
@@ -3323,7 +3419,8 @@ func (s *JobExecutionService) buildAttackCommand(ctx context.Context, presetJob 
 		return "", fmt.Errorf("no binary version pattern available in job execution")
 	}
 
-	binaryVersionID, err := s.resolveBinaryVersionPattern(ctx, job.BinaryVersion)
+	// Legacy scheduler path that builds a hashcat command line: hashcat-only.
+	binaryVersionID, err := s.resolveBinaryVersionPattern(ctx, job.Engine, job.BinaryVersion)
 	if err != nil {
 		return "", fmt.Errorf("failed to resolve binary version pattern %q: %w", job.BinaryVersion, err)
 	}
@@ -3942,8 +4039,10 @@ func (s *JobExecutionService) GetAgentPreferredBinary(ctx context.Context, agent
 		return 0, fmt.Errorf("failed to get agent: %w", err)
 	}
 
-	// Resolve agent's binary version pattern to actual binary ID
-	binaryVersionID, err := s.resolveBinaryVersionPattern(ctx, agent.BinaryVersion)
+	// Resolve agent's binary version pattern to actual binary ID. Device
+	// detection runs hashcat on the agent (there is no job here), so this is
+	// the agent's HASHCAT pattern resolved against hashcat binaries only.
+	binaryVersionID, err := s.resolveBinaryVersionPattern(ctx, models.BinaryTypeHashcat, agent.BinaryVersion)
 	if err != nil {
 		return 0, fmt.Errorf("failed to resolve agent binary version pattern %q: %w", agent.BinaryVersion, err)
 	}
@@ -3959,7 +4058,17 @@ func (s *JobExecutionService) GetAgentPreferredBinary(ctx context.Context, agent
 // DetermineBinaryForTask implements the binary selection logic using version patterns.
 // It uses the version resolver to find a binary compatible with both agent and job patterns.
 // Returns the binary version ID to use for a given agent and job execution.
-func (s *JobExecutionService) DetermineBinaryForTask(ctx context.Context, agentID int, jobExecutionID uuid.UUID) (int64, error) {
+//
+// Resolution is scoped to the JOB'S engine: engine is the engine the caller
+// already holds for the job (scheduler UnitInfo.Engine, or the loaded job
+// execution); empty means hashcat. The binary type resolved is that engine,
+// and the agent-side pattern is the agent's pattern FOR that engine
+// (agents.binary_version for hashcat, agents.john_binary_version for John).
+// The caller's engine is cross-checked against the job row so a stale or
+// mismatched engine can never resolve a binary of the wrong type.
+func (s *JobExecutionService) DetermineBinaryForTask(ctx context.Context, agentID int, jobExecutionID uuid.UUID, engine models.BinaryType) (int64, error) {
+	engine = models.NormalizeEngine(engine)
+
 	// Get agent info
 	agent, err := s.agentRepo.GetByID(ctx, agentID)
 	if err != nil {
@@ -3972,8 +4081,24 @@ func (s *JobExecutionService) DetermineBinaryForTask(ctx context.Context, agentI
 		return 0, fmt.Errorf("failed to get job execution: %w", err)
 	}
 
+	if jobEngine := models.NormalizeEngine(jobExecution.Engine); jobEngine != engine {
+		return 0, fmt.Errorf("engine mismatch for job %s: caller resolved %q but job engine is %q", jobExecutionID, engine, jobEngine)
+	}
+
+	var binaryType version.BinaryType
+	var agentPattern string
+	switch engine {
+	case models.BinaryTypeHashcat:
+		binaryType = version.BinaryTypeHashcat
+		agentPattern = agent.BinaryVersion
+	case models.BinaryTypeJohn:
+		binaryType = version.BinaryTypeJohn
+		agentPattern = agent.JohnBinaryVersion
+	default:
+		return 0, fmt.Errorf("invalid engine %q for job %s", engine, jobExecutionID)
+	}
+
 	// Parse agent and job patterns
-	agentPattern := agent.BinaryVersion
 	if agentPattern == "" {
 		agentPattern = "default"
 	}
@@ -3987,15 +4112,16 @@ func (s *JobExecutionService) DetermineBinaryForTask(ctx context.Context, agentI
 	adapter := &binaryStoreAdapter{manager: s.binaryManager}
 	resolver := version.NewResolver(adapter)
 
-	// Use the resolver to find a compatible binary
-	binaryID, err := resolver.ResolveForTaskStr(ctx, agentPattern, jobPattern)
+	// Use the resolver to find a compatible binary of the job's engine
+	binaryID, err := resolver.ResolveForTaskStr(ctx, binaryType, agentPattern, jobPattern)
 	if err != nil {
-		return 0, fmt.Errorf("no compatible binary for agent pattern %q and job pattern %q: %w", agentPattern, jobPattern, err)
+		return 0, fmt.Errorf("no compatible %s binary for agent pattern %q and job pattern %q: %w", engine, agentPattern, jobPattern, err)
 	}
 
 	debug.Log("Resolved binary for task", map[string]interface{}{
 		"agent_id":         agentID,
 		"job_execution_id": jobExecutionID,
+		"engine":           engine,
 		"agent_pattern":    agentPattern,
 		"job_pattern":      jobPattern,
 		"binary_id":        binaryID,
@@ -4096,16 +4222,22 @@ func (s *JobExecutionService) updateBenchmarkFromTaskCompletion(
 		return nil
 	}
 
-	return s.recordObservedSpeed(ctx, *task.AgentID, jobExec.AttackMode, hashType.ID, saltCount, observedSpeed, "task_completion", task.ID)
+	scope, err := s.benchmarkRepo.GetTaskBenchmarkScope(ctx, task.ID)
+	if err != nil {
+		return fmt.Errorf("load task benchmark scope: %w", err)
+	}
+	return s.recordObservedSpeed(ctx, *task.AgentID, scope, jobExec.AttackMode, hashType.ID, saltCount, observedSpeed, "task_completion", task.ID)
 }
 
 // recordObservedSpeed applies a sanity-checked EMA of observedSpeed into the
-// (agent, attack_mode, hash_type, salt_count) benchmark row. Shared by the
-// task-completion feedback and the chunk-overrun guard so a stale/optimistic
-// benchmark self-heals toward the agent's real sustained speed. Non-fatal.
+// (agent, scope, attack_mode, hash_type, salt_count) benchmark row. Shared by
+// the task-completion feedback and the chunk-overrun guard so a
+// stale/optimistic benchmark self-heals toward the agent's real sustained
+// speed. scope is the task's (GetTaskBenchmarkScope). Non-fatal.
 func (s *JobExecutionService) recordObservedSpeed(
 	ctx context.Context,
 	agentID int,
+	scope models.BenchmarkScope,
 	attackMode models.AttackMode,
 	hashTypeID int,
 	saltCount *int,
@@ -4119,7 +4251,7 @@ func (s *JobExecutionService) recordObservedSpeed(
 
 	// Sanity-check against any current cached value to avoid EMA poisoning
 	// from outlier observations.
-	cached, err := s.benchmarkRepo.GetAgentBenchmark(ctx, agentID, attackMode, hashTypeID, saltCount)
+	cached, err := s.benchmarkRepo.GetAgentBenchmark(ctx, agentID, scope, attackMode, hashTypeID, saltCount)
 	if err != nil && err != repository.ErrNotFound {
 		return fmt.Errorf("load existing benchmark: %w", err)
 	}
@@ -4136,7 +4268,7 @@ func (s *JobExecutionService) recordObservedSpeed(
 
 	alpha := s.benchmarkObservationAlpha(ctx)
 	oldSpeed, newSpeed, err := s.benchmarkRepo.UpdateSpeedEMA(
-		ctx, agentID, attackMode, hashTypeID, saltCount, observedSpeed, alpha,
+		ctx, agentID, scope, attackMode, hashTypeID, saltCount, observedSpeed, alpha,
 	)
 	if err != nil {
 		return fmt.Errorf("apply EMA: %w", err)
@@ -4193,7 +4325,11 @@ func (s *JobExecutionService) RecordRunningTaskObservedSpeed(ctx context.Context
 		sc := hashlist.TotalHashes
 		saltCount = &sc
 	}
-	return s.recordObservedSpeed(ctx, *task.AgentID, jobExec.AttackMode, hashType.ID, saltCount, observed, "chunk_overrun", task.ID)
+	scope, err := s.benchmarkRepo.GetTaskBenchmarkScope(ctx, task.ID)
+	if err != nil {
+		return fmt.Errorf("load task benchmark scope: %w", err)
+	}
+	return s.recordObservedSpeed(ctx, *task.AgentID, scope, jobExec.AttackMode, hashType.ID, saltCount, observed, "chunk_overrun", task.ID)
 }
 
 // benchmarkObservationAlpha returns the EMA weight for a single observation.

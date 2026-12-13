@@ -1,5 +1,25 @@
 // Basic types needed for form data - define here or import if defined elsewhere
 
+/**
+ * Cracking engine a job runs on. hashcat is the default/implied engine; "john"
+ * only becomes selectable once the backend John gate (`GET /api/engines`
+ * `john_enabled`) is on. An empty/undefined engine means hashcat.
+ */
+export type EngineId = 'hashcat' | 'john';
+
+/** John compute preference (maps to EngineOptions.john_compute). */
+export type JohnCompute = 'auto' | 'cpu' | 'opencl';
+
+/**
+ * Engine-specific job options. Empty for hashcat jobs. Mirrors the backend
+ * models.EngineOptions JSONB payload.
+ */
+export interface EngineOptions {
+  john_compute?: JohnCompute;
+  // Note: the John incremental attack is deferred, so no incremental-mode option
+  // is carried here yet.
+}
+
 export interface WordlistBasic {
   id: number;
   name: string;
@@ -8,6 +28,8 @@ export interface WordlistBasic {
 export interface RuleBasic {
   id: number;
   name: string;
+  /** Rule engine ("hashcat", "john", "custom") so forms can filter by engine. */
+  rule_type?: string;
 }
 
 export interface BinaryVersionBasic {
@@ -15,6 +37,8 @@ export interface BinaryVersionBasic {
   name: string;
   is_default: boolean; // Whether this is the default binary version
   version?: string; // Semantic version string (e.g., "7.1.2")
+  /** Binary engine ("hashcat" or "john") so the UI can filter by engine. */
+  binary_type?: string;
 }
 
 /**
@@ -85,6 +109,13 @@ export interface PresetJob {
    * job and paid for by its client, so it must not consume that budget.
    */
   cloud_max_instances?: number | null;
+  /**
+   * Cracking engine for jobs created from this preset. Absent/"hashcat" for
+   * every pre-John preset; "john" only when the John gate is on.
+   */
+  engine?: EngineId;
+  /** Engine-specific options (empty for hashcat). */
+  engine_options?: EngineOptions;
 }
 
 // Internal form state type for use in the UI - keeps IDs as numbers
@@ -110,6 +141,10 @@ export interface PresetJobFormData {
   cloud_burst_enabled: boolean;
   cloud_allow_community_hosts: boolean;
   cloud_max_instances: number | undefined;
+  /** Selected cracking engine (defaults to "hashcat"). */
+  engine: EngineId;
+  /** Engine-specific options (empty for hashcat). */
+  engine_options: EngineOptions;
 }
 
 // API type for create/update operations - using string UUIDs
@@ -123,6 +158,13 @@ export interface JobWorkflow {
   updated_at: string; // ISO 8601 date string
   steps?: JobWorkflowStep[]; // Optional, included in GetByID
   step_count?: number; // Number of steps, reported by list endpoints (GH #78)
+  /**
+   * Distinct engines across the workflow's steps (e.g. ["hashcat", "john"]),
+   * populated by the list endpoint via a cheap aggregate so the engine column
+   * has data without loading full steps. Empty/absent for stepless or pre-John
+   * workflows.
+   */
+  step_engines?: string[];
   has_high_priority_override?: boolean; // True if any step has high priority override
   loopback_all_eligible?: boolean; // Master loopback toggle (GH #64)
   /**
@@ -147,6 +189,8 @@ export interface JobWorkflowStep {
   preset_job_wordlist_ids?: string[]; // Wordlist IDs as strings
   preset_job_rule_ids?: string[]; // Rule IDs as strings
   loopback_enabled?: boolean; // Per-step loopback toggle (GH #64)
+  /** The step's preset's cracking engine ("hashcat" or "john"); for the engine badge. */
+  preset_job_engine?: string;
 }
 
 // A loopback step's attack is re-run against the delta only when its mutation is

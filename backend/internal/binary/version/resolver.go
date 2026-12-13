@@ -6,20 +6,50 @@ import (
 	"sort"
 )
 
+// BinaryType is the engine a binary belongs to ("hashcat" or "john"). It
+// mirrors the binary_type database enum and binary.BinaryType /
+// models.BinaryType. The version package defines its own small string type
+// instead of importing either of those so it stays a leaf package (no
+// internal imports): callers convert with a plain string conversion.
+type BinaryType string
+
+const (
+	BinaryTypeHashcat BinaryType = "hashcat"
+	BinaryTypeJohn    BinaryType = "john"
+)
+
+// IsValid reports whether t is one of the known binary types.
+func (t BinaryType) IsValid() bool {
+	return t == BinaryTypeHashcat || t == BinaryTypeJohn
+}
+
+// displayName is the engine name used in pattern dropdown labels.
+func (t BinaryType) displayName() string {
+	if t == BinaryTypeJohn {
+		return "John"
+	}
+	return "Hashcat"
+}
+
 // BinaryInfo represents the minimal binary information needed for resolution
 type BinaryInfo struct {
 	ID        int64
+	Type      BinaryType
 	Version   string
 	IsDefault bool
 	IsActive  bool
 }
 
-// BinaryStore defines the interface for accessing binary version data
+// BinaryStore defines the interface for accessing binary version data.
+//
+// Every call is scoped to ONE binary type: a John binary must never be a
+// candidate for a hashcat resolution and vice versa. Implementations must
+// return only rows of binaryType (the resolver also filters defensively).
 type BinaryStore interface {
-	// ListActive returns all active binary versions
-	ListActive(ctx context.Context) ([]BinaryInfo, error)
-	// GetDefault returns the default binary version, or nil if none set
-	GetDefault(ctx context.Context) (*BinaryInfo, error)
+	// ListActive returns all active binary versions of binaryType
+	ListActive(ctx context.Context, binaryType BinaryType) ([]BinaryInfo, error)
+	// GetDefault returns the default binary version of binaryType, or nil if none set
+	GetDefault(ctx context.Context, binaryType BinaryType) (*BinaryInfo, error)
 }
 
 // Resolver resolves version patterns to specific binary IDs
@@ -32,11 +62,12 @@ func NewResolver(store BinaryStore) *Resolver {
 	return &Resolver{store: store}
 }
 
-// ResolveForTask resolves the best binary ID for a task given agent and job patterns.
+// ResolveForTask resolves the best binary ID of binaryType for a task given
+// agent and job patterns. Only binaries of binaryType are ever considered.
 //
 // Algorithm:
 // 1. Get all candidates (binaries matching job requirement)
-//   - If job is "default", candidates = ALL active binaries
+//   - If job is "default", candidates = ALL active binaries of binaryType
 //   - Otherwise, candidates = binaries matching job pattern
 //
 // 2. Filter by agent compatibility
@@ -47,15 +78,15 @@ func NewResolver(store BinaryStore) *Resolver {
 //   - Otherwise, return highest version
 //
 // Returns error if no compatible binary found.
-func (r *Resolver) ResolveForTask(ctx context.Context, agentPattern, jobPattern *Pattern) (int64, error) {
-	// Get all active binaries
-	binaries, err := r.store.ListActive(ctx)
+func (r *Resolver) ResolveForTask(ctx context.Context, binaryType BinaryType, agentPattern, jobPattern *Pattern) (int64, error) {
+	// Get all active binaries of this type
+	binaries, err := r.listActive(ctx, binaryType)
 	if err != nil {
-		return 0, fmt.Errorf("failed to list active binaries: %w", err)
+		return 0, err
 	}
 
 	if len(binaries) == 0 {
-		return 0, fmt.Errorf("no active binaries available")
+		return 0, fmt.Errorf("no active %s binaries available", binaryType)
 	}
 
 	// Step 1: Get candidates matching job requirement
@@ -102,7 +133,7 @@ func (r *Resolver) ResolveForTask(ctx context.Context, agentPattern, jobPattern 
 }
 
 // ResolveForTaskStr is a convenience wrapper that parses patterns first.
-func (r *Resolver) ResolveForTaskStr(ctx context.Context, agentPattern, jobPattern string) (int64, error) {
+func (r *Resolver) ResolveForTaskStr(ctx context.Context, binaryType BinaryType, agentPattern, jobPattern string) (int64, error) {
 	agent, err := Parse(agentPattern)
 	if err != nil {
 		return 0, fmt.Errorf("invalid agent pattern: %w", err)
@@ -113,14 +144,15 @@ func (r *Resolver) ResolveForTaskStr(ctx context.Context, agentPattern, jobPatte
 		return 0, fmt.Errorf("invalid job pattern: %w", err)
 	}
 
-	return r.ResolveForTask(ctx, agent, job)
+	return r.ResolveForTask(ctx, binaryType, agent, job)
 }
 
-// GetMatchingBinaries returns all binaries that match the given pattern.
-func (r *Resolver) GetMatchingBinaries(ctx context.Context, pattern *Pattern) ([]BinaryInfo, error) {
-	binaries, err := r.store.ListActive(ctx)
+// GetMatchingBinaries returns all active binaries of binaryType that match
+// the given pattern.
+func (r *Resolver) GetMatchingBinaries(ctx context.Context, binaryType BinaryType, pattern *Pattern) ([]BinaryInfo, error) {
+	binaries, err := r.listActive(ctx, binaryType)
 	if err != nil {
-		return nil, fmt.Errorf("failed to list active binaries: %w", err)
+		return nil, err
 	}
 
 	if pattern.IsDefault() {
@@ -135,6 +167,31 @@ func (r *Resolver) GetMatchingBinaries(ctx context.Context, pattern *Pattern) ([
 	}
 
 	return matching, nil
+}
+
+// listActive lists the active binaries of binaryType from the store and
+// drops any row of another type, so a store that ignored the type filter
+// still cannot leak a binary of the wrong engine into a resolution.
+func (r *Resolver) listActive(ctx context.Context, binaryType BinaryType) ([]BinaryInfo, error) {
+	if !binaryType.IsValid() {
+		return nil, fmt.Errorf("invalid binary type %q", binaryType)
+	}
+	binaries, err := r.store.ListActive(ctx, binaryType)
+	if err != nil {
+		return nil, fmt.Errorf("failed to list active %s binaries: %w", binaryType, err)
+	}
+	return filterByType(binaries, binaryType), nil
+}
+
+// filterByType returns the binaries whose Type is binaryType, preserving order.
+func filterByType(binaries []BinaryInfo, binaryType BinaryType) []BinaryInfo {
+	out := make([]BinaryInfo, 0, len(binaries))
+	for _, b := range binaries {
+		if b.Type == binaryType {
+			out = append(out, b)
+		}
+	}
+	return out
 }
 
 // selectHighestVersion returns the binary with the highest semantic version
@@ -170,7 +227,7 @@ func selectHighestVersion(binaries []BinaryInfo) BinaryInfo {
 type PatternInfo struct {
 	Pattern   string `json:"pattern"`
 	Display   string `json:"display"`
-	Type      string `json:"type"`      // "default", "major_wildcard", "minor_wildcard", "exact"
+	Type      string `json:"type"` // "default", "major_wildcard", "minor_wildcard", "exact"
 	IsDefault bool   `json:"isDefault"`
 }
 
@@ -181,9 +238,15 @@ type PatternsResponse struct {
 	DefaultBinaryId *int64        `json:"defaultBinaryId"`
 }
 
-// GenerateAvailablePatterns generates pattern options from available binaries.
+// GenerateAvailablePatterns generates pattern options from the available
+// binaries of ONE type. Binaries of any other type are ignored, so the
+// patterns, ActiveBinaryIds and DefaultBinaryId only ever describe
+// binaryType. Labels name the engine ("Hashcat 7.x", "John 1.9.x").
 // Returns patterns in order: default, major wildcards (desc), minor wildcards (desc), exact versions (desc)
-func GenerateAvailablePatterns(binaries []BinaryInfo) *PatternsResponse {
+func GenerateAvailablePatterns(binaryType BinaryType, binaries []BinaryInfo) *PatternsResponse {
+	binaries = filterByType(binaries, binaryType)
+	engineName := binaryType.displayName()
+
 	// Build active binary IDs and find default
 	var activeBinaryIds []int64
 	var defaultBinaryId *int64
@@ -256,7 +319,7 @@ func GenerateAvailablePatterns(binaries []BinaryInfo) *PatternsResponse {
 	for _, major := range majors {
 		patterns = append(patterns, PatternInfo{
 			Pattern:   fmt.Sprintf("%d.x", major),
-			Display:   fmt.Sprintf("Hashcat %d.x (latest)", major),
+			Display:   fmt.Sprintf("%s %d.x (latest)", engineName, major),
 			Type:      "major_wildcard",
 			IsDefault: false,
 		})
@@ -288,7 +351,7 @@ func GenerateAvailablePatterns(binaries []BinaryInfo) *PatternsResponse {
 	for _, mk := range minors {
 		patterns = append(patterns, PatternInfo{
 			Pattern:   fmt.Sprintf("%d.%d.x", mk.major, mk.minor),
-			Display:   fmt.Sprintf("Hashcat %d.%d.x (latest patch)", mk.major, mk.minor),
+			Display:   fmt.Sprintf("%s %d.%d.x (latest patch)", engineName, mk.major, mk.minor),
 			Type:      "minor_wildcard",
 			IsDefault: false,
 		})
@@ -303,7 +366,7 @@ func GenerateAvailablePatterns(binaries []BinaryInfo) *PatternsResponse {
 	for _, ev := range exactVersions {
 		patterns = append(patterns, PatternInfo{
 			Pattern:   ev.binary.Version,
-			Display:   fmt.Sprintf("Hashcat %s", ev.binary.Version),
+			Display:   fmt.Sprintf("%s %s", engineName, ev.binary.Version),
 			Type:      "exact",
 			IsDefault: ev.binary.IsDefault,
 		})

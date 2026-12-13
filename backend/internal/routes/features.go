@@ -3,10 +3,12 @@ package routes
 import (
 	"net/http"
 
+	"github.com/ZerkerEOD/krakenhashes/backend/internal/binary"
 	"github.com/ZerkerEOD/krakenhashes/backend/internal/db"
 	"github.com/ZerkerEOD/krakenhashes/backend/internal/handlers/admin"
 	"github.com/ZerkerEOD/krakenhashes/backend/internal/handlers/agent"
 	"github.com/ZerkerEOD/krakenhashes/backend/internal/handlers/dashboard"
+	"github.com/ZerkerEOD/krakenhashes/backend/internal/handlers/engines"
 	"github.com/ZerkerEOD/krakenhashes/backend/internal/handlers/jobs"
 	"github.com/ZerkerEOD/krakenhashes/backend/internal/handlers/pot"
 	"github.com/ZerkerEOD/krakenhashes/backend/internal/handlers/vouchers"
@@ -32,6 +34,18 @@ func SetupDashboardRoutes(jwtRouter *mux.Router, database *db.DB) {
 func SetupJobRoutes(jwtRouter *mux.Router) {
 	jwtRouter.HandleFunc("/jobs", jobs.GetJobs).Methods("GET", "OPTIONS")
 	debug.Info("Configured jobs endpoint: /jobs")
+}
+
+// SetupEngineRoutes registers the read-only engine-capability endpoint on the
+// authenticated jwtRouter. GET /api/engines reports which cracking engines are
+// selectable so the user-facing UI can branch on it without the admin-only
+// settings-status route. John is reported selectable exactly when an active,
+// verified John binary is registered (binaryManager.CountActiveBinaries), the
+// same check job creation uses.
+func SetupEngineRoutes(jwtRouter *mux.Router, binaryManager binary.Manager) {
+	handler := engines.NewHandler(services.NewJohnAvailabilityCheck(binaryManager))
+	jwtRouter.HandleFunc("/engines", handler.ListEngines).Methods("GET", "OPTIONS")
+	debug.Info("Configured engines endpoint: /engines")
 }
 
 // SetupAgentRoutes registers HTTP routes on the provided jwtRouter for agent management, device and runtime operations, manual overrides (clear-busy-status, retry-update), force-cleanup, and agent scheduling.

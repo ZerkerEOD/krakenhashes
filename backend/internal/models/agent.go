@@ -124,8 +124,24 @@ type Agent struct {
 	SyncError                     sql.NullString `json:"syncError"`
 	FilesToSync                   int            `json:"filesToSync"`
 	FilesSynced                   int            `json:"filesSynced"`
-	BinaryVersion                 string         `json:"binaryVersion"`      // Version pattern specifying compatible binaries (e.g., "default", "7.x", "7.1.2")
-	AdminOverrideTeams            bool           `json:"adminOverrideTeams"` // When TRUE, uses explicit agent_teams; when FALSE, inherits from owner teams
+	BinaryVersion                 string         `json:"binaryVersion"`       // Version pattern specifying compatible binaries (e.g., "default", "7.x", "7.1.2")
+	JohnBinaryVersion             string         `json:"john_binary_version"` // John the Ripper version pattern (same syntax); BinaryVersion is the hashcat pattern
+	// Capabilities is the set of cracking engines this agent has advertised
+	// (e.g. ["hashcat"], ["hashcat","john"]). It is the authoritative capability
+	// gate: a non-hashcat engine runs on the agent only if listed here. Empty =
+	// hashcat-only (fail-closed). Persisted as JSONB in agents.capabilities.
+	Capabilities []string `json:"capabilities"`
+	// JohnVersion is the version string of the John the Ripper build on this
+	// agent (e.g. "1.9.0-jumbo-1"), as probed and reported by the agent. Empty
+	// when the agent has no John binary / never reported it. Persisted as
+	// agents.john_version (nullable TEXT; SELECTs COALESCE NULL → ""). Display
+	// only in this pass — nothing gates scheduling on it.
+	JohnVersion string `json:"john_version"`
+	// JohnFormats is the set of format names the agent's John build supports
+	// (e.g. ["nt","raw-md5"]), scanned from the agents.john_formats JSONB array
+	// exactly like Capabilities. Empty = none known. Display only.
+	JohnFormats        []string `json:"john_formats"`
+	AdminOverrideTeams bool     `json:"adminOverrideTeams"` // When TRUE, uses explicit agent_teams; when FALSE, inherits from owner teams
 	// CloudInstanceID marks this agent as an ephemeral cloud worker. Set
 	// INSIDE the registration INSERT so no observable agents row ever lacks
 	// it. Non-nil changes several behaviors: the agent is locked to one job,
@@ -296,6 +312,10 @@ func (a Agent) MarshalJSON() ([]byte, error) {
 		FilesToSync                   int               `json:"filesToSync"`
 		FilesSynced                   int               `json:"filesSynced"`
 		BinaryVersion                 string            `json:"binaryVersion"`
+		JohnBinaryVersion             string            `json:"john_binary_version"`
+		Capabilities                  []string          `json:"capabilities"`
+		JohnVersion                   string            `json:"john_version"`
+		JohnFormats                   []string          `json:"john_formats"`
 		AdminOverrideTeams            bool              `json:"adminOverrideTeams"`
 		UpdatePending                 bool              `json:"updatePending"`
 		TargetVersion                 *string           `json:"targetVersion"`
@@ -342,6 +362,10 @@ func (a Agent) MarshalJSON() ([]byte, error) {
 		FilesToSync:                   a.FilesToSync,
 		FilesSynced:                   a.FilesSynced,
 		BinaryVersion:                 a.BinaryVersion,
+		JohnBinaryVersion:             a.JohnBinaryVersion,
+		Capabilities:                  a.Capabilities,
+		JohnVersion:                   a.JohnVersion,
+		JohnFormats:                   a.JohnFormats,
 		AdminOverrideTeams:            a.AdminOverrideTeams,
 		UpdatePending:                 a.UpdatePending,
 		TargetVersion:                 nullStr(a.TargetVersion),

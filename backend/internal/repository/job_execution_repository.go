@@ -32,9 +32,10 @@ func (r *JobExecutionRepository) Create(ctx context.Context, exec *models.JobExe
 			chunk_size_seconds, status_updates_enabled, allow_high_priority_override, additional_args,
 			increment_mode, increment_min, increment_max,
 			base_keyspace, effective_keyspace, multiplication_factor, is_accurate_keyspace,
-			cloud_burst_enabled, cloud_max_instances, cloud_allow_community_hosts
+			cloud_burst_enabled, cloud_max_instances, cloud_allow_community_hosts,
+			engine, engine_options
 		)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $26, $27, $28, $29, $30, $31)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $26, $27, $28, $29, $30, $31, $32, $33)
 		RETURNING id, created_at`
 
 	err := r.db.QueryRowContext(ctx, query,
@@ -69,6 +70,8 @@ func (r *JobExecutionRepository) Create(ctx context.Context, exec *models.JobExe
 		exec.CloudBurstEnabled,
 		exec.CloudMaxInstances,
 		exec.CloudAllowCommunityHosts,
+		models.NormalizeEngine(exec.Engine),
+		exec.EngineOptions,
 	).Scan(&exec.ID, &exec.CreatedAt)
 
 	if err != nil {
@@ -95,7 +98,8 @@ func (r *JobExecutionRepository) GetByID(ctx context.Context, id uuid.UUID) (*mo
 			je.additional_args, je.hash_type, je.updated_at,
 			je.is_accurate_keyspace,
 			je.increment_mode, je.increment_min, je.increment_max,
-			je.cloud_burst_enabled, je.cloud_max_instances, je.cloud_allow_community_hosts
+			je.cloud_burst_enabled, je.cloud_max_instances, je.cloud_allow_community_hosts,
+			je.engine, je.engine_options
 		FROM job_executions je
 		WHERE je.id = $1`
 
@@ -115,6 +119,7 @@ func (r *JobExecutionRepository) GetByID(ctx context.Context, id uuid.UUID) (*mo
 		&exec.IsAccurateKeyspace,
 		&exec.IncrementMode, &exec.IncrementMin, &exec.IncrementMax,
 		&exec.CloudBurstEnabled, &exec.CloudMaxInstances, &exec.CloudAllowCommunityHosts,
+		&exec.Engine, &exec.EngineOptions,
 	)
 
 	if err == sql.ErrNoRows {
@@ -144,7 +149,8 @@ func (r *JobExecutionRepository) GetPendingJobs(ctx context.Context) ([]models.J
 			je.hex_charset, je.binary_version, je.chunk_size_seconds, je.status_updates_enabled,
 			je.allow_high_priority_override, je.additional_args,
 			je.hash_type,
-			je.increment_mode, je.increment_min, je.increment_max
+			je.increment_mode, je.increment_min, je.increment_max,
+			je.engine, je.engine_options
 		FROM job_executions je
 		WHERE je.status = 'pending'
 		ORDER BY je.priority DESC, je.created_at ASC`
@@ -173,6 +179,7 @@ func (r *JobExecutionRepository) GetPendingJobs(ctx context.Context) ([]models.J
 			&exec.AllowHighPriorityOverride, &exec.AdditionalArgs,
 			&exec.HashType,
 			&exec.IncrementMode, &exec.IncrementMin, &exec.IncrementMax,
+			&exec.Engine, &exec.EngineOptions,
 		)
 		if err != nil {
 			return nil, fmt.Errorf("failed to scan job execution: %w", err)
@@ -628,7 +635,8 @@ func (r *JobExecutionRepository) GetPendingJobsWithHighPriorityOverride(ctx cont
 			name, wordlist_ids, rule_ids, mask, custom_charsets, custom_charset_files,
 			hex_charset, binary_version, chunk_size_seconds, status_updates_enabled,
 			allow_high_priority_override, additional_args,
-			hash_type
+			hash_type,
+			engine, engine_options
 		FROM job_executions
 		WHERE status = 'pending'
 			AND allow_high_priority_override = true
@@ -657,6 +665,7 @@ func (r *JobExecutionRepository) GetPendingJobsWithHighPriorityOverride(ctx cont
 			&exec.HexCharset, &exec.BinaryVersion, &exec.ChunkSizeSeconds, &exec.StatusUpdatesEnabled,
 			&exec.AllowHighPriorityOverride, &exec.AdditionalArgs,
 			&exec.HashType,
+			&exec.Engine, &exec.EngineOptions,
 		)
 		if err != nil {
 			return nil, fmt.Errorf("failed to scan job execution: %w", err)
@@ -887,6 +896,7 @@ func (r *JobExecutionRepository) GetJobsWithPendingWork(ctx context.Context) ([]
 			je.allow_high_priority_override, je.additional_args,
 			je.hash_type,
 			je.increment_mode, je.increment_min, je.increment_max,
+			je.engine, je.engine_options,
 			COALESCE(js.active_agents, 0) as active_agents,
 			COALESCE(js.pending_tasks, 0) + COALESCE(js.retryable_tasks, 0) as pending_work
 		FROM job_executions je
@@ -940,6 +950,7 @@ func (r *JobExecutionRepository) GetJobsWithPendingWork(ctx context.Context) ([]
 			&exec.AllowHighPriorityOverride, &exec.AdditionalArgs,
 			&exec.HashType,
 			&exec.IncrementMode, &exec.IncrementMin, &exec.IncrementMax,
+			&exec.Engine, &exec.EngineOptions,
 			&exec.ActiveAgents, &exec.PendingWork,
 		)
 		if err != nil {
@@ -960,7 +971,8 @@ func (r *JobExecutionRepository) GetNonCompletedJobsByHashlistID(ctx context.Con
 			dispatched_keyspace, multiplication_factor, overall_progress_percent,
 			chunk_size_seconds, allow_high_priority_override, wordlist_ids, rule_ids, mask, custom_charsets, custom_charset_files,
 			hex_charset, additional_args, binary_version, started_at, completed_at, error_message, created_by,
-			created_at, updated_at, increment_mode, increment_min, increment_max
+			created_at, updated_at, increment_mode, increment_min, increment_max,
+			engine, engine_options
 		FROM job_executions
 		WHERE hashlist_id = $1 AND status != 'completed'
 		ORDER BY priority DESC, created_at ASC
@@ -983,6 +995,7 @@ func (r *JobExecutionRepository) GetNonCompletedJobsByHashlistID(ctx context.Con
 			&exec.WordlistIDs, &exec.RuleIDs, &exec.Mask, &exec.CustomCharsets, &exec.CustomCharsetFiles, &exec.HexCharset, &exec.AdditionalArgs, &exec.BinaryVersion,
 			&exec.StartedAt, &exec.CompletedAt, &exec.ErrorMessage, &exec.CreatedBy,
 			&exec.CreatedAt, &exec.UpdatedAt, &exec.IncrementMode, &exec.IncrementMin, &exec.IncrementMax,
+			&exec.Engine, &exec.EngineOptions,
 		)
 		if err != nil {
 			return nil, fmt.Errorf("failed to scan job execution: %w", err)
@@ -1067,7 +1080,8 @@ func (r *JobExecutionRepository) GetPotentiallyStuckJobs(ctx context.Context, mi
 			je.chunk_size_seconds, je.status_updates_enabled, je.allow_high_priority_override,
 			je.additional_args, je.hash_type, je.updated_at,
 			je.is_accurate_keyspace,
-			je.increment_mode, je.increment_min, je.increment_max
+			je.increment_mode, je.increment_min, je.increment_max,
+			je.engine, je.engine_options
 		FROM job_executions je
 		WHERE je.status IN ('pending', 'running')
 		  AND je.updated_at < NOW() - INTERVAL '%d minutes'
@@ -1101,6 +1115,7 @@ func (r *JobExecutionRepository) GetPotentiallyStuckJobs(ctx context.Context, mi
 			&exec.AdditionalArgs, &exec.HashType, &exec.UpdatedAt,
 			&exec.IsAccurateKeyspace,
 			&exec.IncrementMode, &exec.IncrementMin, &exec.IncrementMax,
+			&exec.Engine, &exec.EngineOptions,
 		)
 		if err != nil {
 			return nil, fmt.Errorf("failed to scan potentially stuck job: %w", err)

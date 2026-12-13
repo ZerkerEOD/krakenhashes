@@ -20,6 +20,7 @@ import {
 import CloudUploadIcon from '@mui/icons-material/CloudUpload';
 import { useToast } from '../ui/toast';
 import { AddBinaryRequest, UploadBinaryRequest, addBinary, uploadBinary } from '../../services/binary';
+import { useEngines } from '../../hooks/useEngines';
 
 interface AddBinaryFormProps {
   onSuccess: () => void;
@@ -38,6 +39,9 @@ const extractVersionFromFileName = (fileName: string): string => {
 
 const AddBinaryForm: React.FC<AddBinaryFormProps> = ({ onSuccess, onCancel }) => {
   const { t } = useTranslation('admin');
+  // John binaries are only registrable once the backend John gate is on; while
+  // it is off the John option stays disabled exactly as before.
+  const { johnEnabled } = useEngines();
   const [sourceMode, setSourceMode] = useState<'url' | 'upload'>('url');
   const [formData, setFormData] = useState({
     binary_type: 'hashcat' as 'hashcat' | 'john',
@@ -178,7 +182,7 @@ const AddBinaryForm: React.FC<AddBinaryFormProps> = ({ onSuccess, onCancel }) =>
             </Select>
           </FormControl>
 
-          {/* Binary Type - John disabled */}
+          {/* Binary Type - John selectable only once the John gate is on */}
           <TextField
             select
             label={t('binaryManagement.form.binaryTypeLabel')}
@@ -189,8 +193,8 @@ const AddBinaryForm: React.FC<AddBinaryFormProps> = ({ onSuccess, onCancel }) =>
             fullWidth
           >
             <MenuItem value="hashcat">Hashcat</MenuItem>
-            <MenuItem value="john" disabled>
-              {t('binaryManagement.form.johnPending')}
+            <MenuItem value="john" disabled={!johnEnabled}>
+              {johnEnabled ? t('binaryManagement.form.john') : t('binaryManagement.form.johnPending')}
             </MenuItem>
           </TextField>
 

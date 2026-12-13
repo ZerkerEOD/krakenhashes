@@ -674,6 +674,8 @@
       "selectSecondWordlist": "Select second wordlist",
       "fields": {
         "jobName": "Job Name",
+        "engine": "Engine",
+        "johnCompute": "Compute",
         "attackMode": "Attack Mode",
         "priority": "Priority",
         "chunkSize": "Chunk Duration (seconds)",
@@ -699,8 +701,19 @@
         "increment": "Increment (1 to max)",
         "incrementInverse": "Increment Inverse (max to 1)"
       },
+      "engines": {
+        "hashcat": "Hashcat",
+        "john": "John the Ripper"
+      },
+      "johnCompute": {
+        "auto": "Auto",
+        "cpu": "CPU",
+        "opencl": "OpenCL"
+      },
       "helperText": {
         "binaryVersion": "Select the hashcat binary version to use",
+        "engine": "John supports wordlist and mask attacks only",
+        "johnCompute": "Where John runs: auto, CPU, or OpenCL",
         "priority": "Higher priority jobs run first (0-{{maxPriority}})",
         "maskPattern": "Hashcat mask pattern (e.g., ?u?l?l?l?d?d?d?d)",
         "maskPatternExamples": "?l=lowercase, ?u=uppercase, ?d=digit, ?s=special, ?a=all",
@@ -807,6 +820,7 @@
       "jobCount": "Jobs",
       "highPriority": "Priority Mode",
       "loopback": "Loopback",
+      "engine": "Engine",
       "created": "Created",
       "lastUpdated": "Last Updated",
       "actions": "Actions"
@@ -824,6 +838,7 @@
       "noJobsAdded": "No jobs added to this workflow yet. Search and add preset jobs above.",
       "priority": "Priority: {{priority}}",
       "binary": "Binary: {{name}}",
+      "engineBadge": "Engine: {{engine}}",
       "wordlistCount_one": "{{count}} wordlist",
       "wordlistCount_other": "{{count}} wordlists",
       "ruleCount_one": "{{count}} rule",
@@ -909,6 +924,7 @@
       "uploadFile": "Upload File",
       "binaryTypeLabel": "Binary Type",
       "johnPending": "John the Ripper (support pending)",
+      "john": "John the Ripper",
       "compressionTypeLabel": "Compression Type",
       "sourceUrlLabel": "Source URL",
       "sourceUrlHelp": "URL to download the binary (e.g., https://hashcat.net/beta/hashcat-6.2.6%2B813.7z)",
@@ -1775,6 +1791,7 @@
       "name": "Name",
       "description": "Description",
       "example": "Example",
+      "johnFormat": "John Format",
       "slow": "Slow",
       "salted": "Salted",
       "actions": "Actions",
@@ -1792,7 +1809,24 @@
       "exampleHelper": "Example of this hash format",
       "slowLabel": "Slow Hash Algorithm",
       "saltedLabel": "Salted Hash Type (e.g., NTLMv2, bcrypt)",
+      "enabledLabel": "Enabled",
       "processingInfo": "This hash type requires special processing. Processing logic is managed programmatically.",
+      "johnSectionTitle": "John the Ripper Mapping",
+      "johnSectionHelper": "Optional. Maps this hash type to a John the Ripper format. Leave the formats empty if John cannot crack this type.",
+      "johnFormatLabel": "John Format (CPU)",
+      "johnFormatHelper": "John CPU format name, e.g. nt or raw-md5. Leave empty if unsupported.",
+      "johnOpenclFormatLabel": "John Format (OpenCL)",
+      "johnOpenclFormatHelper": "John OpenCL format name, e.g. nt-opencl. Leave empty if unsupported.",
+      "johnMinVersionLabel": "John Minimum Version",
+      "johnMinVersionHelper": "Optional. Minimum John build version this format needs, e.g. 1.9.0-jumbo-1. Leave empty for no minimum.",
+      "johnInputKindLabel": "John Input Kind",
+      "johnInputKinds": {
+        "verbatim": "Verbatim (stored hash unchanged)",
+        "netntlm": "NetNTLM",
+        "hash_salt": "Hash + Salt",
+        "pwdump": "pwdump"
+      },
+      "hashcatSupportedLabel": "Supported by hashcat",
       "cancel": "Cancel",
       "save": "Save",
       "saving": "Saving..."

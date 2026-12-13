@@ -22,7 +22,19 @@ import (
 
 // JobManager manages job execution on the agent
 type JobManager struct {
-	executor                     ExecutorInterface
+	// executor is the default/primary executor (real hashcat, or the mock in
+	// test mode). It is also the one registered under the "hashcat" engine and
+	// is used for all task-lifecycle operations that are NOT keyed by engine
+	// (StopTask, ForceCleanup, outfile protocol, benchmark speed tests). Keeping
+	// it means the hashcat path is byte-for-byte unchanged.
+	executor ExecutorInterface
+	// executors maps a NORMALIZED engine string (see normalizeEngine) to the
+	// executor that runs that engine's tasks. ExecuteTask selects from here so a
+	// task runs on the executor for assignment.Engine. In the real path this is
+	// {"hashcat": hashcatExec, "john": johnPlaceholder}; in test mode every
+	// engine maps to the single mock so engine routing can be exercised without
+	// real hashcat or a real John binary.
+	executors                    map[string]ExecutorInterface
 	config                       *config.Config
 	statusCallback               func(*JobStatus)                                 // Callback for status updates (synchronous)
 	crackCallback                func(*CrackBatch)                                // Callback for crack batches (asynchronous)
@@ -121,6 +133,30 @@ type CompletedTaskInfo struct {
 	CompletedAt  time.Time
 }
 
+// Cracking engines the agent can route a task to. These mirror the backend's
+// engine values on the wire. The agent module cannot import the backend's
+// models package, so the canonical strings live here as local constants.
+const (
+	engineHashcat = "hashcat"
+	engineJohn    = "john"
+)
+
+// normalizeEngine maps a task/benchmark engine string to its canonical form.
+//
+// An EMPTY engine means hashcat. The backend omits the engine field for hashcat
+// jobs (json `omitempty`), and every pre-John assignment carries no engine at
+// all, so empty MUST resolve to hashcat or existing hashcat work would break.
+// The value is also trimmed and lower-cased so minor wire variations still land
+// on a known engine; an unrecognized non-empty value is returned as-is so the
+// caller (executorForEngine) can fail safe rather than mis-route it.
+func normalizeEngine(s string) string {
+	s = strings.ToLower(strings.TrimSpace(s))
+	if s == "" {
+		return engineHashcat
+	}
+	return s
+}
+
 // ExecutorInterface defines the methods needed by JobManager
 type ExecutorInterface interface {
 	SetOutputCallback(callback func(taskID string, output string, isError bool))
@@ -150,6 +186,7 @@ func NewJobManagerWithExecutor(cfg *config.Config, progressCallback func(*JobPro
 	dataDir := cfg.DataDirectory
 
 	var executor ExecutorInterface
+	executors := make(map[string]ExecutorInterface)
 
 	if testMode {
 		// Create mock executor for testing
@@ -161,20 +198,45 @@ func NewJobManagerWithExecutor(cfg *config.Config, progressCallback func(*JobPro
 			})
 		}
 		executor = mockExec
+		// In test mode EVERY engine routes to the mock, so engine selection can
+		// be exercised end-to-end without real hashcat or a real John binary. A
+		// "john" task in test mode is SIMULATED by the mock — it must never hit
+		// the inert John placeholder (which only exists on the real path).
+		executors[engineHashcat] = mockExec
+		executors[engineJohn] = mockExec
 	} else {
 		// Create real hashcat executor
 		hashcatExec := NewHashcatExecutor(dataDir)
 		hashcatExec.SetAgentExtraParams(cfg.HashcatExtraParams)
+		// John executor (real, Phase 3). The backend now accepts John jobs once
+		// a verified John binary is registered, and this executor runs them when
+		// an engine=john task is dispatched to an agent that advertises the
+		// "john" capability. Engine routing targets it by engine id.
+		johnExec := NewJohnExecutor(dataDir)
+		// NOTE: SetAgentExtraParams is deliberately NOT called on johnExec — the
+		// agent's extra params are hashcat flags (cfg.HashcatExtraParams) and are
+		// John-inappropriate.
 		if hwMonitor != nil {
 			hashcatExec.SetDeviceFlagsCallback(func() string {
 				return hwMonitor.GetEnabledDeviceFlags()
 			})
+			// Close the 3b device-flags gap for John: wire the same callback so
+			// John is ready for device flags when OpenCL compute lands (Package F
+			// OpenCL). On the CPU path John's callback returns "" (no device
+			// flags), so this is a no-op for today's CPU-only John benchmark and
+			// execution.
+			johnExec.SetDeviceFlagsCallback(func() string {
+				return hwMonitor.GetEnabledDeviceFlags()
+			})
 		}
 		executor = hashcatExec
+		executors[engineHashcat] = hashcatExec
+		executors[engineJohn] = johnExec
 	}
 
 	return &JobManager{
 		executor:         executor,
+		executors:        executors,
 		config:           cfg,
 		progressCallback: progressCallback,
 		hwMonitor:        hwMonitor,
@@ -182,6 +244,81 @@ func NewJobManagerWithExecutor(cfg *config.Config, progressCallback func(*JobPro
 		benchmarkCache:   make(map[string]*BenchmarkResult),
 		stateManager:     NewTaskStateManager(),
 	}
+}
+
+// executorForEngine returns the executor that should run a task for the given
+// engine string (empty => hashcat, see normalizeEngine). If no executor is
+// registered for the normalized engine — which should not happen, since the
+// constructor registers both hashcat and john — it FAILS SAFE to the default
+// executor rather than returning a nil that would panic the dispatch path. The
+// default executor's ExecuteTask then surfaces a clear error for a genuinely
+// unknown engine instead of crashing the agent.
+func (jm *JobManager) executorForEngine(engine string) ExecutorInterface {
+	if ex, ok := jm.executors[normalizeEngine(engine)]; ok && ex != nil {
+		return ex
+	}
+	return jm.executor
+}
+
+// executorForTask resolves the executor that owns an ACTIVE task by looking up
+// its engine in activeJobs. It is used by the per-task lifecycle ops that are
+// handed only a taskID (the outfile acknowledgment protocol: retransmit, delete,
+// line-count) so a John task's operation reaches the John executor.
+//
+// If the task is no longer in activeJobs — e.g. a retransmit/delete arriving
+// after the job already left activeJobs — it FALLS BACK to the default executor.
+// That fallback is safe for the outfile protocol: every engine shares the one
+// outfile directory and the identical hash:plain outfile format, so the default
+// (hashcat) executor reads, counts, and deletes a John task's outfile correctly.
+//
+// The activeJobs read is taken under the mutex and released before the caller
+// touches the returned executor, so the lock is never held across the executor
+// call (executorForEngine itself reads only constructor-set maps and takes no
+// lock).
+func (jm *JobManager) executorForTask(taskID string) ExecutorInterface {
+	jm.mutex.RLock()
+	je, exists := jm.activeJobs[taskID]
+	var engine string
+	if exists && je != nil && je.Assignment != nil {
+		engine = je.Assignment.Engine
+	}
+	jm.mutex.RUnlock()
+
+	if !exists {
+		return jm.executor
+	}
+	return jm.executorForEngine(engine)
+}
+
+// distinctExecutors returns every unique executor the manager owns: the default
+// executor first, then every value in the engine map, deduplicated by identity
+// (each implementation is pointer-backed, so equal interface values are the same
+// executor). Operations that must reach ALL engines — ForceCleanup, the
+// callback/param fan-out, and the GetPendingOutfiles running-task union —
+// iterate this so a John task's executor is not skipped. On the hashcat-only
+// real path, and in test mode where every engine maps to the single mock, this
+// returns exactly one executor, so those operations behave exactly as before.
+//
+// No lock is taken: jm.executor and jm.executors are set once in the constructor
+// and never mutated.
+func (jm *JobManager) distinctExecutors() []ExecutorInterface {
+	seen := make(map[ExecutorInterface]struct{}, len(jm.executors)+1)
+	out := make([]ExecutorInterface, 0, len(jm.executors)+1)
+	add := func(ex ExecutorInterface) {
+		if ex == nil {
+			return
+		}
+		if _, ok := seen[ex]; ok {
+			return
+		}
+		seen[ex] = struct{}{}
+		out = append(out, ex)
+	}
+	add(jm.executor)
+	for _, ex := range jm.executors {
+		add(ex)
+	}
+	return out
 }
 
 // SetFileSync sets the file sync handler for downloading hashlists
@@ -194,15 +331,23 @@ func (jm *JobManager) SetFileSync(fileSync *filesync.FileSync) {
 // SetOutputCallback sets the callback for sending output via websocket
 func (jm *JobManager) SetOutputCallback(callback func(taskID string, output string, isError bool)) {
 	jm.outputCallback = callback
-	// Pass it through to the executor
-	jm.executor.SetOutputCallback(callback)
+	// Pass it through to EVERY distinct executor so a John task's output reaches
+	// the John executor too. For the hashcat/default executor this is identical
+	// to the previous single call.
+	for _, ex := range jm.distinctExecutors() {
+		ex.SetOutputCallback(callback)
+	}
 }
 
 // SetOrphanCallback sets the callback fired when an orphaned hashcat PID is
 // detected and reconciled by the executor. The callback is expected to send
 // an audit notification to the backend.
 func (jm *JobManager) SetOrphanCallback(callback func(pid int, attemptedTaskID string, fromOurAgent bool)) {
-	jm.executor.SetOrphanCallback(callback)
+	// Fan out to EVERY distinct executor so orphan reconciliation works for the
+	// John executor too; identical behavior for the default/hashcat executor.
+	for _, ex := range jm.distinctExecutors() {
+		ex.SetOrphanCallback(callback)
+	}
 }
 
 // GetCurrentTaskStatus returns information about the currently running or completed task
@@ -759,8 +904,12 @@ func (jm *JobManager) ProcessJobAssignment(ctx context.Context, assignmentData [
 	// (never from the backend payload).
 	assignment.ImmutableFileBase = jm.immutableFileBase()
 
-	// Start job execution
-	process, err := jm.executor.ExecuteTask(ctx, &assignment)
+	// Start job execution on the executor for this task's engine. An empty
+	// engine normalizes to hashcat, so this resolves to the SAME executor the
+	// single-field path used before (zero hashcat behavior change); a "john"
+	// task routes to the John executor (the inert placeholder on the real path,
+	// the mock in test mode).
+	process, err := jm.executorForEngine(assignment.Engine).ExecuteTask(ctx, &assignment)
 	if err != nil {
 		return fmt.Errorf("failed to start task execution: %w", err)
 	}
@@ -796,11 +945,26 @@ func (jm *JobManager) ensureHashlist(ctx context.Context, assignment *JobTaskAss
 	}
 
 	// Backend sends same path for all modes: hashlists/{id}.hash
-	// The download function picks the correct endpoint based on attack mode
-	localPath := filepath.Join(jm.config.DataDirectory, assignment.HashlistPath)
-	hashlistFileName := filepath.Base(assignment.HashlistPath)
+	// The download function picks the correct endpoint based on attack mode.
+	//
+	// John engine: the task carries a DISTINCT tag-embedded input file
+	// (JohnInputPath = "hashlists/<id>.john") that the backend materializes as
+	// "<id>:<ciphertext>" lines. Download THAT (a separate local name so it never
+	// clobbers the plain "<id>.hash" list), tagging the request engine=john so the
+	// URL builder hits the John download variant. The John executor's johnInputFile
+	// resolves JohnInputPath, so the two agree. A hashcat task (or a John task from
+	// an older backend with no JohnInputPath) takes the unchanged plain path.
+	hashlistRelPath := assignment.HashlistPath
+	downloadEngine := ""
+	if assignment.Engine == engineJohn && assignment.JohnInputPath != "" {
+		hashlistRelPath = assignment.JohnInputPath
+		downloadEngine = engineJohn
+	}
 
-	debug.Info("Ensuring hashlist is available: %s (attack_mode: %d)", assignment.HashlistPath, assignment.AttackMode)
+	localPath := filepath.Join(jm.config.DataDirectory, hashlistRelPath)
+	hashlistFileName := filepath.Base(hashlistRelPath)
+
+	debug.Info("Ensuring hashlist is available: %s (attack_mode: %d, engine: %q)", hashlistRelPath, assignment.AttackMode, downloadEngine)
 	debug.Info("Expected local path: %s", localPath)
 
 	// Create directory if needed
@@ -828,6 +992,7 @@ func (jm *JobManager) ensureHashlist(ctx context.Context, assignment *JobTaskAss
 		ID:         int(assignment.HashlistID),
 		MD5Hash:    "", // Empty hash means skip verification
 		AttackMode: assignment.AttackMode,
+		Engine:     downloadEngine, // "" for hashcat; "john" selects the tag-embedded variant
 	}
 
 	// Download the hashlist file
@@ -1674,8 +1839,9 @@ func (jm *JobManager) monitorJobProgress(ctx context.Context, jobExecution *JobE
 						// Continue with retry
 					}
 
-					// Attempt to restart the job
-					newProcess, err := jm.executor.ExecuteTask(ctx, jobExecution.Assignment)
+					// Attempt to restart the job on the same engine's executor
+					// (empty => hashcat), matching how it was first dispatched.
+					newProcess, err := jm.executorForEngine(jobExecution.Assignment.Engine).ExecuteTask(ctx, jobExecution.Assignment)
 					if err != nil {
 						console.Error("Failed to restart task %s on retry %d: %v",
 							jobExecution.Assignment.TaskID, retryCount, err)
@@ -1898,7 +2064,12 @@ func (jm *JobManager) StopJob(taskID string) error {
 
 	// Stopping message is already shown by main.go shutdown
 
-	err := jm.executor.StopTask(taskID)
+	// Route to the executor that owns this task's engine (jobExecution was just
+	// read from activeJobs above, lock already released). A John task is tracked
+	// in the John executor's own activeProcesses, so stopping it must target the
+	// John executor; an empty/hashcat engine resolves to the same default
+	// executor as before.
+	err := jm.executorForEngine(jobExecution.Assignment.Engine).StopTask(taskID)
 	if err != nil {
 		return fmt.Errorf("failed to stop task: %w", err)
 	}
@@ -1957,8 +2128,21 @@ func (jm *JobManager) ForceCleanup() error {
 	jm.activeJobs = make(map[string]*JobExecution)
 	jm.mutex.Unlock()
 
-	// Force cleanup in the executor
-	return jm.executor.ForceCleanup()
+	// Force cleanup in EVERY distinct executor so a John task's processes are
+	// torn down too, not only hashcat's. The first error is returned; any
+	// additional errors are logged. On the single-executor (hashcat-only / test)
+	// path this returns exactly what jm.executor.ForceCleanup() did before.
+	var firstErr error
+	for _, ex := range jm.distinctExecutors() {
+		if err := ex.ForceCleanup(); err != nil {
+			if firstErr == nil {
+				firstErr = err
+			} else {
+				debug.Error("ForceCleanup error on additional executor: %v", err)
+			}
+		}
+	}
+	return firstErr
 }
 
 // GetBenchmarkResults returns cached benchmark results
@@ -1986,6 +2170,17 @@ func (jm *JobManager) RunManualBenchmark(ctx context.Context, binaryPath string,
 // Note: Returns ExecutorInterface which could be real or mock
 func (jm *JobManager) GetExecutor() ExecutorInterface {
 	return jm.executor
+}
+
+// GetExecutorForEngine returns the executor that runs tasks and benchmarks for
+// the given engine string (empty => hashcat; see normalizeEngine), so a John
+// benchmark reaches the John executor. It mirrors the executorForEngine routing
+// used by the task lifecycle. For an empty/hashcat engine it resolves to the
+// SAME executor as GetExecutor() (constructor registers jm.executor under
+// engineHashcat, and in test mode every engine maps to the one mock), so the
+// hashcat/empty-engine benchmark path is byte-identical.
+func (jm *JobManager) GetExecutorForEngine(engine string) ExecutorInterface {
+	return jm.executorForEngine(engine)
 }
 
 // Shutdown gracefully shuts down the job manager
@@ -2041,22 +2236,51 @@ func ProcessJobs() {
 
 // RetransmitOutfile reads an outfile and returns all cracks for retransmission
 func (jm *JobManager) RetransmitOutfile(taskID string) ([]CrackedHash, error) {
-	return jm.executor.RetransmitOutfile(taskID)
+	return jm.executorForTask(taskID).RetransmitOutfile(taskID)
 }
 
 // DeleteOutfile removes the outfile for a task after backend confirmation
 func (jm *JobManager) DeleteOutfile(taskID string) error {
-	return jm.executor.DeleteOutfile(taskID)
+	return jm.executorForTask(taskID).DeleteOutfile(taskID)
 }
 
-// GetPendingOutfiles returns all task IDs with unacknowledged outfiles
+// GetPendingOutfiles returns all task IDs with unacknowledged outfiles and the
+// currently running task ID.
+//
+// Every engine shares ONE outfile directory and the identical hash:plain outfile
+// format, so every executor's scan returns the SAME set of task IDs. We take the
+// task-ID list from the first (default) executor and only UNION the "currently
+// running" task ID across engines: when a John task is the live one, the hashcat
+// executor's scan reports an empty currentTaskID, so without this union the
+// backend could acknowledge/delete a John outfile that is still being written.
+// At most one task runs agent-wide, so the first non-empty currentTaskID wins.
+//
+// On the single-executor (hashcat-only / test) path this loops once and returns
+// exactly what jm.executor.GetPendingOutfiles() did before.
 func (jm *JobManager) GetPendingOutfiles() (taskIDs []string, currentTaskID string, err error) {
-	return jm.executor.GetPendingOutfiles()
+	haveList := false
+	for _, ex := range jm.distinctExecutors() {
+		ids, cur, e := ex.GetPendingOutfiles()
+		if e != nil {
+			if err == nil {
+				err = e
+			}
+			continue
+		}
+		if !haveList {
+			taskIDs = ids
+			haveList = true
+		}
+		if currentTaskID == "" && cur != "" {
+			currentTaskID = cur
+		}
+	}
+	return taskIDs, currentTaskID, err
 }
 
 // GetOutfileLineCount returns the number of lines in the outfile for a task
 func (jm *JobManager) GetOutfileLineCount(taskID string) (int64, error) {
-	return jm.executor.GetOutfileLineCount(taskID)
+	return jm.executorForTask(taskID).GetOutfileLineCount(taskID)
 }
 
 // StuckDetectionTimeout is the maximum time to stay in Completing state before force recovery

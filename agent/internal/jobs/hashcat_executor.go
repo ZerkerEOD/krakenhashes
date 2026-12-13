@@ -273,6 +273,24 @@ type JobTaskAssignment struct {
 	WordlistMD5s map[string]string `json:"wordlist_md5s,omitempty"`
 	RuleMD5s     map[string]string `json:"rule_md5s,omitempty"`
 	BinaryMD5    string            `json:"binary_md5,omitempty"`
+
+	// Engine is the cracking engine for this task ("hashcat" or "john"); empty
+	// means hashcat. JohnFormat is the resolved John --format for a John task.
+	// Wire twins of the backend TaskAssignmentPayload fields.
+	Engine     string `json:"engine,omitempty"`
+	JohnFormat string `json:"john_format,omitempty"`
+
+	// John per-chunk dispatch values (wire twins of the backend fields; only set
+	// for a John task). NodeSpec is John's 1-indexed inclusive "--node=MIN-MAX/
+	// TOTAL"; JohnRulesSection is a John config SECTION name (NOT a hashcat
+	// rule-file path); MaxRunTime is John's --max-run-time seconds (0 = no
+	// limit); JohnInputPath is the agent-relative hash input file John reads.
+	// The John executor reads these in buildJohnCommand; the hashcat executor
+	// never touches them.
+	NodeSpec         string `json:"node_spec,omitempty"`
+	JohnRulesSection string `json:"john_rules_section,omitempty"`
+	MaxRunTime       int    `json:"max_run_time,omitempty"`
+	JohnInputPath    string `json:"john_input_path,omitempty"`
 }
 
 // DeviceMetric represents metrics for a single device

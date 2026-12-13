@@ -134,6 +134,52 @@ The system will:
 - Count the rules in the file
 - Store the file in the appropriate directory based on the selected type
 
+### Hashcat rules vs. John rules
+
+Rule libraries are **engine-specific**, and KrakenHashes keeps them separate:
+
+- A **hashcat** job can only use **Hashcat-type** rule files.
+- A **John** job can only use **John-type** rule files.
+
+The rule picker in the create-job and preset forms filters to the engine you chose, so you never
+have to remember which library a rule belongs to — only compatible rules appear. Pick the correct
+**Type** (Hashcat or John) when you upload a rule so it lands in the right library. See
+[Choosing a cracking engine](jobs-workflows.md#choosing-a-cracking-engine).
+
+### John the Ripper Rules
+
+John rules use John's own rule syntax, which differs from hashcat's. When you upload a John rule
+file, keep two things in mind:
+
+!!! warning "A John rule file is a rule *body* — no `[section]` headers"
+    In a John configuration, rules live inside a named section such as `[List.Rules:Wordlist]`. A
+    rule file you upload to KrakenHashes must contain **only the rule lines themselves** — the body
+    of one section — and **must not** include any `[section]` header line. KrakenHashes wraps your
+    rules in a section for each task automatically. **Uploads containing a `[section]` header are
+    rejected.**
+
+**Example of a valid John rule file (body only):**
+
+```
+# Each line is one John rule — no [section] header
+:
+c
+$[0-9]
+$[0-9]$[0-9]
+l $[0-9]
+```
+
+!!! note "The John rule count is an estimate"
+    John's rule syntax can expand a single line into many generated rules (for example with
+    character-class ranges). KrakenHashes shows an **estimated** rule count for John files rather
+    than an exact total.
+
+This separation is required because the John engine runs John-type rules through John, and the
+hashcat engine runs hashcat-type rules through hashcat; the two formats are not interchangeable. For
+the engine model overall, see [The John the Ripper Engine](john-engine.md). Administrators can find
+the format and upload constraints in
+[Rules Management](../admin-guide/resource-management/rules.md#john-the-ripper-rule-format-and-upload).
+
 ### Downloading a Rule
 
 To download a rule:

@@ -1994,8 +1994,17 @@ func (h *hashlistHandler) handleCreateHashType(w http.ResponseWriter, r *http.Re
 		return
 	}
 
-	var hashType models.HashType
-	if err := json.NewDecoder(r.Body).Decode(&hashType); err != nil {
+	body, err := io.ReadAll(r.Body)
+	if err != nil {
+		jsonError(w, "Invalid request body", http.StatusBadRequest)
+		return
+	}
+	hashType, johnKeys, err := decodeHashTypeRequest(body)
+	if err != nil {
+		if errors.Is(err, errHashcatSupportedNull) {
+			jsonError(w, err.Error(), http.StatusBadRequest)
+			return
+		}
 		jsonError(w, "Invalid request body", http.StatusBadRequest)
 		return
 	}
@@ -2003,6 +2012,13 @@ func (h *hashlistHandler) handleCreateHashType(w http.ResponseWriter, r *http.Re
 	// Basic validation (add more as needed)
 	if hashType.ID <= 0 || hashType.Name == "" {
 		jsonError(w, "Hash Type ID must be positive and Name is required", http.StatusBadRequest)
+		return
+	}
+
+	// John columns: absent hashcat_supported means true, absent john_input_kind
+	// means verbatim.
+	if err := prepareHashTypeJohnFields(&hashType, johnKeys, nil); err != nil {
+		jsonError(w, err.Error(), http.StatusBadRequest)
 		return
 	}
 
@@ -2040,8 +2056,17 @@ func (h *hashlistHandler) handleUpdateHashType(w http.ResponseWriter, r *http.Re
 		return
 	}
 
-	var hashType models.HashType
-	if err := json.NewDecoder(r.Body).Decode(&hashType); err != nil {
+	body, err := io.ReadAll(r.Body)
+	if err != nil {
+		jsonError(w, "Invalid request body", http.StatusBadRequest)
+		return
+	}
+	hashType, johnKeys, err := decodeHashTypeRequest(body)
+	if err != nil {
+		if errors.Is(err, errHashcatSupportedNull) {
+			jsonError(w, err.Error(), http.StatusBadRequest)
+			return
+		}
 		jsonError(w, "Invalid request body", http.StatusBadRequest)
 		return
 	}
@@ -2055,6 +2080,25 @@ func (h *hashlistHandler) handleUpdateHashType(w http.ResponseWriter, r *http.Re
 
 	if hashType.Name == "" { // Basic validation
 		jsonError(w, "Hash Type Name is required", http.StatusBadRequest)
+		return
+	}
+
+	// The admin edit dialog sends a body without the John keys. Keep the stored
+	// John columns for every key the request omitted, so an ordinary edit does
+	// not wipe them. (needs_processing/processing_logic keep their existing
+	// behaviour.)
+	stored, err := h.hashTypeRepo.GetByID(ctx, id)
+	if err != nil {
+		if errors.Is(err, repository.ErrNotFound) {
+			jsonError(w, "Hash type not found", http.StatusNotFound)
+		} else {
+			debug.Error("Error loading hash type %d for update: %v", id, err)
+			jsonError(w, "Failed to update hash type", http.StatusInternalServerError)
+		}
+		return
+	}
+	if err := prepareHashTypeJohnFields(&hashType, johnKeys, stored); err != nil {
+		jsonError(w, err.Error(), http.StatusBadRequest)
 		return
 	}
 

@@ -114,6 +114,29 @@ const HashTypeTable: React.FC<HashTypeTableProps> = ({
       ),
     },
     {
+      field: 'john_format',
+      headerName: t('hashTypes.table.johnFormat') as string,
+      flex: 0.8,
+      minWidth: 140,
+      sortable: false,
+      renderCell: (p) => (
+        <Tooltip title={p.row.john_format || ''} arrow>
+          <Typography
+            variant="body2"
+            noWrap
+            sx={{
+              fontFamily: (theme) => theme.typography.monoFamily,
+              fontSize: '0.85rem',
+              color: p.row.john_format ? 'text.primary' : 'text.disabled',
+              cursor: p.row.john_format ? 'help' : 'default',
+            }}
+          >
+            {truncateText(p.row.john_format, 24) || '—'}
+          </Typography>
+        </Tooltip>
+      ),
+    },
+    {
       field: 'slow',
       headerName: t('hashTypes.table.slow') as string,
       type: 'boolean',

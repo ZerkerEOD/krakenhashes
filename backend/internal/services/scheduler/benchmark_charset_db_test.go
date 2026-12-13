@@ -15,7 +15,7 @@ import (
 // absent, so no binary_versions fixture is needed.
 type fakeBinaryResolver struct{}
 
-func (fakeBinaryResolver) DetermineBinaryForTask(ctx context.Context, agentID int, jobExecutionID uuid.UUID) (int64, error) {
+func (fakeBinaryResolver) DetermineBinaryForTask(ctx context.Context, agentID int, jobExecutionID uuid.UUID, engine models.BinaryType) (int64, error) {
 	return 1, nil
 }
 

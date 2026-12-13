@@ -8,13 +8,12 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"regexp"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/ZerkerEOD/krakenhashes/backend/internal/binary"
-	"github.com/ZerkerEOD/krakenhashes/backend/internal/binary/version"
+	"github.com/ZerkerEOD/krakenhashes/backend/internal/john"
 	"github.com/ZerkerEOD/krakenhashes/backend/internal/models"
 	"github.com/ZerkerEOD/krakenhashes/backend/internal/repository"
 	"github.com/ZerkerEOD/krakenhashes/backend/internal/storagepaths"
@@ -83,111 +82,12 @@ func (s *adminPresetJobService) getKeyspaceTimeout(ctx context.Context) time.Dur
 	return 4 * time.Minute // default
 }
 
-// presetJobBinaryStoreAdapter adapts binary.Manager to version.BinaryStore interface
-type presetJobBinaryStoreAdapter struct {
-	manager binary.Manager
-}
-
-func (a *presetJobBinaryStoreAdapter) ListActive(ctx context.Context) ([]version.BinaryInfo, error) {
-	versions, err := a.manager.ListVersions(ctx, map[string]interface{}{"is_active": true})
-	if err != nil {
-		return nil, err
-	}
-
-	result := make([]version.BinaryInfo, 0, len(versions))
-	for _, v := range versions {
-		versionStr := ""
-		if v.Version != nil {
-			versionStr = *v.Version
-		} else {
-			// Fallback: extract version from filename (e.g., "hashcat-7.1.2.7z" -> "7.1.2")
-			versionStr = extractPresetJobVersionFromFilename(v.FileName)
-			if versionStr == "" {
-				debug.Warning("Binary ID %d has no version info and version cannot be extracted from filename %q, skipping", v.ID, v.FileName)
-				continue
-			}
-			debug.Warning("Binary ID %d has NULL version, extracted %q from filename", v.ID, versionStr)
-		}
-		result = append(result, version.BinaryInfo{
-			ID:        v.ID,
-			Version:   versionStr,
-			IsDefault: v.IsDefault,
-			IsActive:  v.IsActive,
-		})
-	}
-	return result, nil
-}
-
-// extractPresetJobVersionFromFilename extracts hashcat version from filename
-// Examples: "hashcat-7.1.2.7z" -> "7.1.2", "hashcat-7.1.2+154-clang.7z" -> "7.1.2"
-func extractPresetJobVersionFromFilename(filename string) string {
-	re := regexp.MustCompile(`hashcat-(\d+\.\d+\.\d+)`)
-	matches := re.FindStringSubmatch(filename)
-	if len(matches) >= 2 {
-		return matches[1]
-	}
-	return ""
-}
-
-func (a *presetJobBinaryStoreAdapter) GetDefault(ctx context.Context) (*version.BinaryInfo, error) {
-	bv, err := a.manager.GetDefault(ctx, binary.BinaryTypeHashcat)
-	if err != nil {
-		return nil, err
-	}
-	if bv == nil || bv.Version == nil {
-		return nil, nil
-	}
-	return &version.BinaryInfo{
-		ID:        bv.ID,
-		Version:   *bv.Version,
-		IsDefault: bv.IsDefault,
-		IsActive:  bv.IsActive,
-	}, nil
-}
-
-// resolveBinaryVersionPattern resolves a version pattern string to an actual binary ID.
-func (s *adminPresetJobService) resolveBinaryVersionPattern(ctx context.Context, pattern string) (int64, error) {
-	if pattern == "" {
-		pattern = "default"
-	}
-
-	// If pattern is "default", just get the system default
-	if pattern == "default" {
-		defaultBinary, err := s.binaryManager.GetDefault(ctx, binary.BinaryTypeHashcat)
-		if err != nil {
-			return 0, fmt.Errorf("failed to get default binary: %w", err)
-		}
-		if defaultBinary == nil {
-			return 0, fmt.Errorf("no default binary configured")
-		}
-		return defaultBinary.ID, nil
-	}
-
-	// For specific patterns, use the resolver
-	adapter := &presetJobBinaryStoreAdapter{manager: s.binaryManager}
-	resolver := version.NewResolver(adapter)
-
-	parsedPattern, err := version.Parse(pattern)
-	if err != nil {
-		return 0, fmt.Errorf("invalid version pattern %q: %w", pattern, err)
-	}
-
-	matching, err := resolver.GetMatchingBinaries(ctx, parsedPattern)
-	if err != nil {
-		return 0, fmt.Errorf("failed to find matching binaries: %w", err)
-	}
-
-	if len(matching) == 0 {
-		return 0, fmt.Errorf("no binary matches pattern %q", pattern)
-	}
-
-	for _, b := range matching {
-		if b.IsDefault {
-			return b.ID, nil
-		}
-	}
-
-	return matching[0].ID, nil
+// resolveBinaryVersionPattern resolves a version pattern string to an actual
+// hashcat binary ID for the server-side keyspace probe. engine is the preset's
+// engine; a non-hashcat engine returns ErrServerBinaryHashcatOnly (see
+// resolveServerBinaryPattern, shared with JobExecutionService).
+func (s *adminPresetJobService) resolveBinaryVersionPattern(ctx context.Context, engine models.BinaryType, pattern string) (int64, error) {
+	return resolveServerBinaryPattern(ctx, s.binaryManager, engine, pattern)
 }
 
 // isValidAttackMode checks if the provided integer corresponds to a defined AttackMode.
@@ -335,6 +235,40 @@ func (s *adminPresetJobService) validatePresetJob(ctx context.Context, params mo
 	//   For now, we rely on the frontend using data from GetPresetJobFormData
 	//   and potentially database foreign key constraints where applicable.
 
+	// Engine: a preset carries no hash type, so only the engine value and its
+	// options are checked here; the hash type check runs when a job is created
+	// from the preset against a hashlist.
+	if err := ValidateJobEngine(ctx, params.Engine, params.EngineOptions, nil, NewJohnAvailabilityCheck(s.binaryManager)); err != nil {
+		return err
+	}
+
+	// Reject attack modes the selected engine can't run. The John executor
+	// handles only wordlist (0) and mask (3); combinator/hybrid/association are
+	// hashcat-only. No-op for hashcat, so preset validation is unchanged for it.
+	// Workflow steps are built from presets, so this check covers them too.
+	if err := ValidateEngineAttackMode(params.Engine, params.AttackMode); err != nil {
+		return err
+	}
+
+	// Reject John + mask increment. John mask increment is unsupported this
+	// release; no-op for hashcat, so preset validation is unchanged for it. Covers
+	// create and update (both route through here), and workflow steps built from
+	// presets.
+	if err := ValidateEngineIncrement(params.Engine, params.IncrementMode); err != nil {
+		return err
+	}
+
+	// Additional args are validated against the preset's engine so a John
+	// preset's args are checked with the John blocklist; hashcat is the default
+	// and its validation is unchanged. params.Engine is already normalized by
+	// the create/update caller before validation (and the validator normalizes
+	// defensively), so an unset engine means hashcat.
+	if params.AdditionalArgs != nil && *params.AdditionalArgs != "" {
+		if err := ValidateAdditionalArgsForEngine(*params.AdditionalArgs, params.Engine); err != nil {
+			return err
+		}
+	}
+
 	return nil
 }
 
@@ -402,6 +336,8 @@ func (s *adminPresetJobService) CreatePresetJob(ctx context.Context, params mode
 	// IsSmallJob defaults to false if not set
 	// AllowHighPriorityOverride defaults to false if not set
 	// MaxAgents defaults to 0 (unlimited) if not set
+	// Engine defaults to hashcat if not set
+	params.Engine = models.NormalizeEngine(params.Engine)
 
 	if err := s.validatePresetJob(ctx, params, false, uuid.Nil); err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrPresetValidation, err)
@@ -482,6 +418,9 @@ func (s *adminPresetJobService) UpdatePresetJob(ctx context.Context, id uuid.UUI
 	if err != nil {
 		return nil, err // Returns ErrNotFound if applicable
 	}
+
+	// An update request that omits the engine means hashcat.
+	params.Engine = models.NormalizeEngine(params.Engine)
 
 	if err := s.validatePresetJob(ctx, params, true, id); err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrPresetValidation, err)
@@ -647,8 +586,76 @@ func (s *adminPresetJobService) CalculateKeyspaceForPresetJob(ctx context.Contex
 		"data_directory": s.dataDirectory,
 	})
 
-	// Resolve binary version pattern to actual binary ID
-	binaryVersionID, err := s.resolveBinaryVersionPattern(ctx, presetJob.BinaryVersion)
+	// John presets are sized with the pure-Go candidate math, never the hashcat
+	// --keyspace probe below: that probe is hashcat-only (resolveBinaryVersionPattern
+	// returns ErrServerBinaryHashcatOnly for John). This mirrors
+	// JobExecutionService.calculateJohnKeyspace exactly so the base/effective stored
+	// on the preset equal what job creation would compute — CreateJobExecution copies
+	// a preset's stored keyspace directly, so the two must agree. The salt factor is
+	// applied later per-hashlist in CreateJobExecution, not here.
+	if models.NormalizeEngine(presetJob.Engine) == models.BinaryTypeJohn {
+		// Resolve the candidate inputs for wordlist mode from the same line-count /
+		// rule-count sources calculateJohnKeyspace uses. Mask mode needs neither
+		// (CandidateCount reads the mask), so they stay zero there.
+		var wordlistLines, ruleCount int64 = 0, 1
+		if presetJob.AttackMode == models.AttackModeStraight {
+			for _, wordlistIDStr := range presetJob.WordlistIDs {
+				wordlistLines += s.getWordlistWordCount(ctx, wordlistIDStr)
+			}
+			rc, rcErr := s.getTotalRuleCount(ctx, presetJob.RuleIDs)
+			if rcErr != nil {
+				debug.Warning("John keyspace: rule count lookup failed for %q: %v — assuming 1", presetJob.Name, rcErr)
+				rc = 1
+			}
+			ruleCount = rc
+		}
+
+		effective, err := john.CandidateCount(presetJob.AttackMode, wordlistLines, ruleCount, presetJob.Mask)
+		if err != nil {
+			return nil, err
+		}
+		if !effective.IsPositive() {
+			// A wordlist attack whose only source is an uncountable list
+			// (client:/potfile: lists report 0 words) or an empty mask lands here.
+			// Refuse rather than fabricate a base so the operator sees why.
+			return nil, fmt.Errorf(
+				"john keyspace: computed a non-positive candidate count for preset %q (attack mode %d); check the wordlist/rule/mask inputs",
+				presetJob.Name, presetJob.AttackMode)
+		}
+
+		chunkDuration := s.resolveChunkSize(ctx, presetJob.ChunkSizeSeconds)
+		base := john.VirtualNodeTotal(effective, chunkDuration)
+
+		// Same side-effect fields the hashcat branch sets below, kept at full
+		// BigInt precision for effective (base × rules can exceed int64).
+		presetJob.EffectiveKeyspace = &effective
+		presetJob.IsAccurateKeyspace = true
+		presetJob.MultiplicationFactor = effective.DivRoundInt64(base).Int64()
+		if presetJob.MultiplicationFactor < 1 {
+			presetJob.MultiplicationFactor = 1
+		}
+
+		debug.Log("John preset keyspace sized without hashcat probe", map[string]interface{}{
+			"preset_job_id":          presetJob.ID,
+			"attack_mode":            presetJob.AttackMode,
+			"wordlist_lines":         wordlistLines,
+			"rule_count":             ruleCount,
+			"mask":                   presetJob.Mask,
+			"effective_candidates":   effective.String(),
+			"virtual_node_total":     base,
+			"chunk_duration_sec":     chunkDuration,
+			"reference_candidates_s": john.ReferenceCandidatesPerSecond,
+			"multiplication_factor":  presetJob.MultiplicationFactor,
+		})
+
+		return &base, nil
+	}
+
+	// Resolve binary version pattern to actual binary ID. The keyspace probe
+	// runs hashcat on the server, so it is hashcat-only: passing the preset's
+	// own engine makes a John preset fail here (ErrServerBinaryHashcatOnly)
+	// instead of being probed with a hashcat binary.
+	binaryVersionID, err := s.resolveBinaryVersionPattern(ctx, presetJob.Engine, presetJob.BinaryVersion)
 	if err != nil {
 		debug.Error("Failed to resolve binary version pattern: pattern=%s, error=%v",
 			presetJob.BinaryVersion, err)
@@ -975,6 +982,60 @@ func (s *adminPresetJobService) getWordlistWordCount(ctx context.Context, wordli
 		}
 	}
 	return 0
+}
+
+// getTotalRuleCount returns the summed rule_count across the given rule IDs — the
+// John wordlist-attack multiplier. It mirrors the return semantics of
+// JobExecutionService.GetTotalRuleCount: no rules (or a summed count of zero)
+// collapses to a multiplier of 1, and an ID that cannot be parsed or is not found
+// contributes nothing. Rule counts come from the file repository, the same source
+// getWordlistWordCount reads word counts from (and the same source the hashcat path
+// uses), so a John preset and a job created from it size identically. The error
+// return is reserved for a repository lookup failure so the caller can warn and
+// fall back to 1, exactly as calculateJohnKeyspace does.
+func (s *adminPresetJobService) getTotalRuleCount(ctx context.Context, ruleIDs []string) (int64, error) {
+	if len(ruleIDs) == 0 {
+		return 1, nil // No rules = multiplier of 1
+	}
+	rules, err := s.fileRepo.GetRules(ctx, "")
+	if err != nil {
+		return 1, fmt.Errorf("failed to get rules: %w", err)
+	}
+	counts := make(map[int]int64, len(rules))
+	for _, r := range rules {
+		counts[r.ID] = r.RuleCount
+	}
+	var totalCount int64
+	for _, ruleIDStr := range ruleIDs {
+		ruleID, parseErr := strconv.Atoi(ruleIDStr)
+		if parseErr != nil {
+			continue
+		}
+		totalCount += counts[ruleID]
+	}
+	if totalCount == 0 {
+		return 1, nil
+	}
+	return totalCount, nil
+}
+
+// resolveChunkSize resolves the chunk duration from the preset or system settings.
+// It mirrors JobExecutionService.resolveChunkSize so John preset sizing reads the
+// same default_chunk_duration the job path does and the two produce identical
+// virtual-node totals.
+func (s *adminPresetJobService) resolveChunkSize(ctx context.Context, requested int) int {
+	chunkSize := requested
+	if chunkSize <= 0 {
+		if setting, err := s.systemSettingsRepo.GetSetting(ctx, "default_chunk_duration"); err == nil && setting != nil && setting.Value != nil {
+			if parsed, parseErr := parseIntValueFromString(*setting.Value); parseErr == nil {
+				chunkSize = parsed
+			}
+		}
+		if chunkSize <= 0 {
+			chunkSize = 900
+		}
+	}
+	return chunkSize
 }
 
 // resolveWordlistPath resolves the full path for a wordlist ID
@@ -1384,8 +1445,9 @@ func (s *adminPresetJobService) initializePresetIncrementLayers(ctx context.Cont
 		"masks":         layerMasks,
 	})
 
-	// Resolve binary version pattern to actual binary ID
-	binaryVersionID, err := s.resolveBinaryVersionPattern(ctx, presetJob.BinaryVersion)
+	// Resolve binary version pattern to actual binary ID (hashcat-only
+	// server-side probe; a non-hashcat preset errors).
+	binaryVersionID, err := s.resolveBinaryVersionPattern(ctx, presetJob.Engine, presetJob.BinaryVersion)
 	if err != nil {
 		return 0, fmt.Errorf("failed to resolve binary version pattern %q: %w", presetJob.BinaryVersion, err)
 	}

@@ -118,6 +118,15 @@ var agentNotReadyMarkers = []string{
 	"failed to resolve hashcat binary",
 	"but not extracted",
 	"failed to ensure hashcat binary",
+	// John engine: the John executor emits these when its binary has not synced
+	// yet (john_executor.go resolveJohnBinary / RunSpeedTest). Both are
+	// John-specific substrings that cannot match a hashcat message. The other
+	// John binary-resolution shapes it emits -- the shared "but not extracted"
+	// (john archive present, not unpacked) and the "TASK_NO_BINARY" typed code
+	// (empty binary path) -- are already handled above and by the early
+	// task_no_binary check in Classify, so they are not duplicated here.
+	"failed to resolve john binary",
+	"john binary not found",
 }
 
 // hashlistFatalMarkers indicate the hashlist content is wrong for the chosen
@@ -133,6 +142,12 @@ var hashlistFatalMarkers = []string{
 	"salt-length exception",
 	"signature unmatched",
 	"hash-encoding exception",
+	// John engine: "No password hashes loaded (see FAQ)" -- the hashlist yielded
+	// nothing loadable for the chosen John format. This is the John analog of
+	// hashcat's "no hashes loaded" above and belongs in the same hashlist-fatal
+	// bucket. The substring contains "password", so it never matches hashcat's
+	// "No hashes loaded." message -- hashcat classification is unchanged.
+	"no password hashes loaded",
 }
 
 // jobConfigMarkers indicate the job's attack configuration is invalid.
@@ -144,6 +159,13 @@ var jobConfigMarkers = []string{
 	"skipping invalid or unsupported rule",
 	"mask length is too",
 	"increment is not allowed",
+	// John engine: a misspelled/unknown format ("Error: No format matched
+	// requested name '<x>'") or a bad flag left in additional args ("Unknown
+	// option: \"--x\""). The job or its args are wrong, so retrying cannot help
+	// -- the same job-config bucket hashcat's bad-mask/bad-rule markers use. Both
+	// substrings are John-specific and cannot match a hashcat message.
+	"no format matched requested name",
+	"unknown option:",
 }
 
 // agentPersistentMarkers indicate an agent-local hardware/driver fault that

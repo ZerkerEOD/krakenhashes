@@ -29,6 +29,7 @@ func (c *Cycle) computeEndgameShares(
 	ctx context.Context,
 	allocations []Allocation,
 	unitsByID map[uuid.UUID]*models.SchedulingUnit,
+	unitInfoByID map[uuid.UUID]UnitInfo,
 	agentSpeeds map[int]int64,
 	chunkDurationSec int,
 	minChunkSec int,
@@ -55,6 +56,17 @@ func (c *Cycle) computeEndgameShares(
 	for unitID, agentIDs := range allocByUnit {
 		unit, ok := unitsByID[unitID]
 		if !ok || unit.BaseKeyspace == nil || *unit.BaseKeyspace <= 0 {
+			continue
+		}
+
+		// John time-boxes a chunk ONLY via its --node sub-range. A whole-range
+		// endgame share omits --node (formatJohnNodeSpec) and, because John runs
+		// with MaxRunTime=0, John then scans the ENTIRE keyspace until the overrun
+		// guard kills it — which reopens the range and loops forever (the Phase 0
+		// john-tiling churn). Endgame is a GPU-convergence optimization that is
+		// unsafe for John, so John units never taper; they keep using the normal
+		// time-boxed --node sizer in dispatchOne.
+		if ui, ok := unitInfoByID[unitID]; ok && models.NormalizeEngine(ui.Engine) == models.BinaryTypeJohn {
 			continue
 		}
 
@@ -138,7 +150,8 @@ func (c *Cycle) undispatchedBase(ctx context.Context, unitID uuid.UUID, baseKeys
 }
 
 // busyAgentSpeedsForUnit returns agent_id -> benchmark speed for agents with
-// an in-flight task on this unit.
+// an in-flight task on this unit. The benchmark row is matched in the task's
+// own scope: the job's engine and the compute the task was dispatched with.
 func (c *Cycle) busyAgentSpeedsForUnit(ctx context.Context, unitID uuid.UUID) (map[int]int64, error) {
 	rows, err := c.db.QueryContext(ctx, `
 		SELECT DISTINCT t.agent_id, COALESCE(ab.speed, 0)
@@ -150,6 +163,8 @@ func (c *Cycle) busyAgentSpeedsForUnit(ctx context.Context, unitID uuid.UUID) (m
 		       ON ab.agent_id = t.agent_id
 		      AND ab.attack_mode = su.attack_mode
 		      AND ab.hash_type = h.hash_type_id
+		      AND ab.engine = je.engine
+		      AND ab.compute = t.compute
 		WHERE t.scheduling_unit_id = $1
 		  AND t.status IN ('assigned','running')
 		  AND t.agent_id IS NOT NULL`, unitID)

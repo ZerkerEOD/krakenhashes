@@ -191,6 +191,10 @@ func (r *FileSetResolver) Resolve(ctx context.Context, jobID uuid.UUID) (*JobFil
 	// Sized from the largest active binary rather than resolved per-agent:
 	// DetermineBinaryForTask needs an agent, which does not exist yet at
 	// provisioning time, and over-sizing disk is the safe direction.
+	//
+	// Restricted to binaries of the JOB'S engine: this file is also shipped
+	// to the instance, so without the filter a large John archive could be
+	// sent to a hashcat job's agent in place of hashcat.
 	var binID int
 	var binMD5 string
 	var binSize int64
@@ -198,7 +202,8 @@ func (r *FileSetResolver) Resolve(ctx context.Context, jobID uuid.UUID) (*JobFil
 		SELECT id, COALESCE(md5_hash,''), COALESCE(file_size,0)
 		FROM binary_versions
 		WHERE is_active = true AND verification_status = 'verified'
-		ORDER BY file_size DESC LIMIT 1`).Scan(&binID, &binMD5, &binSize)
+		  AND binary_type = (SELECT engine FROM job_executions WHERE id = $1)
+		ORDER BY file_size DESC LIMIT 1`, jobID).Scan(&binID, &binMD5, &binSize)
 	if err != nil {
 		debug.Warning("fileset: no active binary found for disk sizing: %v", err)
 	} else {

@@ -560,6 +560,9 @@ func (h *AgentHandler) UpdateAgent(w http.ResponseWriter, r *http.Request) {
 		OwnerID         *string `json:"ownerId"`
 		ExtraParameters string  `json:"extraParameters"`
 		BinaryVersion   string  `json:"binaryVersion"`
+		// John binary version pattern. A pointer so a request that omits it
+		// keeps the stored value; empty means "default", like binaryVersion.
+		JohnBinaryVersion *string `json:"john_binary_version"`
 		// Pointers so a partial settings PUT that omits them preserves the
 		// current tier instead of resetting it to full_cache.
 		StorageTier           *string `json:"storageTier"`
@@ -583,7 +586,7 @@ func (h *AgentHandler) UpdateAgent(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Update agent
-	if err := h.service.UpdateAgent(ctx, id, req.IsEnabled, req.OwnerID, req.ExtraParameters, binaryVersion, req.StorageTier, req.NetworkShareMountPath); err != nil {
+	if err := h.service.UpdateAgent(ctx, id, req.IsEnabled, req.OwnerID, req.ExtraParameters, binaryVersion, req.JohnBinaryVersion, req.StorageTier, req.NetworkShareMountPath); err != nil {
 		if err == sql.ErrNoRows {
 			http.Error(w, "Agent not found", http.StatusNotFound)
 			return

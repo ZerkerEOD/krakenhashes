@@ -379,6 +379,39 @@ func (h *Handler) HandleAddRule(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// Engine-aware rule handling.
+	// A John rule file is the BODY of a SINGLE john.conf rule section: it must NOT
+	// contain [section] headers (the agent wraps the body in a section header at
+	// run time), and John counts rules differently from hashcat. These checks run
+	// ONLY for rule_type=john; hashcat uploads (and counting) are byte-identical to
+	// before — they still use the inline counter / fsutil.CountHashcatRules above
+	// and never see the [section] check.
+	if ruleType == string(models.RuleTypeJohn) {
+		hasSection, secErr := fsutil.RuleFileHasSectionHeader(destPath)
+		if secErr != nil {
+			os.Remove(destPath)
+			debug.Error("HandleAddRule: Failed to scan John rule file for section headers: %v", secErr)
+			httputil.RespondWithError(w, http.StatusInternalServerError, "Failed to validate rule file")
+			return
+		}
+		if hasSection {
+			os.Remove(destPath)
+			debug.Warning("HandleAddRule: Rejected John rule upload containing a [section] header")
+			httputil.RespondWithError(w, http.StatusBadRequest, "John rule files must not contain a [section] header. Upload only the rule body (the lines that go inside a single john.conf rule section); the agent adds the section header at run time.")
+			return
+		}
+
+		// John-aware (estimate) rule count. Only override on success; on error keep
+		// whatever count the streaming/normalization pass produced.
+		johnCount, countErr := fsutil.CountJohnRules(destPath)
+		if countErr != nil {
+			debug.Warning("HandleAddRule: Failed to count John rules: %v", countErr)
+		} else {
+			ruleCount = johnCount
+			debug.Info("HandleAddRule: John rule count (estimate): %d", ruleCount)
+		}
+	}
+
 	// Now that we have the rule_type, determine the final path
 	// If name is not provided, use the base filename without extension
 	if ruleName == "" {

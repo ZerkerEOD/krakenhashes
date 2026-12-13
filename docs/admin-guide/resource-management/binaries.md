@@ -26,9 +26,9 @@ The binary management system consists of several components:
 
 ### Binary Types
 
-Currently supported binary types:
+Supported binary types:
 - `hashcat` - Hashcat password cracking tool
-- `john` - John the Ripper (future support)
+- `john` - John the Ripper (jumbo), a co-equal cracking engine. John becomes available once a verified John binary is registered (no separate on/off switch) — see [Adding John the Ripper binaries](#adding-john-the-ripper-binaries) and [Enabling the John engine](#enabling-the-john-engine)
 
 ### Compression Types
 
@@ -114,6 +114,85 @@ When a binary is uploaded:
 3. **Storage Phase**: Binary is saved to `<data_dir>/binaries/<version_id>/`
 4. **Extraction Phase**: Archive is extracted to `<data_dir>/binaries/local/<version_id>/`
 5. **Status Update**: Version status is set to `verified`
+
+## Adding John the Ripper Binaries
+
+John the Ripper (jumbo) is managed through the **same flow as hashcat** — set `binary_type` to
+`john` and either point at a download URL or upload the archive directly. Everything above about
+versions, patterns, MD5 verification, and agent synchronization applies to John as well.
+
+A few things are specific to John:
+
+### Where to get a John binary
+
+Upstream John does not publish a ready-to-run Linux release, so KrakenHashes publishes John
+packages from its own CI. Use one of those package URLs for a URL download, or upload a package you
+built yourself.
+
+- **URL download** — set `binary_type: john` and `source_url` to a KrakenHashes CI package.
+- **Direct upload** — set `binary_type: john` and upload the archive. `.zip` is supported alongside
+  `.7z` and the tar formats, so upstream Windows archives can be uploaded as-is.
+
+### Package layout requirement
+
+KrakenHashes locates the John executable with one rule: **after stripping a single top-level
+directory**, the executable must be at `run/john` (or `run/john.exe` on Windows), or at `john`
+(`john.exe`) directly.
+
+```
+john-package.zip
+└── john-1.9.0-jumbo/     ← single top-level directory (stripped)
+    └── run/
+        └── john          ← executable found here
+```
+
+Upstream John Windows archives already satisfy this layout, as do the KrakenHashes CI packages.
+
+!!! note "John archives are not extracted on the server"
+    The KrakenHashes server never runs John itself — it only distributes the binary — so John
+    archives are **not** extracted into `<data_dir>/binaries/local/`. Each agent extracts the John
+    package locally and discovers the executable using the layout rule above. This differs from
+    hashcat, whose binary is extracted server-side for keyspace and other server-run operations.
+
+### Per-engine binary patterns
+
+Binary resolution, `/api/binary/patterns`, and the default binary are **type-filtered**, so John
+and hashcat versions never collide. Agents carry a separate `john_binary_version` pattern in
+addition to their hashcat binary pattern. Pattern syntax (`default`, `7.x`, exact versions, …) works
+the same for both engines — see [Binary Version Patterns](#binary-version-patterns).
+
+## Enabling the John Engine
+
+John has **no separate enable switch** — the engine is available exactly when at least one
+**active, verified** John binary is registered. Adding a John binary (above) and letting it reach
+`verified` status is all it takes; removing the last John binary makes the engine unavailable again.
+
+!!! info "Availability is driven by the binary, live"
+    While no verified John binary exists, the engine selector and all John-specific options are
+    hidden in the UI and the backend **rejects** any attempt to create a John job (HTTP 400) — so
+    KrakenHashes behaves exactly as a hashcat-only system. As soon as a verified John binary is
+    present, the UI and the API turn on **together** with no restart; the check is evaluated live on
+    every request.
+
+Bringing John fully online therefore means:
+
+1. Add one or more John binaries (above) and confirm they reach `verified`.
+2. Confirm your John-capable agents are online and advertising the John engine (see
+   [Agent Management](../operations/agents.md)).
+
+!!! tip "Confirming the engine state"
+    An authenticated `GET /api/engines` request reports whether John is currently available. Use it
+    to verify without opening the job-creation dialog.
+
+Each John-capable agent also reports which John **formats** its build supports and its **version**;
+the scheduler only sends a John job to an agent whose build supports the hash type's format (and
+meets any minimum version the hash type requires), failing open when an agent has not reported that
+detail yet. See [capability gating](../../reference/architecture/john-engine.md#capability-gating).
+
+Users can select John when creating jobs, presets, and workflow steps for any hash type that
+supports it. See [The John the Ripper Engine](../../user-guide/john-engine.md) for the user-facing
+behavior and [John Engine Architecture](../../reference/architecture/john-engine.md) for the
+internals.
 
 ## Version Management and Tracking
 

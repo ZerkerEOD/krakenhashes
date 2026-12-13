@@ -84,7 +84,20 @@ type HashType struct {
 	IsEnabled       bool    `json:"is_enabled"`                 // Whether this hash type is currently supported/enabled
 	Slow            bool    `json:"slow"`                       // Flag indicating if this is a slow hash algorithm (computationally expensive)
 	IsSalted        bool    `json:"is_salted"`                  // Whether this hash type uses per-hash salts (affects chunk calculation)
+
+	// John the Ripper mapping. NULL formats mean John cannot crack the type.
+	JohnFormat       *string `json:"john_format"`        // John CPU format name (e.g. "nt", "raw-md5")
+	JohnOpenCLFormat *string `json:"john_opencl_format"` // John OpenCL format name (e.g. "nt-opencl")
+	HashcatSupported bool    `json:"hashcat_supported"`  // False for John-only types (ids >= JohnOnlyHashTypeIDBase)
+	JohnInputKind    string  `json:"john_input_kind"`    // Converter id that turns the stored hash into John input ("verbatim" = unchanged)
+	JohnMinVersion   *string `json:"john_min_version"`   // Minimum John build version a John format for this type needs (e.g. "1.9.0-jumbo-1"); NULL = no floor. Descriptive only (no gating this pass).
 }
+
+// JohnOnlyHashTypeIDBase is the first hash type id of the range reserved for
+// John-only hash types. Hash type ids below it are hashcat -m mode numbers; ids
+// at or above it are John-only types that have no hashcat mode and must have
+// HashcatSupported = false.
+const JohnOnlyHashTypeIDBase = 1_000_000
 
 // Client represents a client or engagement associated with hashlists.
 type Client struct {

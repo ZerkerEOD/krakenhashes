@@ -6,6 +6,7 @@ import (
 
 	"github.com/ZerkerEOD/krakenhashes/backend/internal/binary/version"
 	"github.com/ZerkerEOD/krakenhashes/backend/internal/db"
+	"github.com/ZerkerEOD/krakenhashes/backend/internal/models"
 	"github.com/ZerkerEOD/krakenhashes/backend/pkg/debug"
 	"github.com/google/uuid"
 )
@@ -26,13 +27,35 @@ import (
 // Empty agent or empty unit row means "we haven't evaluated yet" — the
 // cycle should call EvaluateAgent or EvaluateUnit and retry. We don't
 // silently treat a cache miss as "incompatible."
+//
+// Engines: a unit's compatibility compares the agent's pattern FOR THE
+// UNIT'S ENGINE (agents.binary_version for hashcat,
+// agents.john_binary_version for John) with the unit's job pattern. The
+// unit's engine is cached with its pattern in knownUID and every decision is
+// recomputed from that pair, so a decision is always for the unit's own
+// engine. A cached decision cannot be reused across engines: it is keyed by
+// unit id, a unit belongs to exactly one job, and a job's engine never
+// changes after creation (OnUnitChanged / WarmAll reload the engine anyway).
 type CompatCache struct {
 	db *db.DB
 
 	mu       sync.RWMutex
 	byAgent  map[int]map[uuid.UUID]bool
-	knownUID map[uuid.UUID]string // unit_id -> parent_job binary_version
-	knownAID map[int]string       // agent_id -> binary_version
+	knownUID map[uuid.UUID]unitPattern // unit_id -> parent job (engine, binary_version)
+	knownAID map[int]agentPatterns     // agent_id -> (binary_version, john_binary_version)
+}
+
+// agentPatterns is an agent's binary version pattern per engine. Empty means
+// the column was NULL (treated as "any", see compatibleVersions).
+type agentPatterns struct {
+	hashcat string // agents.binary_version
+	john    string // agents.john_binary_version
+}
+
+// unitPattern is a unit's parent-job engine and binary version pattern.
+type unitPattern struct {
+	engine models.BinaryType // job_executions.engine; empty means hashcat
+	ver    string            // job_executions.binary_version
 }
 
 // NewCompatCache returns an empty cache. Call WarmAll once at startup
@@ -41,8 +64,8 @@ func NewCompatCache(database *db.DB) *CompatCache {
 	return &CompatCache{
 		db:       database,
 		byAgent:  map[int]map[uuid.UUID]bool{},
-		knownUID: map[uuid.UUID]string{},
-		knownAID: map[int]string{},
+		knownUID: map[uuid.UUID]unitPattern{},
+		knownAID: map[int]agentPatterns{},
 	}
 }
 
@@ -87,12 +110,12 @@ func (c *CompatCache) WarmAll(ctx context.Context) error {
 	defer c.mu.Unlock()
 
 	c.byAgent = map[int]map[uuid.UUID]bool{}
-	c.knownUID = map[uuid.UUID]string{}
-	c.knownAID = map[int]string{}
+	c.knownUID = map[uuid.UUID]unitPattern{}
+	c.knownAID = map[int]agentPatterns{}
 
 	// Load agents.
 	rows, err := c.db.QueryContext(ctx, `
-		SELECT id, COALESCE(binary_version, '')
+		SELECT id, COALESCE(binary_version, ''), COALESCE(john_binary_version, '')
 		FROM agents
 		WHERE is_enabled = true
 	`)
@@ -101,12 +124,12 @@ func (c *CompatCache) WarmAll(ctx context.Context) error {
 	}
 	type agentRow struct {
 		ID  int
-		Ver string
+		Ver agentPatterns
 	}
 	var agents []agentRow
 	for rows.Next() {
 		var a agentRow
-		if err := rows.Scan(&a.ID, &a.Ver); err != nil {
+		if err := rows.Scan(&a.ID, &a.Ver.hashcat, &a.Ver.john); err != nil {
 			rows.Close()
 			return err
 		}
@@ -116,7 +139,7 @@ func (c *CompatCache) WarmAll(ctx context.Context) error {
 
 	// Load units. Schedulable status filter matches selector.go.
 	rows, err = c.db.QueryContext(ctx, `
-		SELECT u.id, COALESCE(je.binary_version, '')
+		SELECT u.id, COALESCE(je.binary_version, ''), COALESCE(je.engine::text, '')
 		FROM scheduling_units u
 		JOIN job_executions je ON je.id = u.parent_job_id
 		WHERE u.status IN ('pending', 'running')
@@ -126,15 +149,17 @@ func (c *CompatCache) WarmAll(ctx context.Context) error {
 	}
 	type unitRow struct {
 		ID  uuid.UUID
-		Ver string
+		Ver unitPattern
 	}
 	var units []unitRow
 	for rows.Next() {
 		var u unitRow
-		if err := rows.Scan(&u.ID, &u.Ver); err != nil {
+		var engine string
+		if err := rows.Scan(&u.ID, &u.Ver.ver, &engine); err != nil {
 			rows.Close()
 			return err
 		}
+		u.Ver.engine = models.BinaryType(engine)
 		units = append(units, u)
 	}
 	rows.Close()
@@ -156,7 +181,8 @@ func (c *CompatCache) WarmAll(ctx context.Context) error {
 // EvaluatePair computes compatibility for one (agent, unit) pair
 // without touching the cross-product. Updates the cache on success.
 func (c *CompatCache) EvaluatePair(ctx context.Context, agentID int, unitID uuid.UUID) (bool, error) {
-	var agentVer, unitVer string
+	var agentVer agentPatterns
+	var unitVer unitPattern
 
 	// First try cache for known patterns to avoid extra DB hits.
 	c.mu.RLock()
@@ -170,9 +196,10 @@ func (c *CompatCache) EvaluatePair(ctx context.Context, agentID int, unitID uuid
 
 	// Anything missing → small lookup.
 	if _, hasAgent := c.knownAgentVer(agentID); !hasAgent {
-		var v string
+		var v agentPatterns
 		if err := c.db.QueryRowContext(ctx,
-			`SELECT COALESCE(binary_version, '') FROM agents WHERE id = $1`, agentID).Scan(&v); err != nil {
+			`SELECT COALESCE(binary_version, ''), COALESCE(john_binary_version, '') FROM agents WHERE id = $1`,
+			agentID).Scan(&v.hashcat, &v.john); err != nil {
 			return false, err
 		}
 		agentVer = v
@@ -181,12 +208,8 @@ func (c *CompatCache) EvaluatePair(ctx context.Context, agentID int, unitID uuid
 		c.mu.Unlock()
 	}
 	if _, hasUnit := c.knownUnitVer(unitID); !hasUnit {
-		var v string
-		if err := c.db.QueryRowContext(ctx, `
-			SELECT COALESCE(je.binary_version, '')
-			FROM scheduling_units u JOIN job_executions je ON je.id = u.parent_job_id
-			WHERE u.id = $1
-		`, unitID).Scan(&v); err != nil {
+		v, err := c.loadUnitPattern(ctx, unitID)
+		if err != nil {
 			return false, err
 		}
 		unitVer = v
@@ -214,9 +237,10 @@ func (c *CompatCache) EvaluatePair(ctx context.Context, agentID int, unitID uuid
 // agent-version-changed code path. Cheap: one query for the agent's
 // current version, then walk every known unit.
 func (c *CompatCache) OnAgentChanged(ctx context.Context, agentID int) {
-	var newVer string
+	var newVer agentPatterns
 	err := c.db.QueryRowContext(ctx,
-		`SELECT COALESCE(binary_version, '') FROM agents WHERE id = $1`, agentID).Scan(&newVer)
+		`SELECT COALESCE(binary_version, ''), COALESCE(john_binary_version, '') FROM agents WHERE id = $1`,
+		agentID).Scan(&newVer.hashcat, &newVer.john)
 	if err != nil {
 		// Agent may have been deleted — purge from cache.
 		c.mu.Lock()
@@ -240,12 +264,7 @@ func (c *CompatCache) OnAgentChanged(ctx context.Context, agentID int) {
 // every known agent. Called when a scheduling_unit is created (Phase
 // E hook), updated, or completes.
 func (c *CompatCache) OnUnitChanged(ctx context.Context, unitID uuid.UUID) {
-	var newVer string
-	err := c.db.QueryRowContext(ctx, `
-		SELECT COALESCE(je.binary_version, '')
-		FROM scheduling_units u JOIN job_executions je ON je.id = u.parent_job_id
-		WHERE u.id = $1
-	`, unitID).Scan(&newVer)
+	newVer, err := c.loadUnitPattern(ctx, unitID)
 	if err != nil {
 		// Unit gone — purge column.
 		c.mu.Lock()
@@ -267,25 +286,54 @@ func (c *CompatCache) OnUnitChanged(ctx context.Context, unitID uuid.UUID) {
 	c.mu.Unlock()
 }
 
-func (c *CompatCache) knownAgentVer(agentID int) (string, bool) {
+// loadUnitPattern reads a unit's parent-job engine and binary_version.
+func (c *CompatCache) loadUnitPattern(ctx context.Context, unitID uuid.UUID) (unitPattern, error) {
+	var v unitPattern
+	var engine string
+	if err := c.db.QueryRowContext(ctx, `
+		SELECT COALESCE(je.binary_version, ''), COALESCE(je.engine::text, '')
+		FROM scheduling_units u JOIN job_executions je ON je.id = u.parent_job_id
+		WHERE u.id = $1
+	`, unitID).Scan(&v.ver, &engine); err != nil {
+		return unitPattern{}, err
+	}
+	v.engine = models.BinaryType(engine)
+	return v, nil
+}
+
+func (c *CompatCache) knownAgentVer(agentID int) (agentPatterns, bool) {
 	c.mu.RLock()
 	defer c.mu.RUnlock()
 	v, ok := c.knownAID[agentID]
 	return v, ok
 }
 
-func (c *CompatCache) knownUnitVer(unitID uuid.UUID) (string, bool) {
+func (c *CompatCache) knownUnitVer(unitID uuid.UUID) (unitPattern, bool) {
 	c.mu.RLock()
 	defer c.mu.RUnlock()
 	v, ok := c.knownUID[unitID]
 	return v, ok
 }
 
-// compatibleVersions wraps version.IsCompatibleStr with the
+// compatibleVersions decides (agent, unit) compatibility for the unit's
+// engine: it picks the agent's pattern for that engine (hashcat pattern for a
+// hashcat unit, John pattern for a John unit) and compares it with the unit's
+// pattern via compatiblePatterns. For a hashcat unit this is exactly the
+// pre-engine comparison of agents.binary_version with the job pattern. An
+// unknown engine is incompatible (fail closed).
+func compatibleVersions(agent agentPatterns, unit unitPattern) bool {
+	agentVer, ok := AgentPatternForEngine(agent.hashcat, agent.john, unit.engine)
+	if !ok {
+		return false
+	}
+	return compatiblePatterns(agentVer, unit.ver)
+}
+
+// compatiblePatterns wraps version.IsCompatibleStr with the
 // empty-string-matches-anything convention used by the legacy
 // scheduler. Empty unit version means "any binary"; empty agent
 // version means "no specific requirement."
-func compatibleVersions(agentVer, unitVer string) bool {
+func compatiblePatterns(agentVer, unitVer string) bool {
 	if unitVer == "" {
 		return true
 	}

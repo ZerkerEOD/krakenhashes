@@ -151,6 +151,7 @@ func buildCompatibilityMatrix(
 	// Build compatibility mappings
 	for _, agent := range agents {
 		for _, job := range jobs {
+			// Legacy scheduler (not started in production) is hashcat-only: agent.BinaryVersion is the hashcat pattern.
 			if version.IsCompatibleStr(agent.BinaryVersion, job.BinaryVersion) {
 				// Add to job's compatible agents
 				matrix.JobInfo[job.ID].CompatibleAgents = append(
@@ -623,7 +624,7 @@ func (s *JobSchedulingService) completeExhaustedJobs(ctx context.Context, jobsWi
 			continue
 		}
 
-		debug.Info("Scheduler detected structurally complete job with keyspace drift - completing", map[string]interface{}{
+		debug.Info("Scheduler detected structurally complete job with keyspace drift - completing %v", map[string]interface{}{
 			"job_id":              job.ID,
 			"name":                job.Name,
 			"dispatched_keyspace": job.DispatchedKeyspace.String(),
@@ -1042,7 +1043,7 @@ func (s *JobSchedulingService) ScheduleJobs(ctx context.Context) (*ScheduleJobsR
 
 	// NEW: If ANY benchmarks needed, execute them and wait (blocking)
 	if len(benchmarkPlan.ForcedBenchmarks) > 0 || len(benchmarkPlan.AgentBenchmarks) > 0 {
-		debug.Info("Benchmarks needed, executing in parallel and waiting for completion", map[string]interface{}{
+		debug.Info("Benchmarks needed, executing in parallel and waiting for completion %v", map[string]interface{}{
 			"forced_benchmarks": len(benchmarkPlan.ForcedBenchmarks),
 			"agent_benchmarks":  len(benchmarkPlan.AgentBenchmarks),
 			"total_benchmarks":  len(benchmarkPlan.ForcedBenchmarks) + len(benchmarkPlan.AgentBenchmarks),
@@ -1101,7 +1102,7 @@ func (s *JobSchedulingService) ScheduleJobs(ctx context.Context) (*ScheduleJobsR
 			})
 		}
 
-		debug.Info("Benchmark phase complete, proceeding to task assignment", map[string]interface{}{
+		debug.Info("Benchmark phase complete, proceeding to task assignment %v", map[string]interface{}{
 			"available_agents": len(availableAgents),
 			"jobs_with_work":   len(jobsWithWork),
 		})
@@ -1122,7 +1123,7 @@ func (s *JobSchedulingService) ScheduleJobs(ctx context.Context) (*ScheduleJobsR
 	s.reserveAgentsForJobs(availableAgents, allocation, jobsWithWork, compatMatrix)
 
 	// NEW: Create all task assignment plans sequentially (prevents overlapping ranges)
-	debug.Info("Creating task assignment plans", map[string]interface{}{
+	debug.Info("Creating task assignment plans %v", map[string]interface{}{
 		"total_reserved_agents": len(s.reservedAgents),
 		"jobs_with_work":        len(jobsWithWork),
 	})
@@ -1133,14 +1134,14 @@ func (s *JobSchedulingService) ScheduleJobs(ctx context.Context) (*ScheduleJobsR
 		result.Errors = append(result.Errors, planErrors...)
 	}
 
-	debug.Info("Task planning complete", map[string]interface{}{
+	debug.Info("Task planning complete %v", map[string]interface{}{
 		"total_plans":     len(taskPlans),
 		"planning_errors": len(planErrors),
 	})
 
 	// NEW: Execute task assignments in parallel
 	if len(taskPlans) > 0 {
-		debug.Info("Executing task assignments in parallel", map[string]interface{}{
+		debug.Info("Executing task assignments in parallel %v", map[string]interface{}{
 			"total_plans": len(taskPlans),
 		})
 
@@ -1155,7 +1156,7 @@ func (s *JobSchedulingService) ScheduleJobs(ctx context.Context) (*ScheduleJobsR
 		for _, plan := range taskPlans {
 			if plan.SkipAssignment {
 				skippedCount++
-				debug.Info("Skipped agent assignment", map[string]interface{}{
+				debug.Info("Skipped agent assignment %v", map[string]interface{}{
 					"agent_id": plan.AgentID,
 					"reason":   plan.SkipReason,
 				})
@@ -1173,14 +1174,14 @@ func (s *JobSchedulingService) ScheduleJobs(ctx context.Context) (*ScheduleJobsR
 			}
 		}
 
-		debug.Info("Task assignment phase complete", map[string]interface{}{
+		debug.Info("Task assignment phase complete %v", map[string]interface{}{
 			"assigned": successCount,
 			"skipped":  skippedCount,
 			"failed":   len(assignmentResults) - successCount,
 			"errors":   len(execErrors),
 		})
 	} else {
-		debug.Info("No task plans to execute", nil)
+		debug.Info("No task plans to execute %v", nil)
 	}
 
 	// Detect and complete jobs that are structurally done but stuck due to keyspace drift

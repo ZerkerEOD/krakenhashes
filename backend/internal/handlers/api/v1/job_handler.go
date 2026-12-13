@@ -107,6 +107,11 @@ type JobStatusResponse struct {
 	IncrementMode string `json:"increment_mode,omitempty"`
 	IncrementMin  *int   `json:"increment_min,omitempty"`
 	IncrementMax  *int   `json:"increment_max,omitempty"`
+	// Engine is the cracking engine for this job ("hashcat" or "john"); normalized
+	// so a job predating the engine column reads as hashcat. EngineOptions holds
+	// engine-specific settings and is empty ({}) for hashcat.
+	Engine        string               `json:"engine"`
+	EngineOptions models.EngineOptions `json:"engine_options"`
 }
 
 // ListJobsResponse represents the response for listing jobs
@@ -130,6 +135,11 @@ type JobSummary struct {
 	CrackedCount      int       `json:"cracked_count"`
 	CreatedAt         time.Time `json:"created_at"`
 	UpdatedAt         time.Time `json:"updated_at"`
+	// Engine is the cracking engine for this job ("hashcat" or "john"); normalized
+	// so a job predating the engine column reads as hashcat. EngineOptions holds
+	// engine-specific settings and is empty ({}) for hashcat.
+	Engine        string               `json:"engine"`
+	EngineOptions models.EngineOptions `json:"engine_options"`
 }
 
 // UpdateJobRequest represents the request body for updating a job
@@ -454,6 +464,8 @@ func (h *JobHandler) ListJobs(w http.ResponseWriter, r *http.Request) {
 			CrackedCount:      hashlist.CrackedHashes,
 			CreatedAt:         job.CreatedAt,
 			UpdatedAt:         job.UpdatedAt,
+			Engine:            string(models.NormalizeEngine(job.Engine)),
+			EngineOptions:     job.EngineOptions,
 		})
 	}
 
@@ -563,6 +575,8 @@ func (h *JobHandler) GetJob(w http.ResponseWriter, r *http.Request) {
 		IncrementMode: job.IncrementMode,
 		IncrementMin:  job.IncrementMin,
 		IncrementMax:  job.IncrementMax,
+		Engine:        string(models.NormalizeEngine(job.Engine)),
+		EngineOptions: job.EngineOptions,
 	}
 
 	w.Header().Set("Content-Type", "application/json")

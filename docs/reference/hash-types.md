@@ -48,13 +48,49 @@ Many hash types are specific to particular applications, operating systems, or p
 
 Each hash type in KrakenHashes has the following properties:
 
-- **ID**: Unique numerical identifier (hashcat mode number)
+- **ID**: Unique numerical identifier. For types hashcat supports this matches hashcat's mode number; **John-only** types use reserved IDs at or above **1,000,000** (which are not hashcat modes) — see [Engine Support](#engine-support)
 - **Name**: Descriptive name of the hash algorithm
 - **Example**: Sample hash format showing the expected input structure
 - **Needs Processing**: Flag indicating if special preprocessing is required
 - **Is Enabled**: Whether the hash type is currently supported
 - **Slow**: Flag indicating if this is a computationally expensive algorithm
 - **Is Salted**: Flag indicating if this hash type uses per-hash salts (affects keyspace calculations)
+- **Engine support**: Which cracking engines the type works with (hashcat, John, or both) — see [Engine Support](#engine-support)
+
+## Engine Support
+
+KrakenHashes can crack with hashcat or with [John the Ripper](../user-guide/john-engine.md), and the
+engine is chosen per job. Each hash type records which engines it supports through the following
+columns in the `hash_types` table:
+
+| Column | Meaning |
+|--------|---------|
+| `hashcat_supported` | Whether hashcat can crack this type (default `true`) |
+| `john_format` | John's format name for this type (the `--format=` value); empty when John does not support the type |
+| `john_opencl_format` | John's OpenCL format name, when one exists (reserved for future OpenCL support — see the compute note below) |
+| `john_input_kind` | Converter used to build John's input for multi-field types (default `verbatim`) |
+| `john_min_version` | Optional minimum John build version this type's format needs; `NULL` = no floor. Enforced by the scheduler's John capability matrix |
+
+### Shared types vs. John-only types
+
+- **Shared types** have a hashcat mode and a `john_format`, so either engine can crack them.
+- **hashcat-only types** have no `john_format`.
+- **John-only types** have `hashcat_supported = false` and take IDs from a reserved range at or
+  above **1,000,000**. These never collide with hashcat mode numbers.
+
+Job creation **rejects an engine the hash type does not support** — for example, choosing hashcat for
+a John-only type, or choosing John for a type with no `john_format`. The job-creation UI only offers
+the engines a type supports.
+
+!!! note "John turns on when a binary is added"
+    Even for types that support John, the engine selector only appears once a verified John binary is
+    registered — John has no separate on/off switch. See
+    [Enabling the John engine](../admin-guide/resource-management/binaries.md#enabling-the-john-engine).
+
+!!! info "John runs on CPU this release"
+    A John job's compute preference (`auto` / `cpu` / `opencl`) is accepted but currently always
+    resolves to **CPU** — OpenCL is not wired yet, so `john_opencl_format` is unused for now. See
+    [John Engine Architecture — Compute resolution](architecture/john-engine.md#compute-resolution).
 
 ## Salted Hash Type Classification
 

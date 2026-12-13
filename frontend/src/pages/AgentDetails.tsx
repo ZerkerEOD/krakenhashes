@@ -101,6 +101,18 @@ interface Agent {
   targetVersion?: string;
   /** Auto-update: last update failure message */
   updateError?: string;
+  /** Advertised cracking engines (e.g. ["hashcat"], ["hashcat","john"]); empty/absent = hashcat-only. */
+  capabilities?: string[];
+  /** John the Ripper binary version pattern (same syntax as binaryVersion); empty when the agent has no John binary. */
+  john_binary_version?: string;
+  /** Version string of the John build the agent probed/reported (e.g. "1.9.0-jumbo-1"); empty when none. Display only. */
+  john_version?: string;
+  /** Format names the agent's John build supports (e.g. ["nt","raw-md5"]); empty when none. Display only. */
+  john_formats?: string[];
+  /** Reported hardware. Only the CPU list is read on this page. */
+  hardware?: {
+    cpus?: Array<{ model: string; cores: number; threads: number }>;
+  };
 }
 
 interface User {
@@ -675,6 +687,26 @@ const AgentDetails: React.FC = () => {
     },
   ];
 
+  // John OpenCL device column: only present when at least one device reports a
+  // John OpenCL device id (GPU agent running an OpenCL John build). Absent on
+  // today's agents, so the whole column is simply omitted rather than showing a
+  // column of em-dashes; where only some devices report it, those without show
+  // an em-dash per row.
+  const hasJohnDevices = devices.some((d) => d.john_opencl_device_id != null);
+  if (hasJohnDevices) {
+    deviceColumns.push({
+      field: 'john_opencl_device_id',
+      headerName: t('hardware.johnOpenclDevice') as string,
+      width: 150,
+      sortable: false,
+      renderCell: (p) => (
+        <Typography variant="body2">
+          {p.row.john_opencl_device_id != null ? p.row.john_opencl_device_id : '—'}
+        </Typography>
+      ),
+    });
+  }
+
   if (loading) {
     return (
       <Box sx={{ p: 3, display: 'flex', justifyContent: 'center', alignItems: 'center', height: '50vh' }}>
@@ -857,6 +889,18 @@ const AgentDetails: React.FC = () => {
                     ? t('messages.binaryVersionPattern', { version: binaryVersion }) as string
                     : t('messages.binaryDefault') as string}
                 />
+                <Box sx={{ mt: 1.5 }}>
+                  <Typography variant="body2" color="text.secondary">{t('fields.johnBinary') as string}</Typography>
+                  <Typography variant="body1">
+                    {agent.john_binary_version ? agent.john_binary_version : '—'}
+                  </Typography>
+                </Box>
+                {agent.john_version && (
+                  <Box sx={{ mt: 1.5 }}>
+                    <Typography variant="body2" color="text.secondary">{t('fields.johnVersion') as string}</Typography>
+                    <Typography variant="body1">{agent.john_version}</Typography>
+                  </Box>
+                )}
               </Grid>
 
               <Grid item xs={12}>
@@ -975,6 +1019,44 @@ const AgentDetails: React.FC = () => {
                 <Typography variant="body1">
                   {agent.version ? formatAgentVersion(agent.version) : (t('common.unknown') as string)}
                 </Typography>
+              </Grid>
+
+              <Grid item xs={12}>
+                <Typography variant="body2" color="text.secondary" gutterBottom>{t('fields.engines') as string}</Typography>
+                <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 1 }}>
+                  {((agent.capabilities && agent.capabilities.length > 0)
+                    ? agent.capabilities
+                    : ['hashcat']
+                  ).map((engine) => (
+                    <Chip key={engine} label={engine} size="small" variant="outlined" />
+                  ))}
+                </Box>
+              </Grid>
+
+              {agent.john_formats && agent.john_formats.length > 0 && (
+                <Grid item xs={12}>
+                  <Typography variant="body2" color="text.secondary" gutterBottom>{t('fields.johnFormats') as string}</Typography>
+                  <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 1 }}>
+                    {agent.john_formats.map((fmt) => (
+                      <Chip key={fmt} label={fmt} size="small" variant="outlined" />
+                    ))}
+                  </Box>
+                </Grid>
+              )}
+
+              <Grid item xs={12}>
+                <Typography variant="body2" color="text.secondary" gutterBottom>{t('fields.processors') as string}</Typography>
+                {agent.hardware?.cpus && agent.hardware.cpus.length > 0 ? (
+                  agent.hardware.cpus.map((cpu, idx) => (
+                    <Typography key={idx} variant="body1">
+                      {cpu.model || (t('common.unknown') as string)}
+                      {' — '}
+                      {t('fields.cpuCoresThreads', { cores: cpu.cores, threads: cpu.threads }) as string}
+                    </Typography>
+                  ))
+                ) : (
+                  <Typography variant="body1">{t('common.notDetected') as string}</Typography>
+                )}
               </Grid>
             </Grid>
           </Paper>

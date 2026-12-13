@@ -136,12 +136,12 @@ func (s *JobChunkingService) CalculateNextChunk(ctx context.Context, req ChunkCa
 		if remainingHashes > 0 {
 			candidateSpeed = benchmarkSpeed / remainingHashes
 			debug.Log("Applied salt adjustment to benchmark speed", map[string]interface{}{
-				"is_salted":         req.IsSalted,
-				"total_hashes":      req.TotalHashes,
-				"cracked_hashes":    req.CrackedHashes,
-				"remaining_hashes":  remainingHashes,
-				"original_speed":    benchmarkSpeed,
-				"adjusted_speed":    candidateSpeed,
+				"is_salted":        req.IsSalted,
+				"total_hashes":     req.TotalHashes,
+				"cracked_hashes":   req.CrackedHashes,
+				"remaining_hashes": remainingHashes,
+				"original_speed":   benchmarkSpeed,
+				"adjusted_speed":   candidateSpeed,
 			})
 		}
 	}
@@ -181,9 +181,9 @@ func (s *JobChunkingService) CalculateNextChunk(ctx context.Context, req ChunkCa
 		actualDuration = int((baseKeyspace - keyspaceStart) / candidateSpeed)
 
 		debug.Log("Adjusted to last chunk", map[string]interface{}{
-			"reason":           "keyspace_end >= base_keyspace",
-			"keyspace_end":     keyspaceEnd,
-			"actual_duration":  actualDuration,
+			"reason":          "keyspace_end >= base_keyspace",
+			"keyspace_end":    keyspaceEnd,
+			"actual_duration": actualDuration,
 		})
 	} else {
 		// Check if the remaining keyspace after this chunk would be too small
@@ -249,9 +249,14 @@ func (s *JobChunkingService) calculateChunkWithoutKeyspace(ctx context.Context, 
 
 // GetOrEstimateBenchmark gets the benchmark for an agent or estimates one if not available
 // saltCount is used for salt-aware benchmark lookup (nil for non-salted hash types)
+//
+// Legacy chunk planning (not used by scheduler-v2, which is what runs in
+// production): it only plans hashcat work, so every lookup is in the hashcat
+// benchmark scope.
 func (s *JobChunkingService) GetOrEstimateBenchmark(ctx context.Context, agentID int, attackMode models.AttackMode, hashType int, saltCount *int) (int64, error) {
+	scope := models.HashcatScope()
 	// Try to get existing benchmark (salt-aware lookup)
-	benchmark, err := s.benchmarkRepo.GetAgentBenchmark(ctx, agentID, attackMode, hashType, saltCount)
+	benchmark, err := s.benchmarkRepo.GetAgentBenchmark(ctx, agentID, scope, attackMode, hashType, saltCount)
 	if err == nil {
 		// Check if benchmark is recent enough
 		cacheDurationSetting, err := s.systemSettingsRepo.GetSetting(ctx, "benchmark_cache_duration_hours")
@@ -267,7 +272,7 @@ func (s *JobChunkingService) GetOrEstimateBenchmark(ctx context.Context, agentID
 		}
 
 		cacheDuration := time.Duration(cacheDurationHours) * time.Hour
-		isRecent, err := s.benchmarkRepo.IsRecentBenchmark(ctx, agentID, attackMode, hashType, saltCount, cacheDuration)
+		isRecent, err := s.benchmarkRepo.IsRecentBenchmark(ctx, agentID, scope, attackMode, hashType, saltCount, cacheDuration)
 		if err == nil && isRecent {
 			return benchmark.Speed, nil
 		}
@@ -280,10 +285,15 @@ func (s *JobChunkingService) GetOrEstimateBenchmark(ctx context.Context, agentID
 		return s.getDefaultBenchmarkEstimate(attackMode, hashType), nil
 	}
 
-	// Calculate average speed from existing benchmarks
+	// Calculate average speed from existing benchmarks of the same scope
+	// (GetAgentBenchmarks lists every scope; a John CPU speed must not feed a
+	// hashcat estimate).
 	var totalSpeed int64
 	var count int
 	for _, bench := range agentBenchmarks {
+		if bench.BenchmarkScope.Normalize() != scope {
+			continue
+		}
 		totalSpeed += bench.Speed
 		count++
 	}

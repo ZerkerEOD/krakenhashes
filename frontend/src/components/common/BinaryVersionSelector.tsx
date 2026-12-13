@@ -22,6 +22,7 @@ import {
 } from '@mui/material';
 import type { SelectChangeEvent } from '@mui/material';
 import { BinaryVersionPattern, BinaryPatternsResponse } from '../../types/agent';
+import { EngineId } from '../../types/adminJobs';
 import { api } from '../../services/api';
 
 interface BinaryVersionSelectorProps {
@@ -47,6 +48,12 @@ interface BinaryVersionSelectorProps {
   margin?: 'none' | 'dense' | 'normal';
   /** Custom name for the field (for form handling) */
   name?: string;
+  /**
+   * Engine whose binary patterns to list. When 'john' the selector fetches
+   * `/api/binary/patterns?type=john`. Omitted/undefined (or 'hashcat') keeps
+   * today's behavior exactly: the plain `/api/binary/patterns` with no type.
+   */
+  engine?: EngineId;
 }
 
 /**
@@ -78,6 +85,7 @@ export const BinaryVersionSelector: React.FC<BinaryVersionSelectorProps> = ({
   size = 'medium',
   margin = 'normal',
   name = 'binary_version',
+  engine,
 }) => {
   const { t } = useTranslation('common');
   const [patterns, setPatterns] = useState<BinaryVersionPattern[]>([]);
@@ -94,8 +102,12 @@ export const BinaryVersionSelector: React.FC<BinaryVersionSelectorProps> = ({
         setLoading(true);
         setFetchError(null);
 
-        // Fetch patterns from the API
-        const response = await api.get<BinaryPatternsResponse>('/api/binary/patterns');
+        // Fetch patterns from the API. Only the John engine passes a type param;
+        // the default/hashcat path keeps the original untyped request verbatim.
+        const url = engine === 'john'
+          ? '/api/binary/patterns?type=john'
+          : '/api/binary/patterns';
+        const response = await api.get<BinaryPatternsResponse>(url);
         setPatterns(response.data.patterns || []);
       } catch (err) {
         console.error('Failed to fetch binary patterns:', err);
@@ -113,7 +125,7 @@ export const BinaryVersionSelector: React.FC<BinaryVersionSelectorProps> = ({
     };
 
     fetchPatterns();
-  }, []);
+  }, [engine]);
 
   const handleChange = (event: SelectChangeEvent<string>) => {
     onChange(event.target.value);

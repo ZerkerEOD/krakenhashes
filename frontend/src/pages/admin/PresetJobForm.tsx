@@ -37,12 +37,15 @@ import {
   PresetJobApiData,
   AttackMode,
   WordlistBasic,
-  RuleBasic
+  RuleBasic,
+  EngineId,
+  JohnCompute
 } from '../../types/adminJobs';
 import BinaryVersionSelector from '../../components/common/BinaryVersionSelector';
 import CharsetInputs from '../../components/common/CharsetInputs';
 import { CustomCharset } from '../../types/customCharsets';
 import { listGlobalCharsets } from '../../services/customCharsetService';
+import { useEngines } from '../../hooks/useEngines';
 
 const ITEM_HEIGHT = 48;
 const ITEM_PADDING_TOP = 8;
@@ -76,11 +79,17 @@ const getInitialFormState = (defaultChunkDuration: number = 300): PresetJobFormD
   additional_args: '',
   cloud_burst_enabled: false,
   cloud_allow_community_hosts: false,
-  cloud_max_instances: undefined as number | undefined
+  cloud_max_instances: undefined as number | undefined,
+  engine: 'hashcat' as EngineId,
+  engine_options: {} as PresetJobFormData['engine_options']
 });
 
 const PresetJobFormPage: React.FC = () => {
   const { t } = useTranslation('admin');
+  // John becomes selectable only once the backend gate is on. While it is off,
+  // johnEnabled is false: no engine selector, no compute control, and the form
+  // behaves exactly as it did before John (hashcat implied).
+  const { johnEnabled } = useEngines();
 
   // Attack mode descriptions and requirements
   const attackModeInfo = {
@@ -151,6 +160,17 @@ const PresetJobFormPage: React.FC = () => {
   // Get current attack mode info
   const currentModeInfo = attackModeInfo[formData.attack_mode];
 
+  // John is only selectable while the gate is on; drives mode/rule/binary gating.
+  const isJohn = johnEnabled && formData.engine === 'john';
+
+  // Rules offered for the selected engine. Dormant: unfiltered while John is off
+  // (identical to pre-John). Once John is on, rules split by engine.
+  const engineFilteredRules = React.useMemo(() => {
+    if (!johnEnabled) return rules;
+    if (formData.engine === 'john') return rules.filter(r => r.rule_type === 'john');
+    return rules.filter(r => r.rule_type !== 'john');
+  }, [rules, johnEnabled, formData.engine]);
+
   // Additional state for combination attack mode
   const [firstWordlist, setFirstWordlist] = useState<string>('');
   const [secondWordlist, setSecondWordlist] = useState<string>('');
@@ -218,7 +238,9 @@ const PresetJobFormPage: React.FC = () => {
               additional_args: presetJob.additional_args || '',
               cloud_burst_enabled: presetJob.cloud_burst_enabled || false,
               cloud_allow_community_hosts: presetJob.cloud_allow_community_hosts || false,
-              cloud_max_instances: presetJob.cloud_max_instances ?? undefined
+              cloud_max_instances: presetJob.cloud_max_instances ?? undefined,
+              engine: (presetJob.engine as EngineId) || 'hashcat',
+              engine_options: presetJob.engine_options || {}
             });
 
             // Initialize combination wordlists if in combination mode
@@ -511,12 +533,22 @@ const PresetJobFormPage: React.FC = () => {
     // Debug logging
     console.log('Submitting form data:', JSON.stringify(formData, null, 2));
     
-    // Prepare form data for submission, applying defaults for empty fields
-    const submissionData = {
-      ...formData,
+    // Prepare form data for submission, applying defaults for empty fields.
+    // Engine/engine_options are stripped while the John gate is off so the
+    // request stays byte-identical to the pre-John behavior; they are attached
+    // only when John is enabled.
+    const { engine, engine_options, ...rest } = formData;
+    const submissionData: any = {
+      ...rest,
       priority: formData.priority === '' ? 10 : (typeof formData.priority === 'string' ? parseInt(formData.priority) || 10 : formData.priority)
     };
-    
+    if (johnEnabled) {
+      submissionData.engine = engine;
+      submissionData.engine_options = engine === 'john'
+        ? { john_compute: engine_options?.john_compute || 'auto' }
+        : {};
+    }
+
     try {
       if (isEditing && presetJobId) {
         console.log('Updating preset job:', presetJobId);
@@ -613,6 +645,69 @@ const PresetJobFormPage: React.FC = () => {
           />
         </Grid>
 
+        {/* Engine selector — only when the John gate is on. With it off this is
+            not rendered and the engine is implicitly hashcat, so the form is
+            identical to pre-John. Selecting John restricts the attack modes to
+            wordlist (Straight) and mask (Brute Force). */}
+        {johnEnabled && (
+          <Grid item xs={12} sm={isJohn ? 6 : 12}>
+            <FormControl fullWidth margin="normal">
+              <InputLabel id="engine-label">{t('presetJobs.form.fields.engine') as string}</InputLabel>
+              <Select
+                labelId="engine-label"
+                name="engine"
+                value={formData.engine ?? 'hashcat'}
+                onChange={(e) => {
+                  const newEngine = e.target.value as EngineId;
+                  setFormData(prev => {
+                    const next = { ...prev, engine: newEngine };
+                    if (newEngine === 'john') {
+                      // John runs only Straight (wordlist) / Brute Force (mask).
+                      if (next.attack_mode !== AttackMode.Straight &&
+                          next.attack_mode !== AttackMode.BruteForce) {
+                        next.attack_mode = AttackMode.Straight;
+                        next.rule_ids = [];
+                      }
+                      // John does not support mask increment this release; force
+                      // it off so a previously-chosen value isn't submitted.
+                      next.increment_mode = 'off';
+                    }
+                    return next;
+                  });
+                }}
+                label={t('presetJobs.form.fields.engine') as string}
+              >
+                <MenuItem value="hashcat">{t('presetJobs.form.engines.hashcat') as string}</MenuItem>
+                <MenuItem value="john">{t('presetJobs.form.engines.john') as string}</MenuItem>
+              </Select>
+              <FormHelperText>{t('presetJobs.form.helperText.engine') as string}</FormHelperText>
+            </FormControl>
+          </Grid>
+        )}
+
+        {/* John compute preference (auto/cpu/opencl) — John only. */}
+        {isJohn && (
+          <Grid item xs={12} sm={6}>
+            <FormControl fullWidth margin="normal">
+              <InputLabel id="john-compute-label">{t('presetJobs.form.fields.johnCompute') as string}</InputLabel>
+              <Select
+                labelId="john-compute-label"
+                value={formData.engine_options?.john_compute ?? 'auto'}
+                onChange={(e) => setFormData(prev => ({
+                  ...prev,
+                  engine_options: { ...prev.engine_options, john_compute: e.target.value as JohnCompute }
+                }))}
+                label={t('presetJobs.form.fields.johnCompute') as string}
+              >
+                <MenuItem value="auto">{t('presetJobs.form.johnCompute.auto') as string}</MenuItem>
+                <MenuItem value="cpu">{t('presetJobs.form.johnCompute.cpu') as string}</MenuItem>
+                <MenuItem value="opencl">{t('presetJobs.form.johnCompute.opencl') as string}</MenuItem>
+              </Select>
+              <FormHelperText>{t('presetJobs.form.helperText.johnCompute') as string}</FormHelperText>
+            </FormControl>
+          </Grid>
+        )}
+
         {/* Attack Mode */}
         <Grid item xs={12}>
           <FormControl fullWidth margin="normal" required>
@@ -625,11 +720,11 @@ const PresetJobFormPage: React.FC = () => {
               label={t('presetJobs.form.fields.attackMode') as string}
             >
               <MenuItem value={AttackMode.Straight}>{attackModeInfo[AttackMode.Straight].name}</MenuItem>
-              <MenuItem value={AttackMode.Combination}>{attackModeInfo[AttackMode.Combination].name}</MenuItem>
+              {!isJohn && <MenuItem value={AttackMode.Combination}>{attackModeInfo[AttackMode.Combination].name}</MenuItem>}
               <MenuItem value={AttackMode.BruteForce}>{attackModeInfo[AttackMode.BruteForce].name}</MenuItem>
-              <MenuItem value={AttackMode.HybridWordlistMask}>{attackModeInfo[AttackMode.HybridWordlistMask].name}</MenuItem>
-              <MenuItem value={AttackMode.HybridMaskWordlist}>{attackModeInfo[AttackMode.HybridMaskWordlist].name}</MenuItem>
-              <MenuItem value={AttackMode.Association} disabled>{attackModeInfo[AttackMode.Association].name}</MenuItem>
+              {!isJohn && <MenuItem value={AttackMode.HybridWordlistMask}>{attackModeInfo[AttackMode.HybridWordlistMask].name}</MenuItem>}
+              {!isJohn && <MenuItem value={AttackMode.HybridMaskWordlist}>{attackModeInfo[AttackMode.HybridMaskWordlist].name}</MenuItem>}
+              {!isJohn && <MenuItem value={AttackMode.Association} disabled>{attackModeInfo[AttackMode.Association].name}</MenuItem>}
             </Select>
             <FormHelperText>{currentModeInfo.description}</FormHelperText>
           </FormControl>
@@ -660,6 +755,7 @@ const PresetJobFormPage: React.FC = () => {
             value={formData.binary_version}
             onChange={(value) => setFormData(prev => ({ ...prev, binary_version: value }))}
             required
+            engine={isJohn ? 'john' : undefined}
             helperText={t('presetJobs.form.helperText.binaryVersion') as string}
           />
         </Grid>
@@ -723,8 +819,9 @@ const PresetJobFormPage: React.FC = () => {
           </Grid>
         )}
 
-        {/* Increment Mode - only show for mask-based attack modes */}
-        {showMaskInput && (
+        {/* Increment Mode - only show for mask-based attack modes.
+            Hidden for John: mask increment is unsupported this release. */}
+        {showMaskInput && !isJohn && (
           <>
             <Grid item xs={12}>
               <FormControl fullWidth margin="normal">
@@ -920,7 +1017,7 @@ const PresetJobFormPage: React.FC = () => {
               <MenuItem value="">
                 <em>{t('common.none') as string}</em>
               </MenuItem>
-              {rules.map((rule) => (
+              {engineFilteredRules.map((rule) => (
                 <MenuItem key={rule.id} value={rule.id}>
                   {rule.name}
                 </MenuItem>

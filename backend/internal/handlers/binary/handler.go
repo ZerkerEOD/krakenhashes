@@ -47,6 +47,12 @@ func (h *Handler) HandleAddVersion(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// Validate the type here so a bad value is a 400, not a database enum error
+	if !validBinaryType(req.BinaryType) {
+		http.Error(w, "binary_type must be hashcat or john", http.StatusBadRequest)
+		return
+	}
+
 	// Get user ID from context
 	userID, ok := r.Context().Value("user_id").(string)
 	if !ok {
@@ -305,6 +311,11 @@ func (h *Handler) HandleUploadVersion(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "binary_type, compression_type, and file_name are required", http.StatusBadRequest)
 		return
 	}
+	// Validate the type here so a bad value is a 400, not a database enum error
+	if !validBinaryType(binary.BinaryType(binaryType)) {
+		http.Error(w, "binary_type must be hashcat or john", http.StatusBadRequest)
+		return
+	}
 
 	// Get uploaded file
 	file, header, err := r.FormFile("file")
@@ -360,8 +371,37 @@ func (h *Handler) HandleUploadVersion(w http.ResponseWriter, r *http.Request) {
 // HandleGetPatterns returns available binary version patterns for dropdown selection
 // This generates pattern options based on currently active binaries
 func (h *Handler) HandleGetPatterns(w http.ResponseWriter, r *http.Request) {
-	// Get all active binary versions
-	versions, err := h.manager.ListVersions(r.Context(), map[string]interface{}{"is_active": true})
+	ServePatterns(h.manager, w, r)
+}
+
+// validBinaryType reports whether t is a binary type the system supports
+// (the binary_type database enum).
+func validBinaryType(t binary.BinaryType) bool {
+	return t == binary.BinaryTypeHashcat || t == binary.BinaryTypeJohn
+}
+
+// ServePatterns writes the version-pattern options for ONE binary type. It
+// backs both GET /api/binary/patterns (job creation) and the admin copy.
+//
+// The optional "type" query parameter selects the engine: "hashcat" or
+// "john". Absent (or empty) means hashcat, so existing callers get exactly
+// the hashcat patterns they always got, and never John binaries. Any other
+// value is a 400.
+func ServePatterns(manager binary.Manager, w http.ResponseWriter, r *http.Request) {
+	binaryType := binary.BinaryTypeHashcat
+	if raw := r.URL.Query().Get("type"); raw != "" {
+		binaryType = binary.BinaryType(raw)
+		if !validBinaryType(binaryType) {
+			http.Error(w, "Invalid type: must be hashcat or john", http.StatusBadRequest)
+			return
+		}
+	}
+
+	// Active binary versions of the requested type only
+	versions, err := manager.ListVersions(r.Context(), map[string]interface{}{
+		"is_active":   true,
+		"binary_type": binaryType,
+	})
 	if err != nil {
 		debug.Error("Failed to list binary versions: %v", err)
 		http.Error(w, "Failed to list binary versions", http.StatusInternalServerError)
@@ -376,14 +416,16 @@ func (h *Handler) HandleGetPatterns(w http.ResponseWriter, r *http.Request) {
 		}
 		binaries = append(binaries, version.BinaryInfo{
 			ID:        v.ID,
+			Type:      version.BinaryType(v.BinaryType),
 			Version:   *v.Version,
 			IsDefault: v.IsDefault,
 			IsActive:  v.IsActive,
 		})
 	}
 
-	// Generate patterns response
-	response := version.GenerateAvailablePatterns(binaries)
+	// Generate patterns response (GenerateAvailablePatterns also drops any
+	// row whose type is not binaryType)
+	response := version.GenerateAvailablePatterns(version.BinaryType(binaryType), binaries)
 
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(response)

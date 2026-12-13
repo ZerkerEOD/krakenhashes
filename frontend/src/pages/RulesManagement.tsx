@@ -135,9 +135,13 @@ export default function RulesManagement() {
 
       setUploadDialogOpen(false);
       fetchRules();
-    } catch (error) {
+    } catch (error: any) {
       console.error('Error uploading rule:', error);
-      toast.error(t('rules.errors.uploadFailed') as string);
+      // Surface the backend's specific rejection message when present (e.g. a
+      // John rule file that contains a [section] header is rejected with a 400);
+      // otherwise fall back to the generic upload-failed message.
+      const backendMessage = error?.response?.data?.error;
+      toast.error(backendMessage || (t('rules.errors.uploadFailed') as string));
     } finally {
       setIsLoading(false);
     }

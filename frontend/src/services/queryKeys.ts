@@ -51,6 +51,9 @@ export const qk = {
     all: ['notifications'] as const,
     recent: (limit?: number) => ['notifications', 'recent', limit ?? 20] as const,
   },
+  engines: {
+    all: ['engines'] as const,
+  },
   admin: {
     settingsStatus: () => ['admin', 'settings', 'status'] as const,
     systemSettings: () => ['admin', 'settings', 'system'] as const,

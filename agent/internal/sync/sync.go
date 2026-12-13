@@ -1,6 +1,7 @@
 package sync
 
 import (
+	"archive/zip"
 	"context"
 	"crypto/md5"
 	"crypto/tls"
@@ -88,6 +89,12 @@ type FileInfo struct {
 	ID         int   `json:"id,omitempty"`          // ID in the backend database
 	Timestamp  int64 `json:"timestamp,omitempty"`   // Last modified time
 	AttackMode int   `json:"attack_mode,omitempty"` // For hashlists: determines download endpoint (9=original file)
+	// Engine is the cracking engine the download is for ("" / "hashcat" or
+	// "john"). For a hashlist it selects the download variant: "john" requests
+	// the TAG-embedded "<id>:<ciphertext>" stream (?engine=john), anything else
+	// gets the plain hash_value list (byte-identical to before John). Agent-set,
+	// never part of the backend inventory payload.
+	Engine string `json:"engine,omitempty"`
 }
 
 // progressReader wraps an io.Reader and reports progress
@@ -293,12 +300,16 @@ func (fs *FileSync) ScanDirectory(fileType string) ([]FileInfo, error) {
 			binaryIDDir := filepath.Join(dir, entry.Name())
 			debug.Info("Scanning binary ID directory: %s", binaryIDDir)
 
-			// Check for archive files (.7z) in this directory
-			archiveFiles, err := filepath.Glob(filepath.Join(binaryIDDir, "*.7z"))
-			if err != nil {
-				debug.Error("Error searching for archive files in %s: %v", binaryIDDir, err)
-				continue
-			}
+			// Check for binary archive files in this directory.
+			//
+			// This reports the agent's binary INVENTORY to the backend, which
+			// diffs it (determineFilesToSync) against every verified binary and
+			// pushes whatever the agent lacks. It must list BOTH engines' archives
+			// -- hashcat .7z and John .zip -- or a synced John .zip would never be
+			// reported back, and the backend would re-push (re-download) it on
+			// every sync cycle. binaryArchiveGlob matches both; it swallows the
+			// (pattern-only) glob error internally, so there is nothing to check.
+			archiveFiles := binaryArchiveGlob(binaryIDDir)
 
 			// Report each archive file
 			for _, archivePath := range archiveFiles {
@@ -576,8 +587,9 @@ func (fs *FileSync) GetHashCacheSize() int {
 // DownloadFileFromInfo downloads a file using information from the FileInfo struct
 // This ensures we can use the ID field for creating proper directory structures for binaries
 func (fs *FileSync) DownloadFileFromInfo(ctx context.Context, fileInfo *FileInfo) error {
-	// For binary files, check if we already have the executables extracted
-	if fileInfo.FileType == "binary" && strings.HasSuffix(strings.ToLower(fileInfo.Name), ".7z") {
+	// For binary files, check if we already have the executables extracted.
+	// isBinaryArchiveName covers both engines: hashcat .7z and John .zip.
+	if fileInfo.FileType == "binary" && isBinaryArchiveName(fileInfo.Name) {
 		binaryDir := filepath.Join(fs.dataDirs.Binaries, fmt.Sprintf("%d", fileInfo.ID))
 		archivePath := filepath.Join(binaryDir, fileInfo.Name)
 
@@ -763,6 +775,12 @@ func (fs *FileSync) DownloadFileWithInfoRetry(ctx context.Context, fileInfo *Fil
 		// Other modes use DB streaming (deduped, removes cracked)
 		if fileInfo.AttackMode == 9 {
 			url = fmt.Sprintf("%s/api/agent/hashlists/%d/original", fs.urlConfig.BaseURL, fileInfo.ID)
+		} else if fileInfo.Engine == "john" {
+			// John engine: request the TAG-embedded "<id>:<ciphertext>" variant so
+			// the John executor can reverse-map cracks via --show. The backend
+			// serves the plain list for any other (or absent) engine value, so the
+			// hashcat download URL is unchanged.
+			url = fmt.Sprintf("%s/api/agent/hashlists/%d/download?engine=john", fs.urlConfig.BaseURL, fileInfo.ID)
 		} else {
 			url = fmt.Sprintf("%s/api/agent/hashlists/%d/download", fs.urlConfig.BaseURL, fileInfo.ID)
 		}
@@ -915,11 +933,11 @@ func (fs *FileSync) DownloadFileWithInfoRetry(ctx context.Context, fileInfo *Fil
 		}
 	}
 
-	// For binary files, extract if it's a 7z archive. Through
-	// EnsureBinaryExtracted so this cannot race a concurrent extraction of the
-	// same directory, and so the completion marker is written.
-	if fileInfo.FileType == "binary" && strings.HasSuffix(strings.ToLower(fileInfo.Name), ".7z") {
-		debug.Info("Extracting 7z binary archive: %s", finalPath)
+	// For binary files, extract if it's a binary archive (hashcat .7z or John
+	// .zip). Through EnsureBinaryExtracted so this cannot race a concurrent
+	// extraction of the same directory, and so the completion marker is written.
+	if fileInfo.FileType == "binary" && isBinaryArchiveName(fileInfo.Name) {
+		debug.Info("Extracting binary archive: %s", finalPath)
 		if err := fs.EnsureBinaryExtracted(finalPath, targetDir); err != nil {
 			debug.Error("Failed to extract binary archive %s: %v", fileInfo.Name, err)
 			console.Error("Failed to extract binary archive %s: %v", fileInfo.Name, err)
@@ -1130,7 +1148,16 @@ func (fs *FileSync) ExtractBinary7z(archivePath, targetDir string) error {
 
 // extractTo writes every file in the archive under targetDir. The caller is
 // responsible for exclusion and for making the result visible atomically.
+//
+// It dispatches on the archive's extension: hashcat binaries ship as .7z, John
+// the Ripper (jumbo) binaries as .zip. The two code paths are deliberately
+// parallel rather than merged so the long-standing 7z behaviour below stays
+// byte-for-byte what it was.
 func (fs *FileSync) extractTo(archivePath, targetDir string) error {
+	if isZipArchiveName(archivePath) {
+		return fs.extractZipTo(archivePath, targetDir)
+	}
+
 	debug.Info("Extracting 7z archive %s to %s", archivePath, targetDir)
 
 	r, err := os.Open(archivePath)
@@ -1215,6 +1242,78 @@ func (fs *FileSync) extractTo(archivePath, targetDir string) error {
 	return nil
 }
 
+/*
+ * extractZipTo is the .zip parallel of extractTo's 7z body, for John the Ripper
+ * (jumbo) binaries. It mirrors the 7z path exactly: strip the single common top
+ * directory, choose the file mode up front (so the executable bit set from the
+ * archive's own mode is preserved and there is no not-yet-executable window),
+ * create with O_EXCL into the caller's private staging directory, and fsync
+ * before returning so a crash cannot leave a visible file with unwritten bytes.
+ * The only difference is the reader: archive/zip (stdlib) rather than sevenzip.
+ */
+func (fs *FileSync) extractZipTo(archivePath, targetDir string) error {
+	debug.Info("Extracting zip archive %s to %s", archivePath, targetDir)
+
+	zr, err := zip.OpenReader(archivePath)
+	if err != nil {
+		debug.Error("Failed to create zip reader: %v", err)
+		return fmt.Errorf("failed to create zip reader: %w", err)
+	}
+	defer zr.Close()
+
+	names := make([]string, 0, len(zr.File))
+	for _, file := range zr.File {
+		names = append(names, file.Name)
+	}
+	commonPrefix, hasCommonPrefix := archiveCommonPrefixOfNames(names)
+
+	for _, file := range zr.File {
+		if file.FileInfo().IsDir() {
+			continue
+		}
+
+		outPath := filepath.Join(targetDir, archiveRelPath(file.Name, commonPrefix, hasCommonPrefix))
+
+		if err := os.MkdirAll(filepath.Dir(outPath), 0750); err != nil {
+			debug.Error("Failed to create directory for %s: %v", outPath, err)
+			return fmt.Errorf("failed to create directory: %w", err)
+		}
+
+		rc, err := file.Open()
+		if err != nil {
+			debug.Error("Failed to open file in archive: %v", err)
+			return fmt.Errorf("failed to open file in archive: %w", err)
+		}
+
+		mode := file.Mode()
+		if isLikelyExecutable(file.Name, file.FileInfo().IsDir()) {
+			mode = 0755
+		}
+
+		outFile, err := os.OpenFile(outPath, os.O_CREATE|os.O_WRONLY|os.O_TRUNC|os.O_EXCL, mode)
+		if err != nil {
+			rc.Close()
+			debug.Error("Failed to create output file %s: %v", outPath, err)
+			return fmt.Errorf("failed to create output file: %w", err)
+		}
+
+		_, copyErr := io.Copy(outFile, rc)
+		if copyErr == nil {
+			copyErr = outFile.Sync()
+		}
+		outFile.Close()
+		rc.Close()
+
+		if copyErr != nil {
+			debug.Error("Failed to extract file %s: %v", file.Name, copyErr)
+			return fmt.Errorf("failed to extract file: %w", copyErr)
+		}
+	}
+
+	debug.Info("Extraction completed successfully for %s", archivePath)
+	return nil
+}
+
 // isLikelyExecutable mirrors the heuristic the extractor has always used.
 func isLikelyExecutable(name string, isDir bool) bool {
 	baseName := filepath.Base(name)
@@ -1225,15 +1324,29 @@ func isLikelyExecutable(name string, isDir bool) bool {
 }
 
 // archiveCommonPrefix reports the single top-level directory every entry sits
-// under, if there is one, so it can be stripped on extraction.
+// under, if there is one, so it can be stripped on extraction. It is the 7z
+// adapter over archiveCommonPrefixOfNames; the zip path calls that core
+// directly. Behaviour for 7z is unchanged -- it still sees exactly file.Name
+// for every entry.
 func archiveCommonPrefix(sz *sevenzip.Reader) (string, bool) {
-	if len(sz.File) == 0 {
+	names := make([]string, 0, len(sz.File))
+	for _, file := range sz.File {
+		names = append(names, file.Name)
+	}
+	return archiveCommonPrefixOfNames(names)
+}
+
+// archiveCommonPrefixOfNames is the engine-independent core of
+// archiveCommonPrefix, operating on raw entry names so both the 7z and zip
+// extractors strip the top-level directory identically.
+func archiveCommonPrefixOfNames(fileNames []string) (string, bool) {
+	if len(fileNames) == 0 {
 		return "", false
 	}
 
 	var dirNames []string
-	for _, file := range sz.File {
-		normalizedName := strings.ReplaceAll(file.Name, "\\", "/")
+	for _, name := range fileNames {
+		normalizedName := strings.ReplaceAll(name, "\\", "/")
 		dirPath := filepath.ToSlash(filepath.Dir(normalizedName))
 		if dirPath != "." {
 			dirNames = append(dirNames, dirPath)

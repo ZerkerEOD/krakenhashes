@@ -164,6 +164,21 @@ type AgentStatusPayload struct {
 	// eligible; only an explicit false (a network_direct agent whose mount is
 	// offline) gates it out, read by the scheduler via Handler.IsShareReady.
 	ShareReady *bool `json:"share_ready,omitempty"`
+	// Capabilities is the set of cracking engines the agent advertises (e.g.
+	// ["hashcat"], ["hashcat","john"]). nil means the key was absent (an older
+	// agent, or a status emitted before the field existed): the backend must
+	// NOT write in that case and leaves agents.capabilities at its default '[]'
+	// (hashcat-only, fail-closed). A present (even empty) slice is persisted.
+	Capabilities []string `json:"capabilities,omitempty"`
+	// JohnVersion / JohnFormats carry the agent's probed John build version +
+	// supported formats (display only; nothing gates scheduling on them). Both
+	// use absent-vs-present semantics so an OLDER agent (which omits the keys)
+	// never clobbers stored values: JohnVersion is a *string (nil = key absent),
+	// JohnFormats is a nil-vs-non-nil slice exactly like Capabilities. A current
+	// agent always sends BOTH (version "" + formats [] when it has no John
+	// binary), which is a legitimate value and is persisted.
+	JohnVersion *string  `json:"john_version,omitempty"`
+	JohnFormats []string `json:"john_formats,omitempty"`
 }
 
 // AgentUpdateCommandPayload instructs an agent (via its launcher) to
@@ -353,6 +368,34 @@ type TaskAssignmentPayload struct {
 	// without re-doing the multiplier math the scheduler already did.
 	EffectiveKeyspaceStart int64 `json:"effective_keyspace_start,omitempty"`
 	EffectiveKeyspaceEnd   int64 `json:"effective_keyspace_end,omitempty"`
+
+	// Engine is the cracking engine this task runs under ("hashcat" or "john"),
+	// normalized from the job's engine. Empty is treated as hashcat. JohnFormat
+	// carries the resolved John --format token for a John task; it stays empty
+	// for hashcat.
+	Engine     string `json:"engine,omitempty"`
+	JohnFormat string `json:"john_format,omitempty"`
+
+	// John per-chunk dispatch values. Every one is written ONLY for a John task
+	// (engine=="john") and stays empty/zero for hashcat, so a hashcat assignment
+	// is byte-identical to before these fields existed.
+	//
+	// NodeSpec is John's 1-indexed INCLUSIVE --node range for this chunk
+	// ("MIN-MAX/TOTAL"), formatted from the scheduler's 0-indexed half-open base
+	// interval [RangeStart,RangeEnd) and the unit's virtual-node TOTAL. See
+	// scheduler.formatJohnNodeSpec — the interval math stays half-open; this is
+	// the only place it becomes John's convention.
+	NodeSpec string `json:"node_spec,omitempty"`
+	// JohnRulesSection is a John config SECTION name (e.g. "Jumbo"), NOT a
+	// hashcat rule-FILE path. Hashcat rule files (payload.RulePaths) must never
+	// be routed here.
+	JohnRulesSection string `json:"john_rules_section,omitempty"`
+	// MaxRunTime time-boxes a chunk via John's --max-run-time=S (seconds). 0
+	// means no limit (the chunk exhausts its node range).
+	MaxRunTime int `json:"max_run_time,omitempty"`
+	// JohnInputPath is the agent-relative path to the hash input file John reads
+	// for this task.
+	JohnInputPath string `json:"john_input_path,omitempty"`
 }
 
 // AgentOrphanReportPayload is the agent's audit notification when its
@@ -441,6 +484,12 @@ type BenchmarkRequestPayload struct {
 	JobAdditionalArgs       string                     `json:"job_additional_args,omitempty"`       // Job-level hashcat parameters
 	EnabledDevices          []int                      `json:"enabled_devices,omitempty"`           // List of enabled device IDs
 	AssociationWordlistPath string                     `json:"association_wordlist_path,omitempty"` // For mode 9 association attacks
+	// Engine is the cracking engine for this benchmark ("hashcat" or "john"),
+	// normalized from the unit's engine; empty is treated as hashcat. JohnFormat
+	// carries the resolved John --format for a John benchmark; a later phase
+	// populates it and it stays empty for hashcat. Unmarshal targets only today.
+	Engine     string `json:"engine,omitempty"`
+	JohnFormat string `json:"john_format,omitempty"`
 }
 
 // TaskCompleteAckPayload is sent by the backend to acknowledge task completion (GH Issue #12)
@@ -856,6 +905,36 @@ func (s *Service) handleAgentStatus(ctx context.Context, agent *models.Agent, ms
 		if err := s.agentService.UpdateAgentOSInfo(ctx, agent.ID, payload.OSInfo); err != nil {
 			// Log error but don't fail the status update
 			debug.Error("Failed to update agent OS info: %v", err)
+		}
+	}
+
+	// Persist advertised engine capabilities. A nil slice means the agent never
+	// sent the key (older agent, or a status emitted before the field existed):
+	// leave agents.capabilities at its fail-closed default ('[]', hashcat-only)
+	// rather than clobbering it. A present (even empty) slice is persisted.
+	if payload.Capabilities != nil {
+		if err := s.agentService.UpdateAgentCapabilities(ctx, agent.ID, payload.Capabilities); err != nil {
+			// Log error but don't fail the status update
+			debug.Error("Failed to update agent capabilities: %v", err)
+		}
+	}
+
+	// Persist the agent's probed John build version + supported formats (display
+	// only — no scheduling consumes these). No-clobber: an OLDER agent omits both
+	// keys (JohnVersion nil AND JohnFormats nil) and we leave the stored values
+	// alone. A current agent always sends BOTH — version "" + formats [] when it
+	// has no John binary, which is a legitimate value — so the presence of EITHER
+	// key means "the agent reported" and we persist. nil version → "" and nil
+	// formats → [] on write (the repository normalizes), matching the agent's
+	// own "no John" report.
+	if payload.JohnVersion != nil || payload.JohnFormats != nil {
+		version := ""
+		if payload.JohnVersion != nil {
+			version = *payload.JohnVersion
+		}
+		if err := s.agentService.UpdateAgentJohnCapabilities(ctx, agent.ID, version, payload.JohnFormats); err != nil {
+			// Log error but don't fail the status update
+			debug.Error("Failed to update agent john capabilities: %v", err)
 		}
 	}
 

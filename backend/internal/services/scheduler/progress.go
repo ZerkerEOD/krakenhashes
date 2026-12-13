@@ -74,15 +74,19 @@ func IngestProgressV2(
 	totalEffectiveKeyspace *models.BigInt,
 ) error {
 
-	// First lookup: is this a v2 task? Get the unit ID and the
-	// task's range so we can validate restore_point. One query.
+	// First lookup: is this a v2 task? Get the unit ID, the task's range so we
+	// can validate restore_point, and the job's engine so John can skip the
+	// restore_point write. One query (the engine column is a join onto the
+	// existing task lookup, not a second round-trip).
 	var schedulingUnitID uuid.NullUUID
 	var rangeStart, rangeEnd sql.NullInt64
+	var engine models.BinaryType
 	err := database.QueryRowContext(ctx, `
-		SELECT scheduling_unit_id, range_start, range_end
-		FROM job_tasks
-		WHERE id = $1
-	`, taskID).Scan(&schedulingUnitID, &rangeStart, &rangeEnd)
+		SELECT jt.scheduling_unit_id, jt.range_start, jt.range_end, je.engine
+		FROM job_tasks jt
+		JOIN job_executions je ON je.id = jt.job_execution_id
+		WHERE jt.id = $1
+	`, taskID).Scan(&schedulingUnitID, &rangeStart, &rangeEnd, &engine)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil // task gone; legacy already logs this case
 	}
@@ -91,6 +95,25 @@ func IngestProgressV2(
 	}
 	if !schedulingUnitID.Valid {
 		return nil // legacy task; no v2 columns to update
+	}
+
+	// John tasks carry NO restore_point. John's node split is interleaved
+	// (line_number % node_count), so the agent's keyspace_processed (derived
+	// from John's status-line percent) is NOT a contiguous resume coordinate:
+	// persisting it as restore_point would let recovery truncate-and-resume a
+	// John chunk mid-range and silently skip the un-run interleaved lines. A
+	// stopped John chunk instead re-opens its WHOLE node range (see
+	// RecoverStoppedJohnTaskByID). We still bump last_activity_at so the stall
+	// sweeper's heartbeat check keeps working. Hashcat never enters this branch,
+	// so its restore_point handling below is byte-identical.
+	if models.NormalizeEngine(engine) == models.BinaryTypeJohn {
+		if _, uerr := database.ExecContext(ctx, `
+			UPDATE job_tasks SET last_activity_at = NOW() WHERE id = $1
+		`, taskID); uerr != nil {
+			return fmt.Errorf("ingest-v2 (john): update last_activity_at: %w", uerr)
+		}
+		_ = totalEffectiveKeyspace
+		return nil
 	}
 
 	// Step 11l: if keyspaceProcessed is zero/negative, SKIP the

@@ -132,7 +132,7 @@ func (r *AgentRepository) Create(ctx context.Context, agent *models.Agent) error
 // GetByID retrieves an agent by ID
 func (r *AgentRepository) GetByID(ctx context.Context, id int) (*models.Agent, error) {
 	agent := &models.Agent{}
-	var hardwareJSON, osInfoJSON, metadataJSON []byte
+	var hardwareJSON, osInfoJSON, metadataJSON, capabilitiesJSON, johnFormatsJSON []byte
 	var createdByUser models.User
 	var ownerID sql.NullString
 	var ownerUsername sql.NullString
@@ -166,6 +166,10 @@ func (r *AgentRepository) GetByID(ctx context.Context, id int) (*models.Agent, e
 		&agent.FilesSynced,
 		&agent.SyncError,
 		&agent.BinaryVersion,
+		&agent.JohnBinaryVersion,
+		&capabilitiesJSON,
+		&agent.JohnVersion,
+		&johnFormatsJSON,
 		&agent.UpdatePending,
 		&agent.TargetVersion,
 		&agent.UpdateStartedAt,
@@ -210,6 +214,16 @@ func (r *AgentRepository) GetByID(ctx context.Context, id int) (*models.Agent, e
 		agent.Metadata = make(map[string]string)
 	}
 
+	// Unmarshal engine capabilities JSON (NULL/empty → empty slice).
+	if err := unmarshalCapabilities(capabilitiesJSON, agent); err != nil {
+		return nil, err
+	}
+
+	// Unmarshal John formats JSON (NULL/empty → empty slice). Display only.
+	if err := unmarshalJohnFormats(johnFormatsJSON, agent); err != nil {
+		return nil, err
+	}
+
 	// Convert ownerID if not null
 	if ownerID.Valid {
 		ownerUUID, err := uuid.Parse(ownerID.String)
@@ -220,6 +234,36 @@ func (r *AgentRepository) GetByID(ctx context.Context, id int) (*models.Agent, e
 
 	agent.CreatedBy = &createdByUser
 	return agent, nil
+}
+
+// unmarshalCapabilities decodes the agents.capabilities JSONB array into
+// agent.Capabilities. The column is NOT NULL DEFAULT '[]' and every SELECT
+// COALESCEs it, so the slice is empty (never nil-for-missing) for an agent
+// that has advertised nothing — which the scheduler reads as hashcat-only.
+func unmarshalCapabilities(data []byte, agent *models.Agent) error {
+	agent.Capabilities = nil
+	if len(data) == 0 {
+		return nil
+	}
+	if err := json.Unmarshal(data, &agent.Capabilities); err != nil {
+		return fmt.Errorf("failed to unmarshal capabilities: %w", err)
+	}
+	return nil
+}
+
+// unmarshalJohnFormats decodes the agents.john_formats JSONB array into
+// agent.JohnFormats. Mirrors unmarshalCapabilities: the column is NOT NULL
+// DEFAULT '[]' and every SELECT COALESCEs it, so the slice is empty (never
+// nil-for-missing) for an agent that has reported no formats. Display only.
+func unmarshalJohnFormats(data []byte, agent *models.Agent) error {
+	agent.JohnFormats = nil
+	if len(data) == 0 {
+		return nil
+	}
+	if err := json.Unmarshal(data, &agent.JohnFormats); err != nil {
+		return fmt.Errorf("failed to unmarshal john formats: %w", err)
+	}
+	return nil
 }
 
 // ExistsByName checks if an agent exists with the given name
@@ -418,7 +462,7 @@ func (r *AgentRepository) List(ctx context.Context, filters map[string]interface
 	var agents []models.Agent
 	for rows.Next() {
 		var agent models.Agent
-		var hardwareJSON, osInfoJSON, metadataJSON []byte
+		var hardwareJSON, osInfoJSON, metadataJSON, capabilitiesJSON, johnFormatsJSON []byte
 		var createdByUser models.User
 		var ownerID sql.NullString
 		var ownerUsername sql.NullString
@@ -452,6 +496,10 @@ func (r *AgentRepository) List(ctx context.Context, filters map[string]interface
 			&agent.FilesSynced,
 			&agent.SyncError,
 			&agent.BinaryVersion,
+			&agent.JohnBinaryVersion,
+			&capabilitiesJSON,
+			&agent.JohnVersion,
+			&johnFormatsJSON,
 			&agent.UpdatePending,
 			&agent.TargetVersion,
 			&agent.UpdateStartedAt,
@@ -492,6 +540,16 @@ func (r *AgentRepository) List(ctx context.Context, filters map[string]interface
 		} else {
 			// Initialize empty map for NULL metadata
 			agent.Metadata = make(map[string]string)
+		}
+
+		// Unmarshal engine capabilities JSON (NULL/empty → empty slice).
+		if err := unmarshalCapabilities(capabilitiesJSON, &agent); err != nil {
+			return nil, err
+		}
+
+		// Unmarshal John formats JSON (NULL/empty → empty slice). Display only.
+		if err := unmarshalJohnFormats(johnFormatsJSON, &agent); err != nil {
+			return nil, err
 		}
 
 		// Convert ownerID if not null
@@ -702,7 +760,7 @@ func (r *AgentRepository) SaveMetrics(ctx context.Context, metrics *models.Agent
 // GetByAPIKey retrieves an agent by API key
 func (r *AgentRepository) GetByAPIKey(ctx context.Context, apiKey string) (*models.Agent, error) {
 	agent := &models.Agent{}
-	var hardwareJSON, osInfoJSON, metadataJSON []byte
+	var hardwareJSON, osInfoJSON, metadataJSON, capabilitiesJSON []byte
 	var createdByUser models.User
 	var ownerID sql.NullString
 	// Scanned here specifically because this is the query that builds the
@@ -733,6 +791,8 @@ func (r *AgentRepository) GetByAPIKey(ctx context.Context, apiKey string) (*mode
 		&agent.SchedulingEnabled,
 		&agent.ScheduleTimezone,
 		&agent.BinaryVersion,
+		&agent.JohnBinaryVersion,
+		&capabilitiesJSON,
 		&cloudInstanceID,
 		&agent.RetiredAt,
 		&agent.StorageTier,
@@ -771,6 +831,11 @@ func (r *AgentRepository) GetByAPIKey(ctx context.Context, apiKey string) (*mode
 	} else {
 		// Initialize empty map for NULL metadata
 		agent.Metadata = make(map[string]string)
+	}
+
+	// Unmarshal engine capabilities JSON (NULL/empty → empty slice).
+	if err := unmarshalCapabilities(capabilitiesJSON, agent); err != nil {
+		return nil, err
 	}
 
 	// Convert ownerID if not null
@@ -814,8 +879,11 @@ func (r *AgentRepository) GetDB() *sql.DB {
 	return r.db.DB
 }
 
-// UpdateAgentSettings updates agent settings including is_enabled, owner, extra parameters, and binary version
-func (r *AgentRepository) UpdateAgentSettings(ctx context.Context, agentID int, isEnabled bool, ownerID *string, extraParameters string, binaryVersion string, storageTier string, networkShareMountPath string) error {
+// UpdateAgentSettings updates agent settings including is_enabled, owner,
+// extra parameters, and the hashcat (binaryVersion) and John
+// (johnBinaryVersion) binary version patterns. Callers resolve "keep the
+// current value" before calling; every column is written as given.
+func (r *AgentRepository) UpdateAgentSettings(ctx context.Context, agentID int, isEnabled bool, ownerID *string, extraParameters string, binaryVersion string, johnBinaryVersion string, storageTier string, networkShareMountPath string) error {
 	query := `
 		UPDATE agents
 		SET is_enabled = $2,
@@ -824,10 +892,11 @@ func (r *AgentRepository) UpdateAgentSettings(ctx context.Context, agentID int, 
 		    binary_version = $5,
 		    storage_tier = $6,
 		    network_share_mount_path = $7,
+		    john_binary_version = $8,
 		    updated_at = CURRENT_TIMESTAMP
 		WHERE id = $1`
 
-	result, err := r.db.ExecContext(ctx, query, agentID, isEnabled, ownerID, extraParameters, binaryVersion, storageTier, networkShareMountPath)
+	result, err := r.db.ExecContext(ctx, query, agentID, isEnabled, ownerID, extraParameters, binaryVersion, storageTier, networkShareMountPath, johnBinaryVersion)
 	if err != nil {
 		return fmt.Errorf("failed to update agent settings: %w", err)
 	}
@@ -932,6 +1001,91 @@ func (r *AgentRepository) UpdateOSInfo(ctx context.Context, agentID int, osInfo 
 	result, err := r.db.ExecContext(ctx, query, agentID, osInfoJSON)
 	if err != nil {
 		return fmt.Errorf("failed to update agent OS info: %w", err)
+	}
+
+	rowsAffected, err := result.RowsAffected()
+	if err != nil {
+		return fmt.Errorf("failed to get rows affected: %w", err)
+	}
+
+	if rowsAffected == 0 {
+		return sql.ErrNoRows
+	}
+
+	return nil
+}
+
+// UpdateAgentCapabilities persists the agent's advertised engine capability set
+// (agents.capabilities JSONB). A nil/empty slice is stored as an empty JSON
+// array, which the scheduler reads as hashcat-only (fail-closed). Mirrors
+// UpdateOSInfo: same marshal → UPDATE ... updated_at → rows-affected shape.
+func (r *AgentRepository) UpdateAgentCapabilities(ctx context.Context, agentID int, caps []string) error {
+	// Normalize nil to an empty slice so it marshals to "[]" rather than "null",
+	// keeping the stored shape identical to the column default.
+	if caps == nil {
+		caps = []string{}
+	}
+	capsJSON, err := json.Marshal(caps)
+	if err != nil {
+		return fmt.Errorf("failed to marshal capabilities: %w", err)
+	}
+
+	query := `
+		UPDATE agents
+		SET capabilities = $2,
+		    updated_at = CURRENT_TIMESTAMP
+		WHERE id = $1`
+
+	result, err := r.db.ExecContext(ctx, query, agentID, capsJSON)
+	if err != nil {
+		return fmt.Errorf("failed to update agent capabilities: %w", err)
+	}
+
+	rowsAffected, err := result.RowsAffected()
+	if err != nil {
+		return fmt.Errorf("failed to get rows affected: %w", err)
+	}
+
+	if rowsAffected == 0 {
+		return sql.ErrNoRows
+	}
+
+	return nil
+}
+
+// UpdateAgentJohnCapabilities persists the agent's probed John build version
+// (agents.john_version, nullable TEXT) and supported formats
+// (agents.john_formats JSONB). Display only — nothing gates scheduling on these.
+// An empty version is stored as NULL; a nil/empty formats slice is stored as an
+// empty JSON array (matching the column default). Mirrors UpdateAgentCapabilities'
+// marshal → UPDATE ... updated_at → rows-affected shape.
+func (r *AgentRepository) UpdateAgentJohnCapabilities(ctx context.Context, agentID int, version string, formats []string) error {
+	// Normalize nil → [] so it marshals to "[]" rather than "null".
+	if formats == nil {
+		formats = []string{}
+	}
+	formatsJSON, err := json.Marshal(formats)
+	if err != nil {
+		return fmt.Errorf("failed to marshal john formats: %w", err)
+	}
+
+	// Empty version → NULL (the "no John build" / "unknown" state), so a SELECT's
+	// COALESCE(john_version, '') round-trips it back to "".
+	var versionArg interface{}
+	if version != "" {
+		versionArg = version
+	}
+
+	query := `
+		UPDATE agents
+		SET john_version = $2,
+		    john_formats = $3,
+		    updated_at = CURRENT_TIMESTAMP
+		WHERE id = $1`
+
+	result, err := r.db.ExecContext(ctx, query, agentID, versionArg, formatsJSON)
+	if err != nil {
+		return fmt.Errorf("failed to update agent john capabilities: %w", err)
 	}
 
 	rowsAffected, err := result.RowsAffected()

@@ -302,9 +302,11 @@ func (s *JobSchedulingService) buildAgentBenchmarkStatus(
 			checkedCombos[key] = true
 
 			// Check if agent has recent valid benchmark (including salt count)
+			// Legacy scheduler (not started in production): hashcat only.
 			isRecent, err := s.jobExecutionService.benchmarkRepo.IsRecentBenchmark(
 				ctx,
 				agent.ID,
+				models.HashcatScope(),
 				jobInfo.AttackMode,
 				jobInfo.HashType,
 				jobInfo.SaltCount, // Pass salt count for salt-aware lookup
@@ -471,6 +473,10 @@ func (s *JobSchedulingService) buildBenchmarkBlocklistSet(
 
 	// Single wide SELECT. Postgres ANY($1::<type>[]) handles the array
 	// parameters cleanly and lets us filter on every dimension at once.
+	//
+	// Legacy scheduler (not started in production; scheduler-v2 runs): it only
+	// plans hashcat work, so only hashcat-scope entries apply.
+	scope := models.HashcatScope()
 	query := `
 		SELECT agent_id, job_execution_id, attack_mode, hash_type
 		FROM agent_benchmark_blocklist
@@ -479,13 +485,17 @@ func (s *JobSchedulingService) buildBenchmarkBlocklistSet(
 		  AND agent_id = ANY($1::int[])
 		  AND attack_mode = ANY($2::int[])
 		  AND hash_type = ANY($3::int[])
-		  AND (job_execution_id IS NULL OR job_execution_id = ANY($4::uuid[]))`
+		  AND (job_execution_id IS NULL OR job_execution_id = ANY($4::uuid[]))
+		  AND engine = $5
+		  AND compute = $6`
 
 	rows, err := s.jobExecutionService.db.QueryContext(ctx, query,
 		intSliceAsPGArray(agentIDs),
 		intSliceAsPGArray(attackModes),
 		intSliceAsPGArray(hashTypes),
 		uuidSliceAsPGArray(jobIDs),
+		scope.Engine,
+		scope.Compute,
 	)
 	if err != nil {
 		return nil, fmt.Errorf("query blocklist: %w", err)
@@ -630,6 +640,7 @@ func (s *JobSchedulingService) allocateForcedBenchmarks(
 			if usedAgents[a.ID] != uuid.Nil {
 				return false
 			}
+			// Legacy scheduler (not started in production) is hashcat-only: agent.BinaryVersion is the hashcat pattern.
 			if !version.IsCompatibleStr(a.BinaryVersion, job.BinaryVersion) {
 				return false
 			}
@@ -766,7 +777,8 @@ func (s *JobSchedulingService) allocateAgentBenchmarks(
 		}
 
 		for _, htInfo := range uniqueHashTypes {
-			// Check binary version compatibility first
+			// Check binary version compatibility first.
+			// Legacy scheduler (not started in production) is hashcat-only: agent.BinaryVersion is the hashcat pattern.
 			if !version.IsCompatibleStr(agent.BinaryVersion, htInfo.BinaryVersion) {
 				continue // Agent not compatible with this job's binary version
 			}
@@ -980,7 +992,7 @@ func (s *JobSchedulingService) ExecuteBenchmarkPlan(
 		return nil, nil // Return nil plan to indicate no benchmarks were sent
 	}
 
-	debug.Info("Executing benchmark plan", map[string]interface{}{
+	debug.Info("Executing benchmark plan %v", map[string]interface{}{
 		"forced_benchmarks": len(filteredPlan.ForcedBenchmarks),
 		"agent_benchmarks":  len(filteredPlan.AgentBenchmarks),
 		"total_benchmarks":  len(filteredPlan.ForcedBenchmarks) + len(filteredPlan.AgentBenchmarks),
@@ -1092,7 +1104,7 @@ func (s *JobSchedulingService) executeForcedBenchmark(ctx context.Context, task 
 		logFields["layer_id"] = task.LayerID
 		logFields["layer_mask"] = task.Mask
 	}
-	debug.Info("Sent forced benchmark request", logFields)
+	debug.Info("Sent forced benchmark request %v", logFields)
 
 	return nil
 }
@@ -1145,7 +1157,7 @@ func (s *JobSchedulingService) WaitForBenchmarks(ctx context.Context) bool {
 	checkInterval := 500 * time.Millisecond
 	lastLogTime := time.Now()
 
-	debug.Info("Waiting for benchmarks to complete", map[string]interface{}{
+	debug.Info("Waiting for benchmarks to complete %v", map[string]interface{}{
 		"timeout_seconds": timeout.Seconds(),
 	})
 
@@ -1164,7 +1176,7 @@ func (s *JobSchedulingService) WaitForBenchmarks(ctx context.Context) bool {
 
 		if pendingCount == 0 {
 			elapsed := time.Since(deadline.Add(-timeout))
-			debug.Info("All benchmarks completed", map[string]interface{}{
+			debug.Info("All benchmarks completed %v", map[string]interface{}{
 				"elapsed_seconds": elapsed.Seconds(),
 			})
 			return true
@@ -1202,7 +1214,7 @@ func (s *JobSchedulingService) WaitForBenchmarks(ctx context.Context) bool {
 			}
 		}
 
-		debug.Error("Benchmark timeout reached", map[string]interface{}{
+		debug.Error("Benchmark timeout reached %v", map[string]interface{}{
 			"timeout_seconds":  timeout.Seconds(),
 			"timed_out_agents": timedOutAgents,
 		})
@@ -1219,10 +1231,12 @@ func (s *JobSchedulingService) InsertBenchmarkRequests(ctx context.Context, plan
 
 	// Insert forced benchmarks
 	for _, task := range plan.ForcedBenchmarks {
+		// Legacy scheduler (not started in production; scheduler-v2 runs):
+		// hashcat only, so the row takes the hashcat scope (column defaults).
 		_, err := s.jobExecutionService.db.ExecContext(ctx, `
 			INSERT INTO benchmark_requests (agent_id, job_execution_id, attack_mode, hash_type, request_type)
 			VALUES ($1, $2, $3, $4, 'forced')
-			ON CONFLICT (agent_id, attack_mode, hash_type) DO NOTHING
+			ON CONFLICT (agent_id, attack_mode, hash_type, engine, compute) DO NOTHING
 		`, task.AgentID, task.JobID, task.AttackMode, task.HashType)
 
 		if err != nil {
@@ -1232,10 +1246,11 @@ func (s *JobSchedulingService) InsertBenchmarkRequests(ctx context.Context, plan
 
 	// Insert agent benchmarks
 	for _, task := range plan.AgentBenchmarks {
+		// Legacy scheduler: hashcat scope via the column defaults (see above).
 		_, err := s.jobExecutionService.db.ExecContext(ctx, `
 			INSERT INTO benchmark_requests (agent_id, job_execution_id, attack_mode, hash_type, request_type)
 			VALUES ($1, $2, $3, $4, 'agent_speed')
-			ON CONFLICT (agent_id, attack_mode, hash_type) DO NOTHING
+			ON CONFLICT (agent_id, attack_mode, hash_type, engine, compute) DO NOTHING
 		`, task.AgentID, task.JobID, task.AttackMode, task.HashType)
 
 		if err != nil {
@@ -1260,7 +1275,7 @@ func (s *JobSchedulingService) MarkTimedOutBenchmarksAsFailed(ctx context.Contex
 	// bulk update — AttributeBenchmarkFailure's own WHERE completed_at IS NULL
 	// clause would otherwise miss rows the bulk update just marked complete.
 	rows, err := s.jobExecutionService.db.QueryContext(ctx, `
-		SELECT agent_id, job_execution_id, attack_mode, hash_type
+		SELECT agent_id, job_execution_id, attack_mode, hash_type, engine, compute
 		FROM benchmark_requests
 		WHERE completed_at IS NULL
 	`)
@@ -1270,6 +1285,7 @@ func (s *JobSchedulingService) MarkTimedOutBenchmarksAsFailed(ctx context.Contex
 	type timedOutRow struct {
 		agentID    int
 		jobID      uuid.UUID
+		scope      models.BenchmarkScope
 		attackMode models.AttackMode
 		hashType   int
 	}
@@ -1280,8 +1296,9 @@ func (s *JobSchedulingService) MarkTimedOutBenchmarksAsFailed(ctx context.Contex
 			jobID      uuid.UUID
 			attackMode string
 			hashType   int
+			scope      models.BenchmarkScope
 		)
-		if err := rows.Scan(&agentID, &jobID, &attackMode, &hashType); err != nil {
+		if err := rows.Scan(&agentID, &jobID, &attackMode, &hashType, &scope.Engine, &scope.Compute); err != nil {
 			debug.Warning("Failed to scan timed-out benchmark row: %v", err)
 			continue
 		}
@@ -1295,6 +1312,7 @@ func (s *JobSchedulingService) MarkTimedOutBenchmarksAsFailed(ctx context.Contex
 		timedOut = append(timedOut, timedOutRow{
 			agentID:    agentID,
 			jobID:      jobID,
+			scope:      scope.Normalize(),
 			attackMode: models.AttackMode(modeInt),
 			hashType:   hashType,
 		})
@@ -1325,7 +1343,7 @@ func (s *JobSchedulingService) MarkTimedOutBenchmarksAsFailed(ctx context.Contex
 	attributed := make(map[uuid.UUID]bool, len(timedOut))
 	for _, row := range timedOut {
 		if err := s.AttributeBenchmarkFailure(
-			ctx, row.agentID, row.attackMode, row.hashType,
+			ctx, row.agentID, row.scope, row.attackMode, row.hashType,
 			row.jobID.String(), timeoutErrMsg,
 		); err != nil {
 			debug.Warning("AttributeBenchmarkFailure for timed-out agent %d, job %s: %v",
@@ -1432,17 +1450,26 @@ func (s *JobSchedulingService) PrioritizeForcedBenchmarkAgents(
 //     crosses the storm threshold, dispatch a benchmark_storm advisory
 //     notification (admins only). Soft alert — does not change state.
 //
+// scope is the benchmark scope (engine, compute) of the benchmark or task that
+// failed. It scopes every benchmark-table read and write below: the in-flight
+// request row, the cross-agent success evidence, the blocklist entries and the
+// all-agents-blocklisted check. benchmark_failure_attempts is NOT scoped: it is
+// keyed by job, and a job has a single engine.
+//
 // Returns non-nil only for unexpected repository errors that prevented any
 // step from running; callers log but do not propagate (the surface error is
 // the original benchmark failure).
 func (s *JobSchedulingService) AttributeBenchmarkFailure(
 	ctx context.Context,
 	agentID int,
+	scope models.BenchmarkScope,
 	attackMode models.AttackMode,
 	hashType int,
 	entityID string, // layer ID or job execution ID (as sent by the agent)
 	errMsg string,
 ) error {
+	scope = scope.Normalize()
+
 	// 1. Clear agent metadata. This is the immediate loop-breaker.
 	agent, err := s.agentRepo.GetByID(ctx, agentID)
 	if err != nil {
@@ -1462,17 +1489,12 @@ func (s *JobSchedulingService) AttributeBenchmarkFailure(
 
 	// 2. Mark matching benchmark_requests row complete. WHERE completed_at IS
 	//    NULL makes this a no-op when the timeout path already did the bulk
-	//    update, so it's safe to call from either caller.
-	if _, err := s.jobExecutionService.db.ExecContext(ctx, `
-		UPDATE benchmark_requests
-		SET completed_at = CURRENT_TIMESTAMP,
-		    success = false,
-		    error_message = $1
-		WHERE agent_id = $2
-		  AND attack_mode = $3
-		  AND hash_type = $4
-		  AND completed_at IS NULL
-	`, errMsg, agentID, int(attackMode), hashType); err != nil {
+	//    update (or HandleBenchmarkResult already completed the exact row), so
+	//    it's safe to call from either caller. Scoped so a failure of one
+	//    engine's benchmark never releases another engine's in-flight row.
+	if err := s.jobExecutionService.benchmarkRepo.CompleteBenchmarkRequests(
+		ctx, agentID, scope, int(attackMode), hashType, false, errMsg,
+	); err != nil {
 		debug.Warning("Failed to update benchmark_requests on failure: %v", err)
 	}
 
@@ -1537,7 +1559,7 @@ func (s *JobSchedulingService) AttributeBenchmarkFailure(
 		}
 		expiresAt := time.Now().Add(24 * time.Hour)
 		if _, err := s.jobExecutionService.benchmarkRepo.AddBlocklistEntry(
-			ctx, agentID, nil, attackMode, hashType, "HASHLIST_FATAL", expiresAt,
+			ctx, agentID, nil, scope, attackMode, hashType, "HASHLIST_FATAL", expiresAt,
 		); err != nil {
 			debug.Warning("AddBlocklistEntry(hashlist_fatal, global) for agent %d: %v", agentID, err)
 		}
@@ -1608,7 +1630,7 @@ func (s *JobSchedulingService) AttributeBenchmarkFailure(
 		expiresAt := time.Now().Add(benchmarkNotReadyCooldown)
 		jobScoped := jobExecutionID
 		if _, err := benchmarkRepo.AddBlocklistEntry(
-			ctx, agentID, &jobScoped, attackMode, hashType,
+			ctx, agentID, &jobScoped, scope, attackMode, hashType,
 			fmt.Sprintf("agent %d is still provisioning for this job (hash_type=%d, attack_mode=%d); "+
 				"retrying after %s — not counted as a benchmark failure",
 				agentID, hashType, int(attackMode), benchmarkNotReadyCooldown),
@@ -1651,7 +1673,7 @@ func (s *JobSchedulingService) AttributeBenchmarkFailure(
 		expiresAt := time.Now().Add(benchmarkNetworkDirectTimeoutCooldown)
 		jobScoped := jobExecutionID
 		if _, err := benchmarkRepo.AddBlocklistEntry(
-			ctx, agentID, &jobScoped, attackMode, hashType,
+			ctx, agentID, &jobScoped, scope, attackMode, hashType,
 			fmt.Sprintf("network_direct agent %d benchmark read off the share exceeded the window "+
 				"(hash_type=%d, attack_mode=%d); retrying after %s — not counted as a benchmark failure "+
 				"(move the share to on_demand/full_cache if this persists)",
@@ -1697,7 +1719,7 @@ func (s *JobSchedulingService) AttributeBenchmarkFailure(
 	streakReset := s.benchmarkStreakResetWindow(ctx)
 	cacheDuration := s.benchmarkCacheDurationForAttribution(ctx)
 	otherAgentsSucceeded, oasErr := benchmarkRepo.CountAgentsWithRecentBenchmark(
-		ctx, agentID, attackMode, hashType, cacheDuration,
+		ctx, agentID, scope, attackMode, hashType, cacheDuration,
 	)
 	if oasErr != nil {
 		debug.Warning("CountAgentsWithRecentBenchmark: %v", oasErr)
@@ -1842,7 +1864,7 @@ func (s *JobSchedulingService) AttributeBenchmarkFailure(
 		expiresAt := time.Now().Add(cooldown)
 		jobScoped := jobExecutionID
 		if _, err := benchmarkRepo.AddBlocklistEntry(
-			ctx, agentID, &jobScoped, attackMode, hashType, blockReason, expiresAt,
+			ctx, agentID, &jobScoped, scope, attackMode, hashType, blockReason, expiresAt,
 		); err != nil {
 			debug.Warning("AddBlocklistEntry(agent=%d, job=%s): %v — continuing", agentID, jobExecutionID, err)
 		} else {
@@ -1852,7 +1874,7 @@ func (s *JobSchedulingService) AttributeBenchmarkFailure(
 
 		// 9. If every eligible agent is now blocklisted for this combo on
 		//    this job, fail the job. Always runs after a blocklist attempt.
-		if err := s.failJobIfAllAgentsBlocklisted(ctx, jobExecutionID, attackMode, hashType); err != nil {
+		if err := s.failJobIfAllAgentsBlocklisted(ctx, jobExecutionID, scope, attackMode, hashType); err != nil {
 			debug.Warning("failJobIfAllAgentsBlocklisted for job %s: %v", jobExecutionID, err)
 		}
 	}
@@ -2032,11 +2054,18 @@ func (s *JobSchedulingService) benchmarkStormWindow(ctx context.Context) time.Du
 }
 
 // failJobIfAllAgentsBlocklisted marks the job failed if every eligible agent
-// is currently blocklisted for this (hash_type, attack_mode) combination. This
-// prevents the scheduler from idling forever on a job no one can benchmark.
+// is currently blocklisted for this (hash_type, attack_mode) combination in
+// the given benchmark scope. This prevents the scheduler from idling forever
+// on a job no one can benchmark.
+//
+// The scope is the failing benchmark's and is applied to every agent. That is
+// exact while the scope depends only on the job's engine (benchmarkScopeFor in
+// scheduler/benchmark.go); when compute becomes per-agent (John OpenCL vs CPU)
+// this check must ask each agent's own scope.
 func (s *JobSchedulingService) failJobIfAllAgentsBlocklisted(
 	ctx context.Context,
 	jobExecutionID uuid.UUID,
+	scope models.BenchmarkScope,
 	attackMode models.AttackMode,
 	hashType int,
 ) error {
@@ -2062,7 +2091,7 @@ func (s *JobSchedulingService) failJobIfAllAgentsBlocklisted(
 			continue
 		}
 		eligible++
-		blocked, err := benchmarkRepo.IsBlocklisted(ctx, a.ID, jobExecutionID, attackMode, hashType)
+		blocked, err := benchmarkRepo.IsBlocklisted(ctx, a.ID, jobExecutionID, scope, attackMode, hashType)
 		if err != nil {
 			debug.Warning("IsBlocklisted(agent=%d, job=%s): %v", a.ID, jobExecutionID, err)
 			continue

@@ -56,10 +56,10 @@ func bigIntPtrLog(b *models.BigInt) string {
 
 // TaskAssignmentPlan contains all pre-calculated data for assigning a task to an agent
 type TaskAssignmentPlan struct {
-	AgentID     int
-	Agent       *models.Agent
-	JobExecution *models.JobExecution
-	ChunkDuration int
+	AgentID        int
+	Agent          *models.Agent
+	JobExecution   *models.JobExecution
+	ChunkDuration  int
 	BenchmarkSpeed int64
 
 	// Keyspace chunking
@@ -71,7 +71,7 @@ type TaskAssignmentPlan struct {
 
 	// Increment layer support
 	IncrementLayerID *uuid.UUID // If set, task belongs to this increment layer
-	LayerMask        string      // The specific mask for this layer (overrides job mask)
+	LayerMask        string     // The specific mask for this layer (overrides job mask)
 
 	// Effective keyspace (EFFECTIVE units → BigInt; base × rules × salts can exceed int64)
 	EffectiveKeyspaceStart models.BigInt
@@ -102,10 +102,10 @@ type TaskAssignmentResult struct {
 
 // JobPlanningState tracks the state of a job during planning
 type JobPlanningState struct {
-	JobExecution        *models.JobExecution
-	DispatchedKeyspace  models.BigInt // EFFECTIVE units (base × rules × salts can exceed int64)
-	IsExhausted         bool
-	ChunkNumber         int
+	JobExecution       *models.JobExecution
+	DispatchedKeyspace models.BigInt // EFFECTIVE units (base × rules × salts can exceed int64)
+	IsExhausted        bool
+	ChunkNumber        int
 
 	// BASE keyspace tracking for --skip/--limit (in password candidate units, not EFFECTIVE hash operations)
 	// This is initialized once from DB at the start of planning and updated in-memory after each chunk.
@@ -113,8 +113,8 @@ type JobPlanningState struct {
 	DispatchedBaseKeyspace int64
 
 	// Increment layer support
-	CurrentLayer        *models.JobIncrementLayer // The layer currently being worked on
-	AvailableLayers     []models.JobIncrementLayer // All layers needing work
+	CurrentLayer    *models.JobIncrementLayer  // The layer currently being worked on
+	AvailableLayers []models.JobIncrementLayer // All layers needing work
 
 	// Per-layer BASE keyspace tracking (for increment mode)
 	LayerDispatchedBaseKeyspace map[uuid.UUID]int64
@@ -127,7 +127,7 @@ func (s *JobSchedulingService) CreateTaskAssignmentPlans(
 	reservedAgents map[int]uuid.UUID,
 	jobsWithWork []models.JobExecutionWithWork,
 ) ([]TaskAssignmentPlan, []error) {
-	debug.Info("Creating task assignment plans", map[string]interface{}{
+	debug.Info("Creating task assignment plans %v", map[string]interface{}{
 		"reserved_agent_count": len(reservedAgents),
 		"jobs_with_work":       len(jobsWithWork),
 	})
@@ -332,7 +332,7 @@ func (s *JobSchedulingService) CreateTaskAssignmentPlans(
 		}
 	}
 
-	debug.Info("Task assignment planning complete", map[string]interface{}{
+	debug.Info("Task assignment planning complete %v", map[string]interface{}{
 		"total_plans": len(plans),
 		"errors":      len(errors),
 	})
@@ -356,7 +356,8 @@ func (s *JobSchedulingService) createSingleTaskPlan(
 	}
 
 	// DEFENSIVE CHECK: Verify agent is compatible with job's binary version
-	// This is a safety net - compatibility should have been checked during allocation
+	// This is a safety net - compatibility should have been checked during allocation.
+	// Legacy scheduler (not started in production) is hashcat-only: agent.BinaryVersion is the hashcat pattern.
 	if !version.IsCompatibleStr(agent.BinaryVersion, currentState.JobExecution.BinaryVersion) {
 		debug.Warning("Agent %d not compatible with job %s binary version (agent: %s, job: %s) - skipping task assignment",
 			agentID, currentState.JobExecution.ID, agent.BinaryVersion, currentState.JobExecution.BinaryVersion)
@@ -391,16 +392,17 @@ func (s *JobSchedulingService) createSingleTaskPlan(
 	if err == nil && len(pendingTasks) > 0 {
 		pendingTask := &pendingTasks[0] // Take oldest pending task (ORDER BY created_at ASC)
 
-		debug.Info("Found pending task for job, reassigning to agent", map[string]interface{}{
+		debug.Info("Found pending task for job, reassigning to agent %v", map[string]interface{}{
 			"job_id":       currentState.JobExecution.ID,
 			"agent_id":     agentID,
 			"task_id":      pendingTask.ID,
 			"chunk_number": pendingTask.ChunkNumber,
 		})
 
-		// Verify agent has benchmark for this job before reassigning (salt-aware lookup)
+		// Verify agent has benchmark for this job before reassigning (salt-aware lookup).
+		// Legacy scheduler (not started in production): hashcat scope only.
 		benchmark, err := s.jobExecutionService.benchmarkRepo.GetAgentBenchmark(
-			ctx, agentID, currentState.JobExecution.AttackMode, hashlist.HashTypeID, saltCount)
+			ctx, agentID, models.HashcatScope(), currentState.JobExecution.AttackMode, hashlist.HashTypeID, saltCount)
 
 		if err != nil || benchmark == nil {
 			debug.Log("Agent missing benchmark for pending task job, skipping reassignment", map[string]interface{}{
@@ -451,7 +453,7 @@ func (s *JobSchedulingService) createSingleTaskPlan(
 					recoveryEffectiveStart = (*pendingTask.EffectiveKeyspaceStart).AddInt64(int64(float64(processedBase) * multiplier))
 				}
 
-				debug.Info("Task recovery: resuming from checkpoint", map[string]interface{}{
+				debug.Info("Task recovery: resuming from checkpoint %v", map[string]interface{}{
 					"task_id":            pendingTask.ID,
 					"original_start":     pendingTask.KeyspaceStart,
 					"recovery_start":     recoveryKeyspaceStart,
@@ -492,9 +494,10 @@ func (s *JobSchedulingService) createSingleTaskPlan(
 	}
 
 	// PRIORITY 2: No pending tasks OR agent lacks benchmark - create NEW chunk
-	// Check if agent has valid benchmark for this job (salt-aware lookup)
+	// Check if agent has valid benchmark for this job (salt-aware lookup).
+	// Legacy scheduler (not started in production): hashcat scope only.
 	benchmark, err := s.jobExecutionService.benchmarkRepo.GetAgentBenchmark(
-		ctx, agentID, currentState.JobExecution.AttackMode, hashlist.HashTypeID, saltCount)
+		ctx, agentID, models.HashcatScope(), currentState.JobExecution.AttackMode, hashlist.HashTypeID, saltCount)
 
 	if err != nil || benchmark == nil {
 		// Agent lacks benchmark for reserved job - skip assignment to preserve FIFO order
@@ -516,9 +519,9 @@ func (s *JobSchedulingService) createSingleTaskPlan(
 	// This prevents dispatching tasks when the forced benchmark timed out
 	if !currentState.JobExecution.IsAccurateKeyspace {
 		debug.Log("Job lacks accurate keyspace, skipping task dispatch", map[string]interface{}{
-			"job_id":              currentState.JobExecution.ID,
+			"job_id":               currentState.JobExecution.ID,
 			"is_accurate_keyspace": currentState.JobExecution.IsAccurateKeyspace,
-			"agent_id":            agentID,
+			"agent_id":             agentID,
 		})
 		return &TaskAssignmentPlan{
 			AgentID:        agentID,
@@ -572,7 +575,7 @@ func (s *JobSchedulingService) ExecuteTaskAssignmentPlans(
 	ctx context.Context,
 	plans []TaskAssignmentPlan,
 ) ([]TaskAssignmentResult, []error) {
-	debug.Info("Executing task assignment plans in parallel", map[string]interface{}{
+	debug.Info("Executing task assignment plans in parallel %v", map[string]interface{}{
 		"total_plans": len(plans),
 	})
 
@@ -584,10 +587,10 @@ func (s *JobSchedulingService) ExecuteTaskAssignmentPlans(
 		}
 	}
 
-	debug.Info("Filtered valid plans", map[string]interface{}{
-		"total_plans":  len(plans),
-		"valid_plans":  len(validPlans),
-		"skipped":      len(plans) - len(validPlans),
+	debug.Info("Filtered valid plans %v", map[string]interface{}{
+		"total_plans": len(plans),
+		"valid_plans": len(validPlans),
+		"skipped":     len(plans) - len(validPlans),
 	})
 
 	if len(validPlans) == 0 {
@@ -630,7 +633,7 @@ func (s *JobSchedulingService) ExecuteTaskAssignmentPlans(
 		}
 	}
 
-	debug.Info("Task assignment execution complete", map[string]interface{}{
+	debug.Info("Task assignment execution complete %v", map[string]interface{}{
 		"total_executed": len(results),
 		"successful":     successCount,
 		"failed":         len(results) - successCount,
@@ -697,7 +700,7 @@ func (s *JobSchedulingService) executeTaskAssignment(
 			return result
 		}
 
-		debug.Info("Reassigned pending task to agent", map[string]interface{}{
+		debug.Info("Reassigned pending task to agent %v", map[string]interface{}{
 			"agent_id":     plan.AgentID,
 			"task_id":      task.ID,
 			"job_id":       plan.JobExecution.ID,
@@ -727,7 +730,7 @@ func (s *JobSchedulingService) executeTaskAssignment(
 
 		err = s.jobExecutionService.jobTaskRepo.Create(ctx, task)
 		if err != nil {
-			debug.Error("Failed to create task in database", map[string]interface{}{
+			debug.Error("Failed to create task in database %v", map[string]interface{}{
 				"error":              err.Error(),
 				"job_execution_id":   task.JobExecutionID,
 				"increment_layer_id": task.IncrementLayerID,
@@ -758,7 +761,7 @@ func (s *JobSchedulingService) executeTaskAssignment(
 				// Don't fail the task assignment for this
 			} else {
 				debug.Log("Incremented layer dispatched keyspace", map[string]interface{}{
-					"layer_id":         plan.IncrementLayerID,
+					"layer_id":          plan.IncrementLayerID,
 					"dispatched_amount": dispatchedAmount,
 				})
 			}
@@ -783,7 +786,7 @@ func (s *JobSchedulingService) executeTaskAssignment(
 		}
 	}
 
-	debug.Info("Task assignment complete", map[string]interface{}{
+	debug.Info("Task assignment complete %v", map[string]interface{}{
 		"agent_id": plan.AgentID,
 		"task_id":  task.ID,
 		"job_id":   plan.JobExecution.ID,
@@ -827,10 +830,10 @@ func (s *JobSchedulingService) calculateKeyspaceChunk(
 		dispatchedKeyspace = state.LayerDispatchedBaseKeyspace[state.CurrentLayer.ID]
 
 		debug.Log("Using in-memory base keyspace_end for layer", map[string]interface{}{
-			"layer_id":              state.CurrentLayer.ID,
-			"layer_index":           state.CurrentLayer.LayerIndex,
-			"base_keyspace_end":     dispatchedKeyspace,
-			"total_base_keyspace":   totalKeyspace,
+			"layer_id":            state.CurrentLayer.ID,
+			"layer_index":         state.CurrentLayer.LayerIndex,
+			"base_keyspace_end":   dispatchedKeyspace,
+			"total_base_keyspace": totalKeyspace,
 		})
 	} else {
 		// Regular job - use BASE keyspace for --skip/--limit
@@ -850,8 +853,8 @@ func (s *JobSchedulingService) calculateKeyspaceChunk(
 		dispatchedKeyspace = state.DispatchedBaseKeyspace
 
 		debug.Log("Using in-memory base keyspace_end for job", map[string]interface{}{
-			"job_id":            plan.JobExecution.ID,
-			"base_keyspace_end": dispatchedKeyspace,
+			"job_id":              plan.JobExecution.ID,
+			"base_keyspace_end":   dispatchedKeyspace,
 			"total_base_keyspace": totalKeyspace,
 		})
 	}
@@ -929,12 +932,12 @@ func (s *JobSchedulingService) calculateKeyspaceChunk(
 			if remainingHashes > 0 {
 				candidateSpeed = plan.BenchmarkSpeed / remainingHashes
 				debug.Log("Applied salt adjustment in fallback chunk calculation", map[string]interface{}{
-					"is_salted":         plan.IsSalted,
-					"total_hashes":      plan.TotalHashes,
-					"cracked_hashes":    plan.CrackedHashes,
-					"remaining_hashes":  remainingHashes,
-					"original_speed":    plan.BenchmarkSpeed,
-					"adjusted_speed":    candidateSpeed,
+					"is_salted":        plan.IsSalted,
+					"total_hashes":     plan.TotalHashes,
+					"cracked_hashes":   plan.CrackedHashes,
+					"remaining_hashes": remainingHashes,
+					"original_speed":   plan.BenchmarkSpeed,
+					"adjusted_speed":   candidateSpeed,
 				})
 			}
 		}
@@ -1055,16 +1058,16 @@ func (s *JobSchedulingService) calculateKeyspaceChunk(
 	state.ChunkNumber++
 
 	debug.Log("Calculated keyspace chunk (base keyspace for --skip/--limit)", map[string]interface{}{
-		"agent_id":                   plan.AgentID,
-		"job_id":                     plan.JobExecution.ID,
-		"chunk_number":               plan.ChunkNumber,
-		"keyspace_start":             keyspaceStart,
-		"keyspace_end":               keyspaceEnd,
-		"chunk_size":                 dispatchedAmount,
-		"base_keyspace":              totalKeyspace,
-		"is_keyspace_split":          plan.IsKeyspaceSplit,
-		"benchmark_speed":            plan.BenchmarkSpeed,
-		"updated_base_keyspace_end":  keyspaceEnd,
+		"agent_id":                  plan.AgentID,
+		"job_id":                    plan.JobExecution.ID,
+		"chunk_number":              plan.ChunkNumber,
+		"keyspace_start":            keyspaceStart,
+		"keyspace_end":              keyspaceEnd,
+		"chunk_size":                dispatchedAmount,
+		"base_keyspace":             totalKeyspace,
+		"is_keyspace_split":         plan.IsKeyspaceSplit,
+		"benchmark_speed":           plan.BenchmarkSpeed,
+		"updated_base_keyspace_end": keyspaceEnd,
 	})
 
 	return nil

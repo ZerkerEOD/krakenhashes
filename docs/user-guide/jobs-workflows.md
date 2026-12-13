@@ -85,7 +85,7 @@ Systematically tests patterns of increasing (or decreasing) length:
 - Starts with shortest pattern, progresses to longest
 - Each length is processed as a separate "layer"
 - Useful for PIN attacks (2-8 digit), password length exploration
-- Works with Brute Force and Hybrid attack modes
+- Works with Brute Force and Hybrid attack modes (**hashcat engine only** — John does not support mask increment this release)
 
 **Example**: A mask `?d?d?d?d?d?d` with increment mode (min=4, max=6) tests:
 
@@ -166,6 +166,46 @@ Enable it with the **"Loopback until dry"** toggle when launching a preset or cu
 configure it on a workflow so eligible steps loop automatically.
 
 See [Loopback](loopback.md) for the full guide.
+
+## Choosing a Cracking Engine
+
+KrakenHashes can crack with either **hashcat** or **John the Ripper (jumbo)**. The two are
+co-equal engines, and you pick one **per attack** — on a custom job, a preset job, or a workflow
+step. hashcat is the default, and a single hashlist can be worked by hashcat jobs and John jobs at
+the same time.
+
+!!! info "You may not see an engine selector"
+    The John engine becomes available the moment a verified John binary is registered on your
+    deployment — there is **no on/off toggle**. If no John binary has been uploaded yet, there is
+    no engine selector and every job runs on hashcat, exactly as before. See
+    [The John the Ripper Engine](john-engine.md) for the full picture.
+
+When the engine selector is available:
+
+1. In the create-job dialog, choose **hashcat** or **John** for this attack.
+2. The engine must be **supported by the hashlist's hash type**. Shared types support both engines;
+   some types support only John. If you pick an unsupported engine, the job is rejected with an
+   explanation. See the [Hash Types reference](../reference/hash-types.md#engine-support).
+3. The **attack modes** offered change with the engine. John supports **wordlist (with or without
+   rules)** and **mask** attacks this release. Combinator, hybrid, and association attacks — plus
+   loopback, wordlist filtering, and multiple or compressed wordlists — remain **hashcat only** and
+   are hidden when John is selected.
+4. For a **John** job, a **compute preference** appears — **Auto**, **CPU**, or **OpenCL** — but
+   **every value runs on CPU this release**. John's OpenCL/GPU path is not yet wired, so **Auto** and
+   **OpenCL** behave exactly like **CPU**; the setting is stored for forward compatibility.
+5. **Rules** are engine-specific. A John job can only use **John-type** rule files, and a hashcat
+   job only **hashcat-type** rules; the rule picker filters to the matching library automatically.
+   See [John rules](wordlists-rules.md#john-the-ripper-rules).
+
+Preset jobs store the engine as part of the template, and each workflow step carries its preset's
+engine, so one workflow can interleave hashcat and John steps. For how administrators set the engine
+on a preset, see [Preset Jobs & Workflows](../admin-guide/advanced/presets.md#cracking-engine).
+
+John jobs are distributed across agents like hashcat jobs, but a John chunk is **atomic** — if it is
+stopped or interrupted it reopens whole rather than resuming mid-chunk. To guarantee a John job still
+reaches 100%, the scheduler **reserves the final node** of the keyspace so the last chunk always has
+an agent available to finish it. See [The John the Ripper Engine](john-engine.md) and the
+[John Engine Architecture](../reference/architecture/john-engine.md) for details.
 
 ## Understanding Priorities
 

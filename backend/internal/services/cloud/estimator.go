@@ -171,6 +171,11 @@ func (e *Estimator) Project(
 	 * which shortens every projection and makes the finishing-soon rule fire
 	 * when it should not. Derived the same way HandleBenchmarkResult stores it:
 	 * total_hashes for a salted type, NULL otherwise, compared NULL-safely.
+	 *
+	 * The engine/compute match is load-bearing for the same reason: the key also
+	 * includes the benchmark scope (migration 20261117120200), so an agent can
+	 * hold a hashcat and a John row for one combo. Each task contributes the
+	 * speed of its own scope: the job's engine and the task's dispatched compute.
 	 */
 	const speedSelect = `
 		SELECT COALESCE(SUM(ab.speed), 0)
@@ -186,6 +191,8 @@ func (e *Estimator) Project(
 		      AND ab.hash_type = h.hash_type_id
 		      AND ab.salt_count IS NOT DISTINCT FROM
 		          (CASE WHEN hty.is_salted AND h.total_hashes > 0 THEN h.total_hashes END)
+		      AND ab.engine = je.engine
+		      AND ab.compute = t.compute
 		WHERE su.parent_job_id = $1
 		  AND t.status IN ('assigned','running')`
 

@@ -190,7 +190,8 @@ func (s *JobExecutionService) refreshPresetIncrementLayerCache(ctx context.Conte
 		return fmt.Errorf("failed to generate preset layer masks: %w", err)
 	}
 
-	binaryVersionID, err := s.resolveBinaryVersionPattern(ctx, preset.BinaryVersion)
+	// Hashcat-only server-side probe; a non-hashcat preset errors.
+	binaryVersionID, err := s.resolveBinaryVersionPattern(ctx, preset.Engine, preset.BinaryVersion)
 	if err != nil {
 		return fmt.Errorf("failed to resolve preset binary version: %w", err)
 	}
@@ -358,8 +359,9 @@ func (s *JobExecutionService) initializeIncrementLayers(ctx context.Context, job
 		"masks":            layerMasks,
 	})
 
-	// Resolve binary version pattern to actual binary ID
-	binaryVersionID, err := s.resolveBinaryVersionPattern(ctx, jobExecution.BinaryVersion)
+	// Resolve binary version pattern to actual binary ID (hashcat-only
+	// server-side probe; a non-hashcat job errors).
+	binaryVersionID, err := s.resolveBinaryVersionPattern(ctx, jobExecution.Engine, jobExecution.BinaryVersion)
 	if err != nil {
 		return fmt.Errorf("failed to resolve binary version pattern %q: %w", jobExecution.BinaryVersion, err)
 	}

@@ -10,6 +10,7 @@ import (
 
 	"github.com/ZerkerEOD/krakenhashes/backend/internal/db"
 	"github.com/ZerkerEOD/krakenhashes/backend/internal/db/queries"
+	"github.com/ZerkerEOD/krakenhashes/backend/internal/john"
 	"github.com/ZerkerEOD/krakenhashes/backend/internal/models"
 	"github.com/ZerkerEOD/krakenhashes/backend/pkg/debug"
 	"github.com/google/uuid"
@@ -1560,6 +1561,114 @@ func (r *HashRepository) StreamUncrackedHashValuesForHashlist(
 	}
 
 	return nil
+}
+
+// StreamUncrackedHashesForJohn streams UNCRACKED hashes for a hashlist as John
+// input lines "<tag>:<ciphertext>\n", where tag = hashes.id (a UUID — colon-free
+// and reverse-mappable) and the ciphertext is produced by the John converter for
+// the given john_input_kind. It is the John-engine analog of
+// StreamUncrackedHashValuesForHashlist: that method emits only the raw hash_value
+// (hashcat agent input), while this one emits a TAGGED, converted line so that
+// `john --show` later yields "<tag>:<plaintext>", which the backend reverse-maps
+// to a hash_value (see GetHashValuesByIDs).
+//
+// The query selects the fields every converter may need — id and hash_value
+// always; original_hash, username and domain for the multi-field kinds wired in
+// Package E part 2. A converter error (e.g. an unimplemented input kind) aborts
+// the stream so a wrong or partial John input file is never served; the handler
+// pre-checks john.InputKindImplemented to fail with a clean HTTP status before
+// any bytes are written.
+func (r *HashRepository) StreamUncrackedHashesForJohn(
+	ctx context.Context,
+	hashlistID int64,
+	inputKind string,
+	callback func(line string) error,
+) error {
+	query := `
+		SELECT h.id, h.hash_value, COALESCE(h.original_hash, ''), h.username, h.domain
+		FROM hashes h
+		INNER JOIN hashlist_hashes hh ON h.id = hh.hash_id
+		WHERE hh.hashlist_id = $1 AND h.is_cracked = FALSE
+		ORDER BY h.id
+	`
+
+	rows, err := r.db.QueryContext(ctx, query, hashlistID)
+	if err != nil {
+		return fmt.Errorf("failed to query uncracked hashes for john (hashlist %d): %w", hashlistID, err)
+	}
+	defer rows.Close()
+
+	for rows.Next() {
+		var (
+			id        uuid.UUID
+			hashValue string
+			original  string
+			username  sql.NullString
+			domain    sql.NullString
+		)
+		if err := rows.Scan(&id, &hashValue, &original, &username, &domain); err != nil {
+			return fmt.Errorf("failed to scan hash row for john (hashlist %d): %w", hashlistID, err)
+		}
+
+		ciphertext, err := john.Ciphertext(inputKind, john.HashRow{
+			HashValue:    hashValue,
+			OriginalHash: original,
+			Username:     username.String,
+			Domain:       domain.String,
+		})
+		if err != nil {
+			return fmt.Errorf("john input conversion failed for hash %s (hashlist %d, kind %q): %w",
+				id, hashlistID, inputKind, err)
+		}
+
+		// tag = hashes.id (UUID): colon-free, so the agent's first-colon split and
+		// the backend's TAG->hash_value reverse map are both unambiguous even when
+		// the plaintext (and some ciphertexts) contain colons.
+		if err := callback(id.String() + ":" + ciphertext); err != nil {
+			return fmt.Errorf("callback error for john stream (hashlist %d): %w", hashlistID, err)
+		}
+	}
+
+	if err = rows.Err(); err != nil {
+		return fmt.Errorf("error iterating john hash rows (hashlist %d): %w", hashlistID, err)
+	}
+
+	return nil
+}
+
+// GetHashValuesByIDs returns a map from hashes.id to hash_value for the given
+// ids. It reverse-maps John crack TAGs (the hashes.id embedded in the John input
+// file) back to hash_value, so the exact-match bulk lookup (GetByHashValues) and
+// everything downstream of it is identical for John and hashcat. Ids with no
+// matching row are simply absent from the map.
+func (r *HashRepository) GetHashValuesByIDs(ctx context.Context, ids []uuid.UUID) (map[uuid.UUID]string, error) {
+	result := make(map[uuid.UUID]string, len(ids))
+	if len(ids) == 0 {
+		return result, nil
+	}
+
+	query := `SELECT id, hash_value FROM hashes WHERE id = ANY($1)`
+	rows, err := r.db.QueryContext(ctx, query, pq.Array(ids))
+	if err != nil {
+		return nil, fmt.Errorf("failed to get hash values by ids: %w", err)
+	}
+	defer rows.Close()
+
+	for rows.Next() {
+		var (
+			id        uuid.UUID
+			hashValue string
+		)
+		if err := rows.Scan(&id, &hashValue); err != nil {
+			return nil, fmt.Errorf("failed to scan hash id/value row: %w", err)
+		}
+		result[id] = hashValue
+	}
+	if err = rows.Err(); err != nil {
+		return nil, fmt.Errorf("error iterating hash id/value rows: %w", err)
+	}
+
+	return result, nil
 }
 
 // StreamUncrackedLMHashHalvesForHashlist streams unique 16-character halves for LM hashlists.

@@ -348,5 +348,7 @@ func loopbackConfigFromJob(job *models.JobExecution, name string) CustomJobConfi
 		IncrementMin:              job.IncrementMin,
 		IncrementMax:              job.IncrementMax,
 		AdditionalArgs:            job.AdditionalArgs,
+		Engine:                    job.Engine,
+		EngineOptions:             job.EngineOptions,
 	}
 }

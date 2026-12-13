@@ -879,21 +879,31 @@ func (r *JobTaskRepository) CompleteTask(ctx context.Context, id uuid.UUID) erro
 	// Update agent benchmark with the average speed from this task
 	task, err := r.GetByID(ctx, id)
 	if err == nil && task.AverageSpeed != nil && *task.AverageSpeed > 0 && task.AgentID != nil {
-		// Get job execution to find attack mode and hash type
-		jobExecQuery := `SELECT attack_mode, hash_type FROM job_executions WHERE id = $1`
+		// Get job execution to find attack mode and hash type, plus the
+		// benchmark scope this task ran under: the job's engine and the
+		// task's dispatched compute. Only that scope's rows are updated, so a
+		// John task never rewrites a hashcat speed (or vice versa).
+		jobExecQuery := `
+			SELECT je.attack_mode, je.hash_type, je.engine, jt.compute
+			FROM job_executions je
+			JOIN job_tasks jt ON jt.job_execution_id = je.id
+			WHERE je.id = $1 AND jt.id = $2`
 		var attackMode int
 		var hashType int
+		var scope models.BenchmarkScope
 
-		err = r.db.QueryRowContext(ctx, jobExecQuery, task.JobExecutionID).Scan(&attackMode, &hashType)
+		err = r.db.QueryRowContext(ctx, jobExecQuery, task.JobExecutionID, id).Scan(&attackMode, &hashType, &scope.Engine, &scope.Compute)
 		if err == nil {
+			scope = scope.Normalize()
 			// Update the existing benchmark (it must exist or task wouldn't have run)
 			updateBenchmarkQuery := `
 				UPDATE agent_benchmarks
 				SET speed = $1, updated_at = NOW()
-				WHERE agent_id = $2 AND attack_mode = $3 AND hash_type = $4`
+				WHERE agent_id = $2 AND attack_mode = $3 AND hash_type = $4
+				  AND engine = $5 AND compute = $6`
 
 			_, err = r.db.ExecContext(ctx, updateBenchmarkQuery,
-				*task.AverageSpeed, *task.AgentID, attackMode, hashType)
+				*task.AverageSpeed, *task.AgentID, attackMode, hashType, scope.Engine, scope.Compute)
 			if err != nil {
 				// Log but don't fail task completion
 				fmt.Printf("Warning: failed to update benchmark for agent %d: %v\n", *task.AgentID, err)

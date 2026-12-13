@@ -17,6 +17,8 @@ import (
 	"github.com/ZerkerEOD/krakenhashes/backend/internal/config"
 	"github.com/ZerkerEOD/krakenhashes/backend/internal/db"
 	"github.com/ZerkerEOD/krakenhashes/backend/internal/handlers/auth/api"
+	"github.com/ZerkerEOD/krakenhashes/backend/internal/john"
+	"github.com/ZerkerEOD/krakenhashes/backend/internal/models"
 	"github.com/ZerkerEOD/krakenhashes/backend/internal/repository"
 	"github.com/ZerkerEOD/krakenhashes/backend/internal/services"
 	"github.com/ZerkerEOD/krakenhashes/backend/internal/storagepaths"
@@ -37,6 +39,87 @@ func wordlistDirForCategory(category string) string {
 	return storagepaths.WordlistsRoot()
 }
 
+// serveJohnHashlist streams a hashlist to a John-engine agent as TAG-embedded
+// input lines "<hashes.id>:<ciphertext>\n" (one per uncracked hash), where the
+// ciphertext is produced by the John converter for the hashlist's hash type
+// (hash_types.john_input_kind). It mirrors the plain hashlist download's
+// buffered, periodically-flushed streaming so John and hashcat downloads behave
+// identically on the wire except for the tag/conversion. The hashcat path is
+// untouched and byte-identical; this runs only for an explicit ?engine=john.
+//
+// The input kind is resolved and checked BEFORE any bytes are written, so an
+// unimplemented converter (the phase-4E2 kinds) fails with a clean HTTP status
+// instead of a half-streamed file.
+func serveJohnHashlist(
+	ctx context.Context,
+	w http.ResponseWriter,
+	hashRepo *repository.HashRepository,
+	hashTypeRepo *repository.HashTypeRepository,
+	hashlist *models.HashList,
+) {
+	// Resolve the hash type's John input kind. On lookup failure, fail before
+	// headers so the agent sees a real error (and retries), not a truncated file.
+	hashType, err := hashTypeRepo.GetByID(ctx, hashlist.HashTypeID)
+	if err != nil {
+		debug.Error("John hashlist %d: failed to load hash type %d: %v", hashlist.ID, hashlist.HashTypeID, err)
+		http.Error(w, "Failed to resolve hash type for John input", http.StatusInternalServerError)
+		return
+	}
+	kind := hashType.JohnInputKind
+	if !john.InputKindImplemented(kind) {
+		debug.Error("John hashlist %d: input kind %q is not implemented (phase 4E2)", hashlist.ID, kind)
+		http.Error(w, fmt.Sprintf("John input kind %q not implemented yet", kind), http.StatusNotImplemented)
+		return
+	}
+
+	debug.Info("Streaming uncracked hashes for hashlist %d to agent (john, kind=%q)", hashlist.ID, kind)
+
+	// Set response headers for streaming. The .john extension distinguishes the
+	// converted file from the plain .hash list so the agent keeps both locally.
+	filename := fmt.Sprintf("%d.john", hashlist.ID)
+	w.Header().Set("Content-Disposition", fmt.Sprintf("attachment; filename=\"%s\"", filename))
+	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+	w.Header().Set("Transfer-Encoding", "chunked")
+
+	const flushInterval = 32 * 1024 // 32KB flush interval (matches the plain path)
+	var bytesWritten int
+
+	bufWriter := bufio.NewWriterSize(w, 256*1024)
+	defer bufWriter.Flush()
+
+	hashCount := 0
+	streamErr := hashRepo.StreamUncrackedHashesForJohn(ctx, hashlist.ID, kind, func(line string) error {
+		hashCount++
+		n, err := bufWriter.WriteString(line)
+		if err != nil {
+			return fmt.Errorf("failed to write john line: %w", err)
+		}
+		bufWriter.WriteByte('\n')
+		bytesWritten += n + 1
+
+		if bytesWritten >= flushInterval {
+			if err := bufWriter.Flush(); err != nil {
+				return fmt.Errorf("failed to flush buffer: %w", err)
+			}
+			if flusher, ok := w.(http.Flusher); ok {
+				flusher.Flush()
+			}
+			bytesWritten = 0
+		}
+		return nil
+	})
+
+	// Final flush is handled by the deferred bufWriter.Flush().
+	if streamErr != nil {
+		// Headers are already sent (chunked), so this cannot become an HTTP error;
+		// log loudly. The pre-flight InputKindImplemented check means this is a DB
+		// or write error, not an unimplemented converter.
+		debug.Error("Failed to stream john hashlist %d to agent: %v", hashlist.ID, streamErr)
+	} else {
+		debug.Info("Successfully streamed %d uncracked john-converted hashes from hashlist %d to agent", hashCount, hashlist.ID)
+	}
+}
+
 // SetupFileDownloadRoutes configures routes for agent file downloads
 func SetupFileDownloadRoutes(r *mux.Router, sqlDB *sql.DB, cfg *config.Config, agentService *services.AgentService) *http.ServeMux {
 	debug.Info("Setting up file download routes for agents")
@@ -46,6 +129,7 @@ func SetupFileDownloadRoutes(r *mux.Router, sqlDB *sql.DB, cfg *config.Config, a
 	fileRepo := repository.NewFileRepository(dbWrapper, cfg.DataDir)
 	hashRepo := repository.NewHashRepository(dbWrapper)
 	hashlistRepo := repository.NewHashListRepository(dbWrapper)
+	hashTypeRepo := repository.NewHashTypeRepository(dbWrapper)
 
 	// Create file download handlers
 	fileRouter := r.PathPrefix("/api/files").Subrouter()
@@ -386,6 +470,17 @@ func SetupFileDownloadRoutes(r *mux.Router, sqlDB *sql.DB, cfg *config.Config, a
 		if err != nil {
 			debug.Error("Failed to get hashlist %d: %v", hashlistID, err)
 			http.Error(w, "Hashlist not found", http.StatusNotFound)
+			return
+		}
+
+		// John-engine variant. When the agent requests ?engine=john (its John
+		// executor needs a TAG-embedded input file), serve "<hashes.id>:<ciphertext>"
+		// lines instead of the plain hash_value list, so `john --show` later yields
+		// "<id>:<plaintext>" the backend reverse-maps to a hash_value. This diverts
+		// ONLY on an explicit engine=john; a hashcat download has no engine param
+		// (or engine=hashcat) and falls through to the byte-identical path below.
+		if r.URL.Query().Get("engine") == string(models.BinaryTypeJohn) {
+			serveJohnHashlist(ctx, w, hashRepo, hashTypeRepo, hashlist)
 			return
 		}
 

@@ -867,7 +867,7 @@ func (s *JobCleanupService) reconcileStuckJobs(ctx context.Context) {
 			// CRITICAL: Check for failed tasks before completing
 			hasFailed, failErr := s.jobTaskRepo.HasFailedTasks(ctx, job.ID)
 			if failErr != nil {
-				debug.Warning("Cleanup service: failed to check for failed tasks for job", map[string]interface{}{
+				debug.Warning("Cleanup service: failed to check for failed tasks for job %v", map[string]interface{}{
 					"job_id": job.ID,
 					"error":  failErr.Error(),
 				})
@@ -932,7 +932,7 @@ func (s *JobCleanupService) reconcileStuckJobs(ctx context.Context) {
 			if job.Status == models.JobExecutionStatusRunning {
 				err = s.jobExecutionRepo.UpdateStatus(ctx, job.ID, models.JobExecutionStatusPending)
 				if err == nil {
-					debug.Warning("Stuck job has all tasks complete but structural check failed - transitioned to pending for investigation",
+					debug.Warning("Stuck job has all tasks complete but structural check failed - transitioned to pending for investigation %v",
 						map[string]interface{}{
 							"job_id":        job.ID,
 							"name":          job.Name,

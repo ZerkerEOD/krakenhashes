@@ -250,6 +250,10 @@ Registered compute agents for distributed processing.
 | is_enabled | BOOLEAN | NOT NULL | true | Agent enabled status (added in migration 31) |
 | cloud_instance_id | UUID | FK → cloud_instances(id) ON DELETE SET NULL | | Set when this agent is a rented cloud instance |
 | retired_at | TIMESTAMP WITH TIME ZONE | | | Soft retirement. NULL for a live agent |
+| john_binary_version | VARCHAR(255) | | 'default' | Pinned John binary version for this agent (John engine) |
+| capabilities | JSONB | NOT NULL | '[]' | Engines this agent's build supports, e.g. `["hashcat","john"]` (John engine) |
+| john_version | TEXT | | | John build version the agent reported from `--list=build-info` (John engine) |
+| john_formats | JSONB | NOT NULL | '[]' | John formats the agent's build supports, from `--list=formats` (John engine) |
 
 **Indexes:**
 - idx_agents_status (status)
@@ -465,9 +469,19 @@ Stores information about supported hash types, keyed by hashcat mode ID.
 | is_enabled | BOOLEAN | NOT NULL | TRUE | Hash type enabled |
 | slow | BOOLEAN | NOT NULL | FALSE | Slow hash algorithm |
 | is_salted | BOOLEAN | NOT NULL | FALSE | Uses per-hash salts (added in migration 107) |
+| hashcat_supported | BOOLEAN | NOT NULL | TRUE | Whether hashcat can crack this type (John engine) |
+| john_format | TEXT | | | John `--format` name for this type; NULL = not John-crackable (John engine) |
+| john_opencl_format | TEXT | | | John OpenCL `--format` name; NULL (OpenCL is a later GPU phase) (John engine) |
+| john_input_kind | TEXT | NOT NULL | 'verbatim' | How the stored hash is reshaped for John (`verbatim`, `pwdump`, …) (John engine) |
+| john_min_version | TEXT | | | Minimum John build version required for this type; NULL = no floor (John engine) |
 
 **Indexes:**
 - idx_hash_types_is_salted (is_salted) - For filtering salted hash types
+
+!!! note "John-only hash types"
+    Types that only John can crack (`hashcat_supported = FALSE`) are stored with synthetic ids
+    `>= 1000000` (`models.JohnOnlyHashTypeIDBase`) so they never collide with a real hashcat mode.
+    Both-engine types keep their hashcat mode id and gain a `john_format`.
 
 ### hashlists
 
@@ -735,6 +749,8 @@ Stores predefined job configurations.
 | updated_at | TIMESTAMPTZ | | NOW() | Last update time |
 | keyspace_limit | BIGINT | | | Keyspace limit (added in migration 32) |
 | max_agents | INTEGER | | | Max agents allowed (added in migration 32) |
+| engine | binary_type | NOT NULL | 'hashcat' | Cracking engine for this preset: `hashcat` or `john` (John engine) |
+| engine_options | JSONB | NOT NULL | '{}' | Engine-specific options, e.g. `{"john_compute":"cpu"}` (John engine) |
 
 **Triggers:**
 - update_preset_jobs_updated_at: Updates updated_at on row modification
@@ -784,6 +800,8 @@ Tracks actual job runs.
 | total_keyspace | BIGINT | | | Total keyspace size |
 | processed_keyspace | BIGINT | | 0 | Processed keyspace |
 | attack_mode | INT | NOT NULL | | Attack mode |
+| engine | binary_type | NOT NULL | 'hashcat' | Cracking engine for this run: `hashcat` or `john` (John engine) |
+| engine_options | JSONB | NOT NULL | '{}' | Engine-specific options, e.g. `{"john_compute":"cpu"}` (John engine) |
 | created_at | TIMESTAMP WITH TIME ZONE | | CURRENT_TIMESTAMP | Creation time |
 | started_at | TIMESTAMP WITH TIME ZONE | | | Start time |
 | completed_at | TIMESTAMP WITH TIME ZONE | | | Completion time |

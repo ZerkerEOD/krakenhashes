@@ -100,6 +100,17 @@ func (s *JobUpdateService) HandleWordlistUpdate(ctx context.Context, wordlistID 
 			continue
 		}
 
+		// John jobs size base_keyspace as a virtual-node TOTAL (a node count),
+		// not a wordlist line count, so this hashcat-only base rewrite must never
+		// touch them — overwriting the node count with newLines would corrupt the
+		// dispatch coordinate space. GetJobsByWordlistID does not select the
+		// engine column, so read it from the full row.
+		if full, gErr := s.jobExecRepo.GetByID(ctx, job.ID); gErr == nil && full != nil &&
+			models.NormalizeEngine(full.Engine) == models.BinaryTypeJohn {
+			debug.Info("Wordlist update: job %s uses the John engine; base_keyspace is a virtual-node count, not a line count — skipping keyspace rewrite", job.ID)
+			continue
+		}
+
 		// Forward-only guard: if every word of the CURRENT base keyspace has
 		// already been dispatched (max(keyspace_end) across non-failed tasks >=
 		// base_keyspace), the job has no undispatched work left. Appending to the

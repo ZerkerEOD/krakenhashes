@@ -130,6 +130,20 @@ func (m *JobIntegrationManager) attributeStalledTask(ctx context.Context, task *
 		debug.Warning("overrun guard: load job %s for stalled-task attribution: %v", task.JobExecutionID, jeErr)
 		return
 	}
+	// F4: John reports 0% keyspace progress until a chunk finishes, so the
+	// "zero progress => wedged agent" signal the benchmark-failure charge relies
+	// on (restore_point pinned at range_start, effective_keyspace_processed 0) is
+	// ALWAYS true for a healthy, actively-hashing John chunk. Charging here
+	// blocklists an agent at full hash rate (observed: a 105M H/s agent
+	// blocklisted). That inference is only valid for hashcat's restore_point
+	// semantics. For John, skip the charge — the task was already stopped (the
+	// backstop) and the ordinary task retry budget still governs a genuinely
+	// failing task.
+	if models.NormalizeEngine(jobExec.Engine) == models.BinaryTypeJohn {
+		debug.Info("overrun guard: skipping benchmark-failure charge for John task %s (job %s) — John reports 0%% mid-chunk; zero keyspace progress is not a wedge signal for John",
+			task.ID, task.JobExecutionID)
+		return
+	}
 	hashlist, hlErr := m.wsIntegration.hashlistRepo.GetByID(ctx, jobExec.HashlistID)
 	if hlErr != nil || hashlist == nil {
 		debug.Warning("overrun guard: load hashlist %d for stalled-task attribution: %v", jobExec.HashlistID, hlErr)
@@ -140,8 +154,9 @@ func (m *JobIntegrationManager) attributeStalledTask(ctx context.Context, task *
 		entityID = task.IncrementLayerID.String()
 	}
 	msg := "no keyspace progress before chunk time limit: " + reason
+	scope := taskBenchmarkScope(ctx, m.wsIntegration.benchmarkRepo, task.ID, *task.AgentID, jobExec.Engine)
 	if attrErr := m.jobSchedulingService.AttributeBenchmarkFailure(
-		ctx, *task.AgentID, jobExec.AttackMode, hashlist.HashTypeID, entityID, msg,
+		ctx, *task.AgentID, scope, jobExec.AttackMode, hashlist.HashTypeID, entityID, msg,
 	); attrErr != nil {
 		debug.Warning("overrun guard: stalled-task attribution for task %s (agent=%d, job=%s): %v",
 			task.ID, *task.AgentID, task.JobExecutionID, attrErr)

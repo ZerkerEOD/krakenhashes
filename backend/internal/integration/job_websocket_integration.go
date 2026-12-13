@@ -741,8 +741,10 @@ func (s *JobWebSocketIntegration) SendJobAssignment(ctx context.Context, task *m
 		rulePaths = append(rulePaths, rulePath)
 	}
 
-	// Determine which binary to use: Agent → Job → Default
-	effectiveBinaryID, err := s.jobExecutionService.DetermineBinaryForTask(ctx, agent.ID, jobExecution.ID)
+	// Determine which binary to use: Agent → Job → Default, for the job's
+	// engine (empty means hashcat; DetermineBinaryForTask cross-checks it
+	// against the stored job row).
+	effectiveBinaryID, err := s.jobExecutionService.DetermineBinaryForTask(ctx, agent.ID, jobExecution.ID, jobExecution.Engine)
 	if err != nil {
 		return fmt.Errorf("failed to determine binary for task: %w", err)
 	}
@@ -822,6 +824,8 @@ func (s *JobWebSocketIntegration) SendJobAssignment(ctx context.Context, task *m
 		ClientWordlistIDs:   clientWordlistIDs,
 		ClientPotfilePath:   clientPotfilePath,
 		BaseKeyspace:        taskBaseKeyspace,
+		// Engine stamped from the job; JohnFormat left for a later phase.
+		Engine: string(models.NormalizeEngine(jobExecution.Engine)),
 	}
 
 	// Log mode 9 task assignment for debugging
@@ -1001,6 +1005,21 @@ func (s *JobWebSocketIntegration) stopReasonForTask(ctx context.Context, taskID 
 		return def
 	}
 	return reason
+}
+
+// jobEngine returns a job's cracking engine, read from job_executions.engine.
+// On ANY lookup error it returns hashcat — the engine every job used before
+// John existed — so a transient read failure can never divert a real hashcat
+// stop onto the John whole-range recovery path. A job carries engine=john only
+// when it was created on the John engine (available once a verified John binary
+// is registered), so this returns john only for those.
+func (s *JobWebSocketIntegration) jobEngine(ctx context.Context, jobExecutionID uuid.UUID) models.BinaryType {
+	var engine models.BinaryType
+	if err := s.db.QueryRowContext(ctx, `SELECT engine FROM job_executions WHERE id = $1`, jobExecutionID).Scan(&engine); err != nil {
+		debug.Warning("jobEngine: engine lookup for job %s failed, defaulting to hashcat: %v", jobExecutionID, err)
+		return models.BinaryTypeHashcat
+	}
+	return engine
 }
 
 // ClearStoppedTaskAgent finalises a task once the agent acknowledges a stop.
@@ -1233,8 +1252,10 @@ func (s *JobWebSocketIntegration) RequestAgentBenchmark(ctx context.Context, age
 		rulePaths = append(rulePaths, rulePath)
 	}
 
-	// Determine which binary to use: Agent → Job → Default
-	effectiveBinaryID, err := s.jobExecutionService.DetermineBinaryForTask(ctx, agent.ID, jobExecution.ID)
+	// Determine which binary to use: Agent → Job → Default, for the job's
+	// engine (empty means hashcat; DetermineBinaryForTask cross-checks it
+	// against the stored job row).
+	effectiveBinaryID, err := s.jobExecutionService.DetermineBinaryForTask(ctx, agent.ID, jobExecution.ID, jobExecution.Engine)
 	if err != nil {
 		return fmt.Errorf("failed to determine binary for benchmark: %w", err)
 	}
@@ -1338,6 +1359,8 @@ func (s *JobWebSocketIntegration) RequestAgentBenchmark(ctx context.Context, age
 			return ""
 		}(),
 		EnabledDevices: enabledDeviceIDs,
+		// Engine stamped from the job; JohnFormat left for a later phase.
+		Engine: string(models.NormalizeEngine(jobExecution.Engine)),
 	}
 
 	// Marshal payload
@@ -1580,7 +1603,7 @@ func (s *JobWebSocketIntegration) HandleJobProgress(ctx context.Context, agentID
 	// agent is actually running at 3.71 GH/s, so chunks under-shoot
 	// the configured target. Best-effort; failure does not break
 	// progress handling.
-	if benchErr := s.refreshBenchmarkFromObserved(ctx, agentID, task.JobExecutionID, progress); benchErr != nil {
+	if benchErr := s.refreshBenchmarkFromObserved(ctx, agentID, task.JobExecutionID, progress.TaskID, progress); benchErr != nil {
 		debug.Warning("benchmark refresh from observed speed (agent=%d, task=%s): %v", agentID, progress.TaskID, benchErr)
 	}
 
@@ -1627,6 +1650,18 @@ func (s *JobWebSocketIntegration) HandleJobProgress(ctx context.Context, agentID
 		recoverFn := scheduler.RecoverStoppedTaskByID
 		if progress.CrackedCount != 0 {
 			recoverFn = scheduler.RecoverStoppedTaskWithCracksByID
+		}
+		// A John node chunk is ATOMIC: the interleaved split (line_number %
+		// node_count) means a stopped chunk covers no contiguous prefix, so it
+		// must re-open its WHOLE [range_start, range_end) node range rather than
+		// truncate-and-preserve at a restore_point (which John never records —
+		// see IngestProgressV2). Select the whole-range recovery variant for
+		// John; hashcat keeps the byte-identical truncate path above.
+		if models.NormalizeEngine(s.jobEngine(ctx, task.JobExecutionID)) == models.BinaryTypeJohn {
+			recoverFn = scheduler.RecoverStoppedJohnTaskByID
+			if progress.CrackedCount != 0 {
+				recoverFn = scheduler.RecoverStoppedJohnTaskWithCracksByID
+			}
 		}
 		if _, rerr := recoverFn(ctx, database, progress.TaskID, s.stopReasonForTask(ctx, progress.TaskID, "agent stopped by operator")); rerr != nil {
 			if errors.Is(rerr, scheduler.ErrTaskGone) {
@@ -1963,8 +1998,9 @@ func (s *JobWebSocketIntegration) HandleJobProgress(ctx context.Context, agentID
 				if task.IncrementLayerID != nil {
 					entityID = task.IncrementLayerID.String()
 				}
+				scope := taskBenchmarkScope(ctx, s.benchmarkRepo, progress.TaskID, agentID, jobExec.Engine)
 				if attrErr := s.jobSchedulingService.AttributeBenchmarkFailure(
-					ctx, agentID, jobExec.AttackMode, hashlist.HashTypeID, entityID, progress.ErrorMessage,
+					ctx, agentID, scope, jobExec.AttackMode, hashlist.HashTypeID, entityID, progress.ErrorMessage,
 				); attrErr != nil {
 					debug.Warning("Task-failure attribution for task %s (agent=%d, job=%s): %v",
 						progress.TaskID, agentID, task.JobExecutionID, attrErr)
@@ -3387,15 +3423,22 @@ func (s *JobWebSocketIntegration) HandleBenchmarkResult(ctx context.Context, age
 		}
 	}
 
+	// The scope (engine, compute) this result is filed under comes from the
+	// benchmark_requests row stored at dispatch, never from the agent's
+	// message. See benchmarkResultScope.
+	scope := s.benchmarkResultScope(ctx, agentID, result)
+
 	if !result.Success {
 		errorMessage := formatBenchmarkErrorMessage(result.ErrorCode, result.Error)
 		debug.Log("Benchmark failed", map[string]interface{}{
 			"agent_id":   agentID,
 			"error":      result.Error,
 			"error_code": result.ErrorCode,
+			"engine":     scope.Engine,
+			"compute":    scope.Compute,
 		})
 		if err := s.jobSchedulingService.AttributeBenchmarkFailure(
-			ctx, agentID,
+			ctx, agentID, scope,
 			models.AttackMode(result.AttackMode), result.HashType,
 			result.JobExecutionID, errorMessage,
 		); err != nil {
@@ -3474,7 +3517,7 @@ func (s *JobWebSocketIntegration) HandleBenchmarkResult(ctx context.Context, age
 		Speed:      result.Speed,
 	}
 
-	err = s.benchmarkRepo.CreateOrUpdateAgentBenchmark(ctx, benchmark)
+	err = s.benchmarkRepo.CreateOrUpdateAgentBenchmark(ctx, scope, benchmark)
 	if err != nil {
 		return fmt.Errorf("failed to store benchmark result: %w", err)
 	}
@@ -3485,6 +3528,8 @@ func (s *JobWebSocketIntegration) HandleBenchmarkResult(ctx context.Context, age
 		"attack_mode": result.AttackMode,
 		"speed":       result.Speed,
 		"salt_count":  saltCount,
+		"engine":      scope.Engine,
+		"compute":     scope.Compute,
 	})
 
 	// Mirror the same measurement into the model-keyed cloud table, if this
@@ -3494,17 +3539,11 @@ func (s *JobWebSocketIntegration) HandleBenchmarkResult(ctx context.Context, age
 	// agent_benchmarks up with.
 	s.recordCloudGPUBenchmark(ctx, agentID, result.AttackMode, result.HashType, saltCount, result.Speed)
 
-	// Update benchmark_requests table to mark this benchmark as complete
-	_, err = s.db.ExecContext(ctx, `
-		UPDATE benchmark_requests
-		SET completed_at = CURRENT_TIMESTAMP,
-			success = $1,
-			error_message = $2
-		WHERE agent_id = $3
-		  AND attack_mode = $4
-		  AND hash_type = $5
-		  AND completed_at IS NULL
-	`, result.Success, result.Error, agentID, result.AttackMode, result.HashType)
+	// Update benchmark_requests table to mark this benchmark as complete. The
+	// unique key includes the scope, so this completes exactly the request
+	// benchmarkResultScope matched (and never another engine's request).
+	err = s.benchmarkRepo.CompleteBenchmarkRequests(ctx, agentID, scope,
+		result.AttackMode, result.HashType, result.Success, result.Error)
 
 	if err != nil {
 		debug.Warning("Failed to update benchmark_requests table: %v", err)
@@ -3748,12 +3787,147 @@ func (s *JobWebSocketIntegration) propagateUnitKeyspaceAccuracy(ctx context.Cont
 func (s *JobWebSocketIntegration) HandleBenchmarkFailure(
 	ctx context.Context,
 	agentID int,
+	scope models.BenchmarkScope,
 	attackMode models.AttackMode,
 	hashType int,
 	entityID string,
 	errMsg string,
 ) error {
-	return s.jobSchedulingService.AttributeBenchmarkFailure(ctx, agentID, attackMode, hashType, entityID, errMsg)
+	return s.jobSchedulingService.AttributeBenchmarkFailure(ctx, agentID, scope, attackMode, hashType, entityID, errMsg)
+}
+
+/*
+ * benchmarkResultScope returns the benchmark scope (engine, compute) a
+ * benchmark_result is filed under: speed write, request completion and failure
+ * attribution all use it.
+ *
+ * The scope comes from the benchmark_requests row DispatchBenchmarks stored
+ * before sending the request, never from the agent's message. The agent echoes
+ * only (job_execution_id, attack_mode, hash_type), so the row is found by
+ * (agent, attack_mode, hash_type, completed_at IS NULL) and, when a hashcat and
+ * a John request are both outstanding for that triple, by the echoed job id
+ * (see BenchmarkRepository.FindPendingBenchmarkRequest).
+ *
+ * Fallback, when no single pending row identifies the scope (none left, e.g.
+ * the dispatcher's tracking INSERT failed or the row was cleared, or rows of
+ * several scopes and no job match): the scope scheduler.BenchmarkScopeFor
+ * gives the job's engine, read from job_executions.engine. For a hashcat job,
+ * or a job id that is missing or unknown, that is the hashcat scope, which is
+ * exactly what every result was filed under before benchmarks became
+ * engine-aware.
+ */
+func (s *JobWebSocketIntegration) benchmarkResultScope(ctx context.Context, agentID int, result *wsservice.BenchmarkResultPayload) models.BenchmarkScope {
+	var entityID, parentID uuid.UUID
+	if id, err := uuid.Parse(result.JobExecutionID); err == nil {
+		entityID, parentID = id, id
+		if layer, lErr := s.jobIncrementLayerRepo.GetByID(ctx, id); lErr == nil && layer != nil {
+			parentID = layer.JobExecutionID
+		}
+	}
+
+	req, err := s.benchmarkRepo.FindPendingBenchmarkRequest(ctx, agentID, result.AttackMode, result.HashType, entityID, parentID)
+	if err != nil {
+		debug.Warning("benchmark result (agent %d, mode %d, type %d): pending request lookup failed: %v",
+			agentID, result.AttackMode, result.HashType, err)
+	}
+	if req != nil {
+		return req.Scope
+	}
+
+	// Only the engine column is read: the full-row GetByID scan is not needed
+	// and would turn an unrelated scan problem into a wrong engine.
+	engine := models.BinaryTypeHashcat
+	if parentID != uuid.Nil {
+		var jobEngine models.BinaryType
+		if jErr := s.db.QueryRowContext(ctx,
+			`SELECT engine FROM job_executions WHERE id = $1`, parentID).Scan(&jobEngine); jErr == nil {
+			engine = models.NormalizeEngine(jobEngine)
+		} else if jErr != sql.ErrNoRows {
+			debug.Warning("benchmark result (agent %d): load engine of job %s: %v", agentID, parentID, jErr)
+		}
+	}
+	scope := scheduler.BenchmarkScopeFor(scheduler.AgentInfo{ID: agentID}, scheduler.UnitInfo{ParentJobID: parentID, Engine: engine})
+	if !scope.IsHashcat() {
+		debug.Warning("benchmark result (agent %d, job %s, mode %d, type %d): no single pending request identifies the scope; using %s/%s from the job's engine",
+			agentID, result.JobExecutionID, result.AttackMode, result.HashType, scope.Engine, scope.Compute)
+	}
+	return scope
+}
+
+/*
+ * taskBenchmarkScope returns the benchmark scope a task ran under: its job's
+ * engine and the compute it was dispatched with (job_tasks.compute). Used by
+ * task-failure attribution so a failed John task never blocklists the agent's
+ * hashcat scope or vice versa.
+ *
+ * If the lookup fails, falls back to scheduler.BenchmarkScopeFor for the
+ * job's engine, which for a hashcat job is the hashcat scope (the only scope
+ * that existed before).
+ */
+func taskBenchmarkScope(ctx context.Context, repo *repository.BenchmarkRepository, taskID uuid.UUID, agentID int, jobEngine models.BinaryType) models.BenchmarkScope {
+	scope, err := repo.GetTaskBenchmarkScope(ctx, taskID)
+	if err == nil {
+		return scope
+	}
+	fallback := scheduler.BenchmarkScopeFor(scheduler.AgentInfo{ID: agentID}, scheduler.UnitInfo{Engine: models.NormalizeEngine(jobEngine)})
+	debug.Warning("task %s: benchmark scope lookup failed (%v); using %s/%s from the job's engine",
+		taskID, err, fallback.Engine, fallback.Compute)
+	return fallback
+}
+
+// translateJohnCrackTags rewrites each John crack entry's Hash field from the
+// TAG (hashes.id, a UUID, embedded as the login field of the John input file)
+// to the matching hash_value, returning a new slice. After this, a John crack
+// batch is indistinguishable from a hashcat one to the rest of
+// processCrackedHashes, so the exact-match lookup and update path are shared.
+//
+// Entries whose tag is not a valid UUID, or whose id has no matching hash row,
+// are dropped (and logged) rather than mis-matched — a tag that doesn't resolve
+// must never silently mark the wrong hash cracked.
+func (s *JobWebSocketIntegration) translateJohnCrackTags(ctx context.Context, cracks []models.CrackedHash) ([]models.CrackedHash, error) {
+	if len(cracks) == 0 {
+		return cracks, nil
+	}
+
+	// Collect the unique, parseable tag ids for one bulk reverse lookup.
+	ids := make([]uuid.UUID, 0, len(cracks))
+	seen := make(map[uuid.UUID]struct{}, len(cracks))
+	for _, c := range cracks {
+		id, perr := uuid.Parse(strings.TrimSpace(c.Hash))
+		if perr != nil {
+			debug.Warning("John crack tag %q is not a valid hash id; skipping", c.Hash)
+			continue
+		}
+		if _, dup := seen[id]; dup {
+			continue
+		}
+		seen[id] = struct{}{}
+		ids = append(ids, id)
+	}
+	if len(ids) == 0 {
+		return nil, nil
+	}
+
+	idToValue, err := s.hashRepo.GetHashValuesByIDs(ctx, ids)
+	if err != nil {
+		return nil, err
+	}
+
+	out := make([]models.CrackedHash, 0, len(cracks))
+	for _, c := range cracks {
+		id, perr := uuid.Parse(strings.TrimSpace(c.Hash))
+		if perr != nil {
+			continue
+		}
+		value, ok := idToValue[id]
+		if !ok {
+			debug.Warning("John crack tag %s has no matching hash row; skipping", id)
+			continue
+		}
+		c.Hash = value // keep Plain/CrackPos; only the hash field was a tag
+		out = append(out, c)
+	}
+	return out, nil
 }
 
 // processCrackedHashes processes cracked hashes from a job progress update
@@ -3768,6 +3942,23 @@ func (s *JobWebSocketIntegration) processCrackedHashes(ctx context.Context, task
 	jobExecution, err := s.jobExecutionService.GetJobExecutionByID(ctx, task.JobExecutionID)
 	if err != nil {
 		return fmt.Errorf("failed to get job execution: %w", err)
+	}
+
+	// John-engine crack attribution. For a John task the incoming crack "hash"
+	// field is the TAG embedded in the John input file (hashes.id), NOT a
+	// hash_value — John's --show echoes the input file's first (login) field.
+	// Reverse-map TAG->hash_value here, BEFORE the exact-match bulk lookup below,
+	// so every downstream path (GetByHashValues, the hashMap keyed on hash_value,
+	// the per-entry loop) is identical for John and hashcat. Gated strictly on
+	// the job's engine: a hashcat task's entries are already hash_values and pass
+	// through untouched (byte-identical). The LM special-case (HashType == 3000)
+	// is left alone and stays hashcat-only: John-only hash types are >= 1,000,000
+	// and are never LM.
+	if models.NormalizeEngine(jobExecution.Engine) == models.BinaryTypeJohn {
+		crackedHashes, err = s.translateJohnCrackTags(ctx, crackedHashes)
+		if err != nil {
+			return fmt.Errorf("failed to map john crack tags to hash values: %w", err)
+		}
 	}
 
 	var crackedCount int
@@ -5351,10 +5542,16 @@ func (s *JobWebSocketIntegration) cleanupStaleRetransmitCollection() {
 // salt_count semantics match the dispatcher / readAgentSpeeds:
 //   - salted hash type: salt_count = hashlist.total_hashes
 //   - non-salted: salt_count = NULL
+//
+// Scope: only the benchmark row of the task's own scope is read and written —
+// the job's engine (job_executions.engine) and the compute the task was
+// dispatched with (job_tasks.compute) — so a John task's hash rate never
+// drifts a hashcat speed or vice versa.
 func (s *JobWebSocketIntegration) refreshBenchmarkFromObserved(
 	ctx context.Context,
 	agentID int,
 	jobExecutionID uuid.UUID,
+	taskID uuid.UUID,
 	progress *models.JobProgress,
 ) error {
 	if progress.HashRate <= 0 {
@@ -5366,21 +5563,25 @@ func (s *JobWebSocketIntegration) refreshBenchmarkFromObserved(
 	}
 
 	// One query for everything the EWMA needs: attack_mode, hash_type,
-	// is_salted, total_hashes.
+	// is_salted, total_hashes, and the task's benchmark scope.
 	var attackMode int
 	var hashType int
 	var isSalted bool
 	var totalHashes int
+	var scope models.BenchmarkScope
 	err := s.db.QueryRowContext(ctx, `
-		SELECT je.attack_mode, h.hash_type_id, ht.is_salted, h.total_hashes
+		SELECT je.attack_mode, h.hash_type_id, ht.is_salted, h.total_hashes,
+		       je.engine, jt.compute
 		FROM job_executions je
 		JOIN hashlists h ON h.id = je.hashlist_id
 		JOIN hash_types ht ON ht.id = h.hash_type_id
-		WHERE je.id = $1
-	`, jobExecutionID).Scan(&attackMode, &hashType, &isSalted, &totalHashes)
+		JOIN job_tasks jt ON jt.job_execution_id = je.id
+		WHERE je.id = $1 AND jt.id = $2
+	`, jobExecutionID, taskID).Scan(&attackMode, &hashType, &isSalted, &totalHashes, &scope.Engine, &scope.Compute)
 	if err != nil {
 		return fmt.Errorf("lookup job for benchmark refresh: %w", err)
 	}
+	scope = scope.Normalize()
 
 	var saltCount sql.NullInt32
 	if isSalted && totalHashes > 0 {
@@ -5394,9 +5595,10 @@ func (s *JobWebSocketIntegration) refreshBenchmarkFromObserved(
 		SELECT speed FROM agent_benchmarks
 		WHERE agent_id = $1 AND attack_mode = $2 AND hash_type = $3
 		  AND salt_count IS NOT DISTINCT FROM $4
+		  AND engine = $5 AND compute = $6
 		ORDER BY updated_at DESC
 		LIMIT 1
-	`, agentID, attackMode, hashType, saltCount).Scan(&oldSpeed)
+	`, agentID, attackMode, hashType, saltCount, scope.Engine, scope.Compute).Scan(&oldSpeed)
 	if err != nil && err != sql.ErrNoRows {
 		return fmt.Errorf("lookup existing benchmark: %w", err)
 	}
@@ -5443,11 +5645,11 @@ func (s *JobWebSocketIntegration) refreshBenchmarkFromObserved(
 		sc := int(saltCount.Int32)
 		benchmark.SaltCount = &sc
 	}
-	if err := s.benchmarkRepo.CreateOrUpdateAgentBenchmark(ctx, benchmark); err != nil {
+	if err := s.benchmarkRepo.CreateOrUpdateAgentBenchmark(ctx, scope, benchmark); err != nil {
 		return fmt.Errorf("upsert benchmark: %w", err)
 	}
-	debug.Debug("benchmark refresh: agent=%d mode=%d hash=%d salt=%v old=%d observed=%d new=%d",
-		agentID, attackMode, hashType, saltCount, oldSpeed.Int64, progress.HashRate, newSpeed)
+	debug.Debug("benchmark refresh: agent=%d mode=%d hash=%d salt=%v scope=%s/%s old=%d observed=%d new=%d",
+		agentID, attackMode, hashType, saltCount, scope.Engine, scope.Compute, oldSpeed.Int64, progress.HashRate, newSpeed)
 	return nil
 }
 

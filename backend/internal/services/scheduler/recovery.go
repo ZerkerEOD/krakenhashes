@@ -145,7 +145,45 @@ func RecoverStoppedTaskWithCracksByID(ctx context.Context, database *db.DB, task
 	return recoverTaskByID(ctx, database, taskID, reason, PolicyCancelOnNoProgress)
 }
 
+// RecoverStoppedJohnTaskByID is RecoverStoppedTaskByID for an ATOMIC John node
+// chunk. John splits work by interleaving (line_number % node_count), so a
+// stopped chunk covers NO contiguous keyspace prefix and its restore_point —
+// derived by the agent from John's status-line percent — is meaningless as a
+// resume coordinate: truncate-and-preserving at it would silently skip the
+// un-run interleaved lines inside the range. This variant therefore forces the
+// WHOLE [range_start, range_end) node interval to re-open as one unit (the
+// benign-stop discard policy), never a mid-range truncate. Hashcat keeps the
+// byte-identical RecoverStoppedTaskByID path.
+func RecoverStoppedJohnTaskByID(ctx context.Context, database *db.DB, taskID uuid.UUID, reason string) (RecoverResult, error) {
+	return recoverTaskByIDWholeRange(ctx, database, taskID, reason, PolicyDiscardOnNoProgress)
+}
+
+// RecoverStoppedJohnTaskWithCracksByID is RecoverStoppedJohnTaskByID for a
+// John chunk whose final message carried cracks: same whole-range reopen, but
+// the task row survives as 'cancelled' so its crack attribution is preserved.
+// See PolicyCancelOnNoProgress and RecoverStoppedTaskWithCracksByID.
+func RecoverStoppedJohnTaskWithCracksByID(ctx context.Context, database *db.DB, taskID uuid.UUID, reason string) (RecoverResult, error) {
+	return recoverTaskByIDWholeRange(ctx, database, taskID, reason, PolicyCancelOnNoProgress)
+}
+
 func recoverTaskByID(ctx context.Context, database *db.DB, taskID uuid.UUID, reason string, policy RecoverPolicy) (RecoverResult, error) {
+	return recoverTaskByIDImpl(ctx, database, taskID, reason, policy, false)
+}
+
+// recoverTaskByIDWholeRange is recoverTaskByID for an atomic chunk (John): it
+// discards any restore_point so recovery can only reopen the ENTIRE dispatched
+// range, never truncate-and-preserve at a mid-chunk point. See
+// RecoverStoppedJohnTaskByID for why John requires this.
+func recoverTaskByIDWholeRange(ctx context.Context, database *db.DB, taskID uuid.UUID, reason string, policy RecoverPolicy) (RecoverResult, error) {
+	return recoverTaskByIDImpl(ctx, database, taskID, reason, policy, true)
+}
+
+// recoverTaskByIDImpl is the shared recovery body. wholeRange is the ONLY
+// John-specific input: when true it invalidates restore_point just before
+// applyRecovery runs, so the truncate branch cannot fire and the whole range
+// re-opens. applyRecovery itself is unchanged and byte-identical for hashcat
+// (wholeRange == false leaves restore_point exactly as the DB returned it).
+func recoverTaskByIDImpl(ctx context.Context, database *db.DB, taskID uuid.UUID, reason string, policy RecoverPolicy, wholeRange bool) (RecoverResult, error) {
 	var (
 		schedulingUnitID uuid.NullUUID
 		rangeStart       sql.NullInt64
@@ -190,6 +228,16 @@ func recoverTaskByID(ctx context.Context, database *db.DB, taskID uuid.UUID, rea
 	if !rangeStart.Valid || !rangeEnd.Valid {
 		err := failTaskAndInterval(ctx, database, taskID, intervalID, reason, policy)
 		return RecoverResult{Handled: true, Truncated: false}, err
+	}
+
+	// Atomic chunk (John): the interleaved node split means restore_point is not
+	// a contiguous resume coordinate, so drop it here. applyRecovery's truncate
+	// branch is guarded on `restorePoint.Valid`, so an invalid restore_point
+	// routes recovery to the no-progress branch, which re-opens the whole
+	// [range_start, range_end) range under the caller's benign policy. This is
+	// the single John-aware line; applyRecovery below is untouched.
+	if wholeRange {
+		restorePoint = sql.NullInt64{}
 	}
 
 	truncated, completed, discarded, err := applyRecovery(ctx, database, taskID, intervalID,

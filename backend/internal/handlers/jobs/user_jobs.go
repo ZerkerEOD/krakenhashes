@@ -1007,6 +1007,8 @@ func (h *UserJobsHandler) CreateJobFromHashlist(w http.ResponseWriter, r *http.R
 					PresetJobID: presetJobID.String(),
 					Name:        presetJob.Name,
 					Error:       err.Error(),
+					// An engine the hash type does not support is a bad request.
+					ClientError: errors.Is(err, models.ErrInvalidInput),
 				})
 				continue
 			}
@@ -1105,6 +1107,8 @@ func (h *UserJobsHandler) CreateJobFromHashlist(w http.ResponseWriter, r *http.R
 						PresetJobID: step.PresetJobID.String(),
 						Name:        presetJob.Name,
 						Error:       err.Error(),
+						// An engine the hash type does not support is a bad request.
+						ClientError: errors.Is(err, models.ErrInvalidInput),
 					})
 					continue
 				}
@@ -1179,6 +1183,10 @@ func (h *UserJobsHandler) CreateJobFromHashlist(w http.ResponseWriter, r *http.R
 				// container. Independent of the burst flag: a job may burst to
 				// SOC 2 capacity while never touching someone else's machine.
 				CloudAllowCommunityHosts bool `json:"cloud_allow_community_hosts"`
+				// Engine selects the cracking engine (hashcat or john); omitted
+				// means hashcat. EngineOptions must be empty for hashcat.
+				Engine        models.BinaryType    `json:"engine"`
+				EngineOptions models.EngineOptions `json:"engine_options"`
 			} `json:"custom_job"`
 		}
 		if err := json.Unmarshal(rawReq, &req); err != nil {
@@ -1228,12 +1236,29 @@ func (h *UserJobsHandler) CreateJobFromHashlist(w http.ResponseWriter, r *http.R
 			}
 		}
 
-		// Validate additional args if provided
+		// Validate additional args if provided, against the job's engine so a
+		// John job's args are checked with the John blocklist (hashcat is the
+		// default and its validation is unchanged).
 		if req.CustomJob.AdditionalArgs != nil && *req.CustomJob.AdditionalArgs != "" {
-			if err := services.ValidateAdditionalArgs(*req.CustomJob.AdditionalArgs); err != nil {
+			if err := services.ValidateAdditionalArgsForEngine(*req.CustomJob.AdditionalArgs, req.CustomJob.Engine); err != nil {
 				http.Error(w, fmt.Sprintf("Invalid additional arguments: %v", err), http.StatusBadRequest)
 				return
 			}
+		}
+
+		// Reject attack modes the selected engine can't run. The John executor
+		// handles only wordlist (0) and mask (3); combinator/hybrid/association
+		// are hashcat-only. No-op for hashcat, so this path is unchanged for it.
+		if err := services.ValidateEngineAttackMode(req.CustomJob.Engine, models.AttackMode(req.CustomJob.AttackMode)); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+
+		// Reject John + mask increment. John mask increment is unsupported this
+		// release; no-op for hashcat, so this path is unchanged for it.
+		if err := services.ValidateEngineIncrement(req.CustomJob.Engine, req.CustomJob.IncrementMode); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
 		}
 
 		// Debug logging for increment mode
@@ -1332,6 +1357,8 @@ func (h *UserJobsHandler) CreateJobFromHashlist(w http.ResponseWriter, r *http.R
 			CloudBurstEnabled:         req.CustomJob.CloudBurstEnabled,
 			CloudMaxInstances:         req.CustomJob.CloudMaxInstances,
 			CloudAllowCommunityHosts:  req.CustomJob.CloudAllowCommunityHosts,
+			Engine:                    models.NormalizeEngine(req.CustomJob.Engine),
+			EngineOptions:             req.CustomJob.EngineOptions,
 		}
 
 		// Add association wordlist ID for mode 9
@@ -1407,7 +1434,8 @@ func (h *UserJobsHandler) CreateJobFromHashlist(w http.ResponseWriter, r *http.R
 		preparingJob, err := h.jobExecutionService.CreatePreparingJob(ctx, config, hashlistID, &userID, jobName)
 		if err != nil {
 			debug.Error("Failed to create preparing job: %v", err)
-			writeJobCreationFailure(w, []jobCreationFailure{{Error: err.Error()}}, err)
+			// An invalid engine selection is a bad request (400), not a server fault.
+			writeJobCreationFailure(w, []jobCreationFailure{{Error: err.Error(), ClientError: errors.Is(err, models.ErrInvalidInput)}}, err)
 			return
 		}
 
@@ -2493,6 +2521,11 @@ func (h *UserJobsHandler) GetAvailablePresetJobs(w http.ResponseWriter, r *http.
 			"keyspace":             job.Keyspace,
 			"effective_keyspace":   job.EffectiveKeyspace,
 			"is_accurate_keyspace": job.IsAccurateKeyspace,
+			// Engine so the create-job UI can badge a John preset distinctly from a
+			// hashcat one (the preset-list looked identical before). Empty/"hashcat"
+			// for every pre-John preset.
+			"engine":         job.Engine,
+			"engine_options": job.EngineOptions,
 		})
 	}
 
@@ -2522,6 +2555,10 @@ func (h *UserJobsHandler) GetAvailablePresetJobs(w http.ResponseWriter, r *http.
 			if err == nil && presetJob != nil {
 				stepData["preset_job_name"] = presetJob.Name
 				stepData["allow_high_priority_override"] = presetJob.AllowHighPriorityOverride
+				// Engine so the workflows tab can badge a John step (mirrors the
+				// per-step engine badge in the workflow editor). Empty/"hashcat"
+				// for every pre-John step.
+				stepData["preset_job_engine"] = presetJob.Engine
 				// Check if this preset job has high priority override
 				if presetJob.AllowHighPriorityOverride {
 					hasHighPriorityOverride = true
@@ -2628,6 +2665,9 @@ func formatRules(rules []*models.Rule) []map[string]interface{} {
 			"id":         r.ID,
 			"name":       r.Name,
 			"rule_count": r.RuleCount,
+			// rule_type lets the create form filter rules by the selected engine
+			// (mirrors formatBinaries' "type"). Populated by ruleStore.ListRules.
+			"rule_type": r.RuleType,
 		})
 	}
 	return result

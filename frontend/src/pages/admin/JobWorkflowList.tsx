@@ -10,6 +10,15 @@ import { listJobWorkflows, deleteJobWorkflow } from '../../services/api';
 import { JobWorkflow, isLoopbackEligible } from '../../types/adminJobs';
 import { DataTable, EntityLink, PageHeader, useConfirm, useToast } from '../../components/ui';
 import { ROUTES } from '../../constants/routes';
+import { useEngines } from '../../hooks/useEngines';
+
+// The distinct non-hashcat engines used by a workflow's steps. Reads the
+// list-endpoint's step_engines aggregate (the list only aggregates steps, it does
+// not load them), falling back to any loaded steps if present.
+const nonHashcatEngines = (workflow: JobWorkflow): string[] => {
+  const engines = workflow.step_engines ?? (workflow.steps || []).map(step => step.preset_job_engine ?? '');
+  return Array.from(new Set(engines.filter((e): e is string => !!e && e !== 'hashcat')));
+};
 
 // Number of steps that actually loop back when the workflow-level master toggle is off:
 // the step must be flagged AND its attack must have a separable mutation (GH #64/#78).
@@ -20,6 +29,9 @@ const countLoopbackSteps = (workflow: JobWorkflow): number =>
 
 const JobWorkflowListPage: React.FC = () => {
   const { t } = useTranslation('admin');
+  // The engine column is added only while the John gate is on; with it off the
+  // table is identical to pre-John (no engine column).
+  const { johnEnabled } = useEngines();
 
   const toast = useToast();
   const confirm = useConfirm();
@@ -121,6 +133,33 @@ const JobWorkflowListPage: React.FC = () => {
         return <Typography variant="body2" color="text.secondary">—</Typography>;
       },
     },
+    ...(johnEnabled
+      ? [{
+          field: 'engine',
+          headerName: t('workflows.columns.engine') as string,
+          width: 130,
+          sortable: false,
+          renderCell: (p) => {
+            const engines = nonHashcatEngines(p.row);
+            if (engines.length === 0) {
+              return <Typography variant="body2" color="text.secondary">—</Typography>;
+            }
+            return (
+              <Box sx={{ display: 'flex', gap: 0.5, flexWrap: 'wrap' }}>
+                {engines.map((e) => (
+                  <Chip
+                    key={e}
+                    label={e === 'john' ? 'John' : e}
+                    size="small"
+                    color="info"
+                    variant="outlined"
+                  />
+                ))}
+              </Box>
+            );
+          },
+        } as GridColDef<JobWorkflow>]
+      : []),
     {
       field: 'created_at',
       headerName: t('workflows.columns.created') as string,

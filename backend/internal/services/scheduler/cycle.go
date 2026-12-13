@@ -318,12 +318,123 @@ func withCloudIsolation(
 	}
 }
 
+/*
+ * withEngineCompat enforces the per-agent ENGINE capability gate on top of the
+ * binary-version compatibility predicate.
+ *
+ * Binary-version compat (CompatCache / the inline fallback) only proves that an
+ * agent's version PATTERN for a unit's engine matches the unit's pattern. It
+ * cannot prove the agent actually HAS that engine: migration 20261117120300
+ * backfilled every agent's john_binary_version to 'default', so version compat
+ * alone would treat every agent as John-capable and hand a hashcat-only agent a
+ * John task. This decorator closes that hole: a unit whose engine is not hashcat
+ * runs on an agent ONLY if that agent has explicitly advertised the engine in
+ * agents.capabilities (agentEngines[agentID][engine] == true).
+ *
+ * Fails CLOSED. An agent absent from the map, with nil capabilities, or whose
+ * capability set lacks the unit's engine is refused that unit. Absent/empty
+ * capabilities therefore mean hashcat-only, which is the column default, so a
+ * fresh or never-reported agent can run hashcat work and nothing else.
+ *
+ * Hashcat is NEVER gated here — a hashcat unit delegates straight to base
+ * regardless of what the agent advertised, preserving existing behavior exactly
+ * for the only engine in production today.
+ *
+ * Layered OUTSIDE CompatCache for the same reason as withCloudIsolation: the
+ * cache's invalidation is unreliable (OnUnitChanged has no production callers,
+ * OnAgentChanged only fires on connect/disconnect, WarmAll re-warms every ~30s),
+ * so a cached binary-version `true` could outlive a change for many cycles. A
+ * capability gate wrapped around the cache reads a fresh per-cycle snapshot and
+ * leaves nothing stale to invalidate.
+ *
+ * Fast no-op: when NO unit this cycle uses a non-hashcat engine, the gate can
+ * never deny anything, so base is returned unchanged and the per-call lookups
+ * are skipped entirely. This keeps the all-hashcat production path free of
+ * overhead while John remains inert.
+ */
+func withEngineCompat(
+	base func(unitID uuid.UUID, agentID int) bool,
+	unitEngines map[uuid.UUID]models.BinaryType,
+	agentEngines map[int]map[models.BinaryType]bool,
+) func(unitID uuid.UUID, agentID int) bool {
+	anyNonHashcat := false
+	for _, e := range unitEngines {
+		if models.NormalizeEngine(e) != models.BinaryTypeHashcat {
+			anyNonHashcat = true
+			break
+		}
+	}
+	if !anyNonHashcat {
+		return base
+	}
+	return func(unitID uuid.UUID, agentID int) bool {
+		engine := models.NormalizeEngine(unitEngines[unitID])
+		if engine != models.BinaryTypeHashcat {
+			if caps := agentEngines[agentID]; caps == nil || !caps[engine] {
+				return false // fail closed: engine not advertised
+			}
+		}
+		return base(unitID, agentID)
+	}
+}
+
+/*
+ * loadAgentEngineCaps reads every enabled, non-retired agent's advertised engine
+ * capability set from agents.capabilities, keyed by agent id. The inner map
+ * records each advertised engine as models.BinaryType → true.
+ *
+ * It MUST cover all enabled agents, not just idle ones: preemption asks the
+ * composed predicate about the agent holding a VICTIM task (by definition busy),
+ * and that query must be answerable or a John unit could preempt a hashcat-only
+ * agent it can never actually run on.
+ *
+ * NULL/empty capabilities are tolerated and simply yield no engines for that
+ * agent, which the gate reads as hashcat-only. Hashcat is recorded if present
+ * but never consulted (the gate never checks it), so recording it is harmless.
+ */
+func (c *Cycle) loadAgentEngineCaps(ctx context.Context) (map[int]map[models.BinaryType]bool, error) {
+	out := make(map[int]map[models.BinaryType]bool)
+	rows, err := c.db.QueryContext(ctx, `
+		SELECT id, COALESCE(capabilities, '[]'::jsonb)
+		FROM agents
+		WHERE is_enabled = true AND retired_at IS NULL`)
+	if err != nil {
+		return nil, fmt.Errorf("load agent engine capabilities: %w", err)
+	}
+	defer rows.Close()
+
+	for rows.Next() {
+		var agentID int
+		var capsJSON []byte
+		if err := rows.Scan(&agentID, &capsJSON); err != nil {
+			return nil, fmt.Errorf("scan agent engine capabilities: %w", err)
+		}
+		var caps []string
+		if len(capsJSON) > 0 {
+			if err := json.Unmarshal(capsJSON, &caps); err != nil {
+				return nil, fmt.Errorf("unmarshal capabilities for agent %d: %w", agentID, err)
+			}
+		}
+		set := make(map[models.BinaryType]bool, len(caps))
+		for _, e := range caps {
+			if e != "" {
+				set[models.BinaryType(e)] = true
+			}
+		}
+		out[agentID] = set
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate agent engine capabilities: %w", err)
+	}
+	return out, nil
+}
+
 // recordIdleReasons captures, for each idle-eligible agent that did NOT get a
 // task or benchmark this cycle, the reason it's sitting idle — so the agent page
 // can explain it. Agents that DID get work have their stale reasons cleared.
 // Recording is deduped/buffered by the recorder, so calling this every cycle is
 // cheap. compatFn is the same binary-compatibility check the allocator used.
-func (c *Cycle) recordIdleReasons(agentInfos []AgentInfo, unitInfos []UnitInfo, allocations []Allocation, benchGaps []BenchmarkGap, compatFn CompatibilityFn) {
+func (c *Cycle) recordIdleReasons(agentInfos []AgentInfo, unitInfos []UnitInfo, allocations []Allocation, benchGaps []BenchmarkGap, compatFn CompatibilityFn, unitJohn map[uuid.UUID]johnUnitMeta, agentJohn map[int]agentJohnCaps) {
 	if c.diag == nil {
 		return
 	}
@@ -354,6 +465,14 @@ func (c *Cycle) recordIdleReasons(agentInfos []AgentInfo, unitInfos []UnitInfo, 
 			}
 		}
 		if !compatibleAny {
+			// Prefer a specific John format/version explanation when that is why
+			// the agent has no compatible unit — the generic binary-version
+			// message is actively misleading for a John capability miss.
+			if jdetail, isJohn := johnDenialDetail(unitInfos, unitJohn, agentJohn, ag.ID); isJohn {
+				c.diag.Record(models.DiagScopeAgent, sid, models.DiagReasonNoCompatibleJob,
+					models.DiagSeverityWarning, fmt.Sprintf("agent %d: %s", ag.ID, jdetail))
+				continue
+			}
 			bin := ag.BinaryVersion
 			if bin == "" {
 				bin = "default"
@@ -527,19 +646,31 @@ func (c *Cycle) RunOnce(ctx context.Context) (res CycleResult, retErr error) {
 	if c.compatCache != nil {
 		compatFn = c.compatCache.CompatFn(ctx)
 	} else {
+		// Engine-aware like CompatCache: the agent pattern compared is
+		// the one for the unit's engine (binary_version for hashcat,
+		// john_binary_version for John). For a hashcat unit this is the
+		// original comparison unchanged.
 		compatFn = func(unitID uuid.UUID, agentID int) bool {
-			var unitVer, agentVer string
+			var unitVer string
+			var unitEngine models.BinaryType
 			for _, u := range unitInfos {
 				if u.ID == unitID {
 					unitVer = u.BinaryVersion
+					unitEngine = u.Engine
 					break
 				}
 			}
+			var agentHashcatVer, agentJohnVer string
 			for _, a := range agentInfos {
 				if a.ID == agentID {
-					agentVer = a.BinaryVersion
+					agentHashcatVer = a.BinaryVersion
+					agentJohnVer = a.JohnBinaryVersion
 					break
 				}
+			}
+			agentVer, ok := AgentPatternForEngine(agentHashcatVer, agentJohnVer, unitEngine)
+			if !ok {
+				return false
 			}
 			if unitVer == "" {
 				return true
@@ -547,6 +678,78 @@ func (c *Cycle) RunOnce(ctx context.Context) (res CycleResult, retErr error) {
 			return version.IsCompatibleStr(agentVer, unitVer)
 		}
 	}
+
+	// Engine capability gate (see withEngineCompat): stop a unit whose engine an
+	// agent has not advertised in agents.capabilities from being handed to that
+	// agent. Hashcat is never gated; a non-hashcat (John) unit runs only on an
+	// agent that advertised the engine, else it fails closed. Composed outside
+	// CompatCache for the same staleness reason as cloud isolation below.
+	//
+	// Only a non-hashcat unit can make this gate deny anything, so the per-cycle
+	// capability snapshot is loaded ONLY when one is present — the all-hashcat
+	// production path runs no extra query and the gate collapses to base.
+	unitEngines := make(map[uuid.UUID]models.BinaryType, len(unitInfos))
+	anyNonHashcatUnit := false
+	johnUnitIDs := make([]uuid.UUID, 0)
+	for _, u := range unitInfos {
+		unitEngines[u.ID] = u.Engine
+		if models.NormalizeEngine(u.Engine) != models.BinaryTypeHashcat {
+			anyNonHashcatUnit = true
+		}
+		if models.NormalizeEngine(u.Engine) == models.BinaryTypeJohn {
+			johnUnitIDs = append(johnUnitIDs, u.ID)
+		}
+	}
+	agentEngines := map[int]map[models.BinaryType]bool{}
+	if anyNonHashcatUnit {
+		caps, capErr := c.loadAgentEngineCaps(ctx)
+		if capErr != nil {
+			// Fail closed for non-hashcat engines WITHOUT starving hashcat: an
+			// empty map makes the gate deny every John unit this cycle (no agent
+			// shows the engine) while hashcat — never gated — dispatches as usual.
+			// Logged rather than propagated so a hiccup in this John-only query
+			// cannot skip an all-hashcat cycle; the next cycle retries the load.
+			debug.Error("cycle: load agent engine capabilities: %v (failing non-hashcat units closed this cycle)", capErr)
+		} else {
+			agentEngines = caps
+		}
+	}
+	compatFn = withEngineCompat(compatFn, unitEngines, agentEngines)
+
+	// John FORMAT + minimum-VERSION gate (see withJohnCapabilityCompat): once the
+	// engine gate above has confirmed an agent even HAS John, this second layer
+	// stops a John unit from landing on a John build that cannot run its hash
+	// type's format, or whose version is below the format's floor.
+	//
+	// It FAILS OPEN on every missing/empty datum (see evalJohnGate): the backend
+	// is upgraded before agents, so an agent that has not yet reported its
+	// formats/version MUST keep receiving John work exactly as before. Unlike the
+	// engine gate, a failed LOAD here therefore disables the gate (allows all)
+	// rather than denying — a transient query error must never start withholding
+	// John work from a working deployment.
+	//
+	// Loaded and composed as a real gate ONLY when some John unit this cycle has
+	// a gating hash-type format; otherwise unitJohn is empty and the layer
+	// collapses to base, so the all-hashcat path pays nothing.
+	var unitJohn map[uuid.UUID]johnUnitMeta
+	agentJohn := map[int]agentJohnCaps{}
+	if len(johnUnitIDs) > 0 {
+		meta, metaErr := c.loadUnitJohnMeta(ctx, johnUnitIDs)
+		if metaErr != nil {
+			debug.Error("cycle: load unit john metadata: %v (John format/version gate disabled this cycle)", metaErr)
+		} else {
+			unitJohn = meta
+		}
+		if len(unitJohn) > 0 {
+			caps, capErr := c.loadAgentJohnCaps(ctx)
+			if capErr != nil {
+				debug.Error("cycle: load agent john capabilities: %v (John format/version gate allows all this cycle)", capErr)
+			} else {
+				agentJohn = caps
+			}
+		}
+	}
+	compatFn = withJohnCapabilityCompat(compatFn, unitJohn, agentJohn)
 
 	// Cloud dispatch isolation.
 	//
@@ -590,7 +793,7 @@ func (c *Cycle) RunOnce(ctx context.Context) (res CycleResult, retErr error) {
 	if len(allocations) == 0 {
 		// Every idle-eligible agent is unallocated this cycle — record why
 		// (no compatible job, no schedulable work) for the agent page.
-		c.recordIdleReasons(agentInfos, unitInfos, allocations, nil, compatFn)
+		c.recordIdleReasons(agentInfos, unitInfos, allocations, nil, compatFn, unitJohn, agentJohn)
 		// Same reasoning as the no-idle-agents return above: a starving
 		// high-priority unit that the allocator couldn't place still
 		// deserves a preemption attempt before we give up on the cycle.
@@ -608,6 +811,20 @@ func (c *Cycle) RunOnce(ctx context.Context) (res CycleResult, retErr error) {
 	//   - the agent has no cached speed for the unit's (attack_mode, hash_type,
 	//     salt_count) combo — the dispatcher needs a speed to size the chunk.
 	// Otherwise the pair is ready to dispatch a real chunk now.
+	//
+	// Every benchmark lookup below, the chunk-sizing speed read and the task's
+	// job_tasks.compute use the pair's benchmark scope from BenchmarkScopeFor,
+	// so a hashcat speed never satisfies a John unit or vice versa.
+	unitInfoByID := make(map[uuid.UUID]UnitInfo, len(unitInfos))
+	for _, ui := range unitInfos {
+		unitInfoByID[ui.ID] = ui
+	}
+	agentInfoByID := make(map[int]AgentInfo, len(agentInfos))
+	for _, ai := range agentInfos {
+		agentInfoByID[ai.ID] = ai
+	}
+	allocScopes := make(map[Allocation]models.BenchmarkScope, len(allocations))
+
 	var benchGaps []BenchmarkGap
 	readyAllocations := make([]Allocation, 0, len(allocations))
 	for _, alloc := range allocations {
@@ -616,6 +833,8 @@ func (c *Cycle) RunOnce(ctx context.Context) (res CycleResult, retErr error) {
 			res.Errors = append(res.Errors, fmt.Errorf("cycle: missing unit for allocation %s", alloc.UnitID))
 			continue
 		}
+		scope := BenchmarkScopeFor(agentInfoByID[alloc.AgentID], unitInfoByID[alloc.UnitID])
+		allocScopes[alloc] = scope
 		hashType, saltNull := c.lookupHashTypeAndSalt(ctx, u.ParentJobID)
 		if hashType < 0 {
 			res.Errors = append(res.Errors, fmt.Errorf("cycle: hash-type lookup failed for unit %s", u.ID))
@@ -628,7 +847,7 @@ func (c *Cycle) RunOnce(ctx context.Context) (res CycleResult, retErr error) {
 		}
 		needsBench := !u.IsAccurateKeyspace
 		if !needsBench {
-			has, hErr := agentHasBenchmarkFor(ctx, c.db, alloc.AgentID, u.AttackMode, hashType, saltPtr)
+			has, hErr := agentHasBenchmarkFor(ctx, c.db, alloc.AgentID, scope, u.AttackMode, hashType, saltPtr)
 			if hErr != nil {
 				res.Errors = append(res.Errors, fmt.Errorf("cycle: benchmark check (agent=%d unit=%s): %w", alloc.AgentID, u.ID, hErr))
 				needsBench = true // can't confirm a cached speed → benchmark rather than mis-size a chunk
@@ -643,7 +862,7 @@ func (c *Cycle) RunOnce(ctx context.Context) (res CycleResult, retErr error) {
 			// failing benchmark every cycle, hammering the agent. The agent
 			// sits this unit out until the entry clears/expires; another
 			// compatible agent can still pick the unit up.
-			if blocked, bErr := agentBenchmarkBlocklisted(ctx, c.db, alloc.AgentID, u.ParentJobID, u.AttackMode, hashType); bErr != nil {
+			if blocked, bErr := agentBenchmarkBlocklisted(ctx, c.db, alloc.AgentID, u.ParentJobID, scope, u.AttackMode, hashType); bErr != nil {
 				res.Errors = append(res.Errors, fmt.Errorf("cycle: blocklist check (agent=%d unit=%s): %w", alloc.AgentID, u.ID, bErr))
 				continue
 			} else if blocked {
@@ -687,7 +906,7 @@ func (c *Cycle) RunOnce(ctx context.Context) (res CycleResult, retErr error) {
 			 * blocklist above already bounds genuinely repeating failures.
 			 */
 			if recent, rErr := agentBenchmarkedSuccessfullyRecently(
-				ctx, c.db, alloc.AgentID, u.AttackMode, hashType, benchmarkRedispatchCooldown,
+				ctx, c.db, alloc.AgentID, scope, u.AttackMode, hashType, benchmarkRedispatchCooldown,
 			); rErr != nil {
 				debug.Warning("cycle: recent-benchmark check (agent=%d unit=%s): %v", alloc.AgentID, u.ID, rErr)
 			} else if recent {
@@ -703,6 +922,7 @@ func (c *Cycle) RunOnce(ctx context.Context) (res CycleResult, retErr error) {
 				AttackMode: u.AttackMode,
 				HashType:   hashType,
 				SaltCount:  saltPtr,
+				Scope:      scope,
 			})
 			continue
 		}
@@ -739,7 +959,7 @@ func (c *Cycle) RunOnce(ctx context.Context) (res CycleResult, retErr error) {
 
 	var dispatched []DispatchedTask
 	if len(readyAllocations) > 0 {
-		agentSpeeds := c.readAgentSpeeds(ctx, readyAllocations, unitsByID)
+		agentSpeeds := c.readAgentSpeeds(ctx, readyAllocations, unitsByID, allocScopes)
 
 		// Cloud sizing context: which allocated agents are rented, and how
 		// long each has left. Chunks are clamped to that so work is never
@@ -755,6 +975,7 @@ func (c *Cycle) RunOnce(ctx context.Context) (res CycleResult, retErr error) {
 			Allocations:        readyAllocations,
 			Units:              unitsByID,
 			AgentSpeeds:        agentSpeeds,
+			Scopes:             allocScopes,
 			TargetChunkSeconds: targetChunkSec,
 			MinChunkSeconds:    minChunkSec,
 			// A FLOOR for rented agents, not an override — 0 disables it.
@@ -765,7 +986,7 @@ func (c *Cycle) RunOnce(ctx context.Context) (res CycleResult, retErr error) {
 			CloudTTLRemaining:         cloudTTL,
 			CloudTeardownSlackSeconds: c.readIntSetting(ctx, "cloud_teardown_slack_seconds", 120),
 			EndgameShares: c.computeEndgameShares(ctx, readyAllocations, unitsByID,
-				agentSpeeds, targetChunkSec, minChunkSec),
+				unitInfoByID, agentSpeeds, targetChunkSec, minChunkSec),
 		}
 		var dispatchErrs []error
 		dispatched, dispatchErrs = DispatchOneChunkPerAgent(ctx, c.db, dispatchIn)
@@ -803,9 +1024,14 @@ func (c *Cycle) RunOnce(ctx context.Context) (res CycleResult, retErr error) {
 			appendErr(fmt.Errorf("cycle: missing unit for dispatched task %s", dt.TaskID))
 			continue
 		}
+		// The parent job's engine, from the same UnitInfo the allocation
+		// and its benchmark scope were computed from. A missing entry is
+		// "" (hashcat); DetermineBinaryForTask cross-checks it against the
+		// job row, so it can never resolve a binary of the wrong engine.
+		engine := unitInfoByID[dt.UnitID].Engine
 		wg.Add(1)
 		sem <- struct{}{}
-		go func(dt DispatchedTask, unit *models.SchedulingUnit) {
+		go func(dt DispatchedTask, unit *models.SchedulingUnit, engine models.BinaryType) {
 			defer wg.Done()
 			defer func() { <-sem }()
 			// Transition the parent job_execution from 'pending' to
@@ -822,12 +1048,12 @@ func (c *Cycle) RunOnce(ctx context.Context) (res CycleResult, retErr error) {
 					debug.Debug("scheduler-v2: StartJobExecution(%s) noop or non-fatal: %v", unit.ParentJobID, err)
 				}
 			}
-			if err := c.sendAssignment(ctx, dt, unit, targetChunkSec); err != nil {
+			if err := c.sendAssignment(ctx, dt, unit, engine, targetChunkSec); err != nil {
 				appendErr(fmt.Errorf("cycle: send task %s to agent %d: %w", dt.TaskID, dt.AgentID, err))
 				// Don't roll back the DB insert. The heartbeat sweep
 				// recovers if the agent never gets the message.
 			}
-		}(dt, unit)
+		}(dt, unit, engine)
 	}
 	wg.Wait()
 
@@ -850,7 +1076,7 @@ func (c *Cycle) RunOnce(ctx context.Context) (res CycleResult, retErr error) {
 	// Step 8: record why any idle-eligible agent ended up with neither a task
 	// nor a benchmark this cycle (binary mismatch, caps, etc.), and clear the
 	// reasons for agents that did get work. Buffered + deduped by the recorder.
-	c.recordIdleReasons(agentInfos, unitInfos, allocations, benchGaps, compatFn)
+	c.recordIdleReasons(agentInfos, unitInfos, allocations, benchGaps, compatFn, unitJohn, agentJohn)
 
 	return res, nil
 }
@@ -984,16 +1210,20 @@ func (c *Cycle) buildUnitInfos(ctx context.Context, units []*models.SchedulingUn
 	// allow_high_priority_override is nullable (migration 000049 added it
 	// with DEFAULT false but no NOT NULL), so COALESCE it — a NULL would
 	// otherwise fail the bool scan on rows predating the default.
+	// engine is NOT NULL DEFAULT 'hashcat' (migration 20261117120100) and
+	// feeds BenchmarkScopeFor.
 	type parentRow struct {
 		binaryVersion   string
 		priority        int
 		maxAgents       int
 		allowPreemption bool
+		engine          models.BinaryType
 	}
 	parents := make(map[uuid.UUID]parentRow)
 	rows, err := c.db.QueryContext(ctx, `
 		SELECT id, COALESCE(binary_version, ''), priority, max_agents,
-		       COALESCE(allow_high_priority_override, false)
+		       COALESCE(allow_high_priority_override, false),
+		       engine
 		FROM job_executions
 		WHERE id = ANY($1::uuid[])
 	`, uuidSliceToTextArray(parentIDs))
@@ -1004,7 +1234,7 @@ func (c *Cycle) buildUnitInfos(ctx context.Context, units []*models.SchedulingUn
 	for rows.Next() {
 		var id uuid.UUID
 		var pr parentRow
-		if err := rows.Scan(&id, &pr.binaryVersion, &pr.priority, &pr.maxAgents, &pr.allowPreemption); err != nil {
+		if err := rows.Scan(&id, &pr.binaryVersion, &pr.priority, &pr.maxAgents, &pr.allowPreemption, &pr.engine); err != nil {
 			return nil, nil, fmt.Errorf("scan parent job row: %w", err)
 		}
 		parents[id] = pr
@@ -1103,6 +1333,7 @@ func (c *Cycle) buildUnitInfos(ctx context.Context, units []*models.SchedulingUn
 			Priority:                  p.priority,
 			MaxAgents:                 p.maxAgents,
 			BinaryVersion:             p.binaryVersion,
+			Engine:                    models.NormalizeEngine(p.engine),
 			ActiveAgentCount:          counts[u.ParentJobID],
 			CreatedAtNanos:            u.CreatedAt.UnixNano(),
 			MaxNewChunksThisCycle:     maxNew,
@@ -1330,7 +1561,7 @@ func (c *Cycle) getIdleAgents(ctx context.Context) ([]AgentInfo, error) {
 	// agents whose instance has finished — they are kept for cost attribution
 	// rather than deleted, so they must be filtered here instead.
 	rows, err := c.db.QueryContext(ctx, `
-		SELECT a.id, COALESCE(a.binary_version, ''),
+		SELECT a.id, COALESCE(a.binary_version, ''), COALESCE(a.john_binary_version, ''),
 		       (a.cloud_instance_id IS NOT NULL) AS is_cloud,
 		       COALESCE(GREATEST(0, EXTRACT(EPOCH FROM (ci.ttl_epoch - NOW()))), 0)::int AS cloud_ttl_remaining,
 		       COALESCE(a.storage_tier, '') AS storage_tier
@@ -1374,6 +1605,8 @@ func (c *Cycle) getIdleAgents(ctx context.Context) ([]AgentInfo, error) {
 				AND t.status IN ('assigned', 'running')
 				AND t.scheduling_unit_id IS NOT NULL
 		  )
+		  -- Deliberately NOT scoped by engine/compute: an agent running a
+		  -- benchmark of ANY engine is busy.
 		  AND NOT EXISTS (
 			  SELECT 1 FROM benchmark_requests br
 			  WHERE br.agent_id = a.id
@@ -1389,16 +1622,17 @@ func (c *Cycle) getIdleAgents(ctx context.Context) ([]AgentInfo, error) {
 	var out []AgentInfo
 	for rows.Next() {
 		var id int
-		var ver string
+		var ver, johnVer string
 		var isCloud bool
 		var ttlRemaining int
 		var storageTier string
-		if err := rows.Scan(&id, &ver, &isCloud, &ttlRemaining, &storageTier); err != nil {
+		if err := rows.Scan(&id, &ver, &johnVer, &isCloud, &ttlRemaining, &storageTier); err != nil {
 			return nil, fmt.Errorf("scan idle agent: %w", err)
 		}
 		out = append(out, AgentInfo{
 			ID:                   id,
 			BinaryVersion:        ver,
+			JohnBinaryVersion:    johnVer,
 			BenchmarkSpeed:       0, // filled later by readAgentSpeeds
 			IsCloud:              isCloud,
 			CloudTTLRemainingSec: ttlRemaining,
@@ -1465,7 +1699,11 @@ func (c *Cycle) getIdleAgents(ctx context.Context) ([]AgentInfo, error) {
 //   - The query prefers an exact (NULL-safe) salt_count match and
 //     falls back to the most-recent benchmark for the combo with any
 //     salt count, so a new salt count doesn't kill the chunk size.
-func (c *Cycle) readAgentSpeeds(ctx context.Context, allocations []Allocation, unitsByID map[uuid.UUID]*models.SchedulingUnit) map[int]int64 {
+//   - The salt-count fallback stays inside the allocation's benchmark
+//     scope (scopes[alloc], from BenchmarkScopeFor): a speed of another
+//     engine or compute is never used. A missing entry means the hashcat
+//     scope (Normalize of the zero value).
+func (c *Cycle) readAgentSpeeds(ctx context.Context, allocations []Allocation, unitsByID map[uuid.UUID]*models.SchedulingUnit, scopes map[Allocation]models.BenchmarkScope) map[int]int64 {
 	out := map[int]int64{}
 	for _, alloc := range allocations {
 		u := unitsByID[alloc.UnitID]
@@ -1476,17 +1714,19 @@ func (c *Cycle) readAgentSpeeds(ctx context.Context, allocations []Allocation, u
 		if hashType < 0 {
 			continue
 		}
+		scope := scopes[alloc].Normalize()
 		var speed int64
 		// IS NOT DISTINCT FROM is NULL-safe equality. The ORDER BY
 		// pushes the exact-salt match to the top, then most-recent.
 		err := c.db.QueryRowContext(ctx, `
 			SELECT speed FROM agent_benchmarks
 			WHERE agent_id = $1 AND attack_mode = $2 AND hash_type = $3
+			  AND engine = $5 AND compute = $6
 			ORDER BY
 			  CASE WHEN salt_count IS NOT DISTINCT FROM $4 THEN 0 ELSE 1 END,
 			  updated_at DESC
 			LIMIT 1
-		`, alloc.AgentID, u.AttackMode, hashType, saltCount).Scan(&speed)
+		`, alloc.AgentID, u.AttackMode, hashType, saltCount, scope.Engine, scope.Compute).Scan(&speed)
 		if err == nil && speed > 0 {
 			out[alloc.AgentID] = speed
 		}
@@ -1520,6 +1760,33 @@ func (c *Cycle) lookupHashTypeAndSalt(ctx context.Context, parentJobID uuid.UUID
 	return ht, sql.NullInt64{} // NULL salt_count
 }
 
+// formatJohnNodeSpec renders John's 1-indexed INCLUSIVE "--node=MIN-MAX/TOTAL"
+// string from the scheduler's 0-indexed HALF-OPEN base interval
+// [rangeStart,rangeEnd) and the unit's virtual-node TOTAL (its base keyspace).
+//
+// This is the ONE place the two conventions are bridged: the interval and
+// sizeChunk math stay 0-indexed half-open everywhere else. The mapping is
+// a = rangeStart+1, b = rangeEnd — so the first chunk [0,n) becomes "1-n/TOTAL"
+// and [4,8) becomes "5-8/TOTAL". Returns "" (caller omits --node) when TOTAL is
+// not positive or the interval is empty/invalid, rather than emit a node string
+// John would reject.
+//
+// It also returns "" when the interval covers the ENTIRE keyspace
+// ([0,total) → "1-total/total"): John rejects a node range that spans the whole
+// set ("node numbers can't span the whole range"), and a single agent taking
+// all the work needs no split — so we omit --node and let John run the full
+// keyspace. This is the common small-job / single-chunk case.
+func formatJohnNodeSpec(rangeStart, rangeEnd, total int64) string {
+	if total <= 0 || rangeStart < 0 || rangeEnd <= rangeStart {
+		return ""
+	}
+	if rangeStart == 0 && rangeEnd >= total {
+		// Whole range in one chunk — no node split; John would reject "1-total/total".
+		return ""
+	}
+	return fmt.Sprintf("%d-%d/%d", rangeStart+1, rangeEnd, total)
+}
+
 // sendAssignment composes the WebSocket TaskAssignmentPayload for a
 // dispatched chunk and ships it to the agent. Fills mode-specific
 // fields via BuildTaskAssignment, then enriches with the legacy
@@ -1530,11 +1797,16 @@ func (c *Cycle) lookupHashTypeAndSalt(ctx context.Context, parentJobID uuid.UUID
 // For Phase B these enrichments are minimal — Phase E will pre-
 // populate them on the scheduling_unit at creation time, eliminating
 // the per-dispatch lookups.
-func (c *Cycle) sendAssignment(ctx context.Context, dt DispatchedTask, unit *models.SchedulingUnit, chunkDuration int) error {
+// engine is the parent job's engine (UnitInfo.Engine); the binary is resolved
+// for that engine only.
+func (c *Cycle) sendAssignment(ctx context.Context, dt DispatchedTask, unit *models.SchedulingUnit, engine models.BinaryType, chunkDuration int) error {
 	payload, err := BuildTaskAssignment(unit, dt.TaskID, dt.RangeStart, dt.RangeEnd, dt.EffectiveKeyspaceStart, dt.EffectiveKeyspaceEnd)
 	if err != nil {
 		return fmt.Errorf("build assignment: %w", err)
 	}
+	// Stamp the parent job's engine (threaded in as UnitInfo.Engine). JohnFormat
+	// is left for a later phase; empty is fine for hashcat.
+	payload.Engine = string(models.NormalizeEngine(engine))
 
 	// Enrich from parent job_execution + hashlist + agent. Path format
 	// matches the legacy emitter at job_websocket_integration.go:602,
@@ -1570,6 +1842,10 @@ func (c *Cycle) sendAssignment(ctx context.Context, dt DispatchedTask, unit *mod
 	var customCharsets models.CustomCharsets
 	var charsetFiles models.CustomCharsetFiles
 	var hexCharset bool
+	// johnFormat is the John --format token (hash_types.john_format). Nullable;
+	// only read onto the payload for a John task below. Fetching it for a hashcat
+	// task is harmless — it never reaches the wire.
+	var johnFormat sql.NullString
 	// LEFT JOIN hash_types so a missing/unknown hash type can never break dispatch —
 	// slow just defaults to FALSE (no -S) via COALESCE. The custom_charsets /
 	// custom_charset_files JSONB columns are nullable; their sql.Scanner impls
@@ -1577,14 +1853,15 @@ func (c *Cycle) sendAssignment(ctx context.Context, dt DispatchedTask, unit *mod
 	err = c.db.QueryRowContext(ctx, `
 		SELECT je.hashlist_id, h.hash_type_id, COALESCE(h.original_file_path, ''),
 		       je.additional_args, je.base_keyspace, h.client_id, COALESCE(ht.slow, FALSE),
-		       je.custom_charsets, je.custom_charset_files, je.hex_charset
+		       je.custom_charsets, je.custom_charset_files, je.hex_charset,
+		       ht.john_format
 		FROM job_executions je
 		JOIN hashlists h ON h.id = je.hashlist_id
 		LEFT JOIN hash_types ht ON ht.id = h.hash_type_id
 		WHERE je.id = $1
 	`, unit.ParentJobID).Scan(&hashlistID, &hashType, &originalFilePath,
 		&jobAdditionalArgs, &baseKeyspace, &hashlistClientID, &slow,
-		&customCharsets, &charsetFiles, &hexCharset)
+		&customCharsets, &charsetFiles, &hexCharset, &johnFormat)
 	if err != nil {
 		return fmt.Errorf("lookup parent + hashlist: %w", err)
 	}
@@ -1618,6 +1895,52 @@ func (c *Cycle) sendAssignment(ctx context.Context, dt DispatchedTask, unit *mod
 	}
 	if hashlistClientID.Valid {
 		payload.ClientID = hashlistClientID.UUID.String()
+	}
+
+	// John per-chunk dispatch values. Strictly gated on engine==john: for a
+	// hashcat task none of these are touched, so the payload is byte-identical
+	// to before this package. The agent's John executor reads them in
+	// buildJohnCommand; a hashcat agent ignores unknown/empty fields.
+	if models.NormalizeEngine(engine) == models.BinaryTypeJohn {
+		// --format comes from hash_types.john_format (the OpenCL-format /
+		// compute-based choice is Package F; use john_format now). A John task
+		// with no john_format is a mis-seeded hash type — leave it empty and let
+		// the agent's buildJohnArgs reject the empty --format rather than guess.
+		if johnFormat.Valid {
+			payload.JohnFormat = johnFormat.String
+		}
+
+		// --node is 1-indexed INCLUSIVE; the dispatched interval is 0-indexed
+		// half-open [RangeStart,RangeEnd) and TOTAL is the unit's virtual-node
+		// base keyspace (Package A). Only the string is derived here; the
+		// interval/sizeChunk math is unchanged. BaseKeyspace is nil only for
+		// pre-accurate units the dispatcher already skips, so total<=0 just omits
+		// --node rather than shipping a malformed one.
+		var total int64
+		if unit.BaseKeyspace != nil {
+			total = *unit.BaseKeyspace
+		}
+		payload.NodeSpec = formatJohnNodeSpec(dt.RangeStart, dt.RangeEnd, total)
+
+		// NOTE(phase: john rules): John's --rules takes a config SECTION name
+		// (e.g. "Jumbo"), not a hashcat rule-file path. rule_type=john sections
+		// are not wired onto the unit yet, so this stays "" and no --rules is
+		// emitted. payload.RulePaths (hashcat rule files) must NEVER be routed
+		// here. When the John-section data lands, set it from the assignment.
+		payload.JohnRulesSection = ""
+
+		// NOTE(phase 4): MaxRunTime left 0 — a John chunk exhausts its node
+		// range. A time-boxed John mask chunk (hashcat chunk-duration analog) is
+		// a later decision and belongs here when it lands.
+		payload.MaxRunTime = 0
+
+		// Tag-embedded John input file (Package 4E). The agent downloads this
+		// DISTINCT path ("hashlists/<id>.john") via ?engine=john, which the backend
+		// serves as "<hashes.id>:<ciphertext>" lines (serveJohnHashlist) so
+		// `john --show` yields "<id>:<plaintext>" the backend reverse-maps to a
+		// hash_value. The .john extension keeps it from clobbering the plain
+		// "hashlists/<id>.hash" list; the hashcat download path is unchanged.
+		payload.JohnInputPath = fmt.Sprintf("hashlists/%d.john", hashlistID)
 	}
 
 	// Custom charsets (inline, file-based, and the hex flag) — mode-agnostic;
@@ -1669,14 +1992,14 @@ func (c *Cycle) sendAssignment(ctx context.Context, dt DispatchedTask, unit *mod
 	// the assignment went out with an empty BinaryPath, which the agent
 	// resolved to its own data directory and failed to exec.
 	if c.binaryResolver != nil {
-		binaryID, berr := c.binaryResolver.DetermineBinaryForTask(ctx, dt.AgentID, unit.ParentJobID)
+		binaryID, berr := c.binaryResolver.DetermineBinaryForTask(ctx, dt.AgentID, unit.ParentJobID, engine)
 		if berr != nil {
-			return fmt.Errorf("resolve hashcat binary for task %s (agent %d, job %s): %w",
-				dt.TaskID, dt.AgentID, unit.ParentJobID, berr)
+			return fmt.Errorf("resolve %s binary for task %s (agent %d, job %s): %w",
+				models.NormalizeEngine(engine), dt.TaskID, dt.AgentID, unit.ParentJobID, berr)
 		}
 		if binaryID <= 0 {
-			return fmt.Errorf("resolve hashcat binary for task %s (agent %d, job %s): got id %d",
-				dt.TaskID, dt.AgentID, unit.ParentJobID, binaryID)
+			return fmt.Errorf("resolve %s binary for task %s (agent %d, job %s): got id %d",
+				models.NormalizeEngine(engine), dt.TaskID, dt.AgentID, unit.ParentJobID, binaryID)
 		}
 		payload.BinaryPath = fmt.Sprintf("binaries/%d", binaryID)
 	}

@@ -282,7 +282,7 @@ func TestCalculateEffectiveKeyspace(t *testing.T) {
 			name:           "charset with mixed literals and placeholder",
 			mask:           "?1?1",
 			customCharsets: models.CustomCharsets{"1": "?dABC"},
-			want:           14 * 14, // 10 digits + 4 literals
+			want:           13 * 13, // 10 digits + 3 literals (A, B, C)
 		},
 		{
 			name:           "charset referencing earlier charset",

@@ -103,10 +103,17 @@ type Manager interface {
 	// GetDefault returns the default binary version for a type
 	GetDefault(ctx context.Context, binaryType BinaryType) (*BinaryVersion, error)
 
-	// ExtractBinary extracts the binary archive to a local directory for server use
+	// CountActiveBinaries returns the number of active, verified binaries of a
+	// type. The John engine is available for job creation exactly when this is
+	// greater than zero for the john type.
+	CountActiveBinaries(ctx context.Context, binaryType BinaryType) (int, error)
+
+	// ExtractBinary extracts the binary archive to a local directory for server use.
+	// Hashcat only: any other type returns ErrNotServerExecutable.
 	ExtractBinary(ctx context.Context, id int64) error
 
-	// GetLocalBinaryPath returns the path to the extracted binary for server-side execution
+	// GetLocalBinaryPath returns the path to the extracted binary for server-side execution.
+	// Hashcat only: any other type returns ErrNotServerExecutable.
 	GetLocalBinaryPath(ctx context.Context, id int64) (string, error)
 
 	// AddVersionFromUpload adds a new binary version from a direct file upload

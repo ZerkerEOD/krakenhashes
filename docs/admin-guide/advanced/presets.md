@@ -54,6 +54,28 @@ Based on the selected attack mode, different fields will appear:
 - **Allow High Priority Override**: Enable this job to interrupt lower priority running jobs (see details below)
 - **Status Updates**: Enable real-time progress reporting
 
+### Cracking Engine
+
+A preset job stores the **cracking engine** — **hashcat** (default) or
+[John the Ripper](../../user-guide/john-engine.md) — as part of the template, and every workflow
+step built from that preset inherits it. A single workflow can therefore interleave hashcat and John
+steps.
+
+- The engine selector only appears when an operator has
+  [enabled the John engine](../resource-management/binaries.md#enabling-the-john-engine); otherwise
+  presets are hashcat, exactly as before.
+- For a **John** preset, a **compute preference** (`auto` / `cpu` / `opencl`) is stored alongside the
+  engine. All three resolve to **CPU** this release — John's OpenCL/GPU path is not yet wired — so
+  the value is kept for forward compatibility only.
+- The engine must be supported by the hash type the preset is run against, and the **attack modes**
+  offered change with the engine: John supports **wordlist (with or without rules)** and **mask**
+  only. Combinator, hybrid, and association are hashcat-only.
+- **Rules** are engine-specific: a John preset selects **John-type** rules, a hashcat preset
+  **Hashcat-type** rules. The rule picker filters to the chosen engine automatically.
+
+See [Choosing a cracking engine](../../user-guide/jobs-workflows.md#choosing-a-cracking-engine) for
+the user-facing walkthrough.
+
 ### High Priority Override Feature
 
 The **Allow High Priority Override** option gives a preset job special privileges in the scheduling system:
@@ -141,6 +163,11 @@ Generates passwords based on mask patterns.
 <screenshot: Mask field with pattern examples>
 
 ##### Increment Mode (Optional)
+
+!!! note "hashcat engine only"
+    Mask increment is a hashcat feature. It is **not available when the engine is John** this
+    release — the engine selector hides the control for John, and the API rejects a John preset
+    (or custom job) that sets an increment mode.
 
 Enable increment mode for brute force attacks to automatically test mask patterns of increasing lengths:
 

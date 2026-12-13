@@ -1,0 +1,1235 @@
+[
+ {
+  "mode": 0,
+  "name": "MD5",
+  "nth_name": "MD5",
+  "john_format": "raw-md5",
+  "input_kind": "verbatim",
+  "example": "8743b52063cd84097a65d1633f5c74f5",
+  "cat": "both"
+ },
+ {
+  "mode": 100,
+  "name": "SHA1",
+  "nth_name": "SHA-1",
+  "john_format": "raw-sha1",
+  "input_kind": "verbatim",
+  "example": "b89eaac7e61417341b710b727768294d0e6a277b",
+  "cat": "both"
+ },
+ {
+  "mode": 131,
+  "name": "MSSQL (2000)",
+  "nth_name": "MSSQL(2000)",
+  "john_format": "mssql",
+  "input_kind": "verbatim",
+  "example": "0x01002702560500000000000000000000000000000000000000008db43dd9b1972a636ad0c7d4b8c515cb8ce46578",
+  "cat": "both"
+ },
+ {
+  "mode": 132,
+  "name": "MSSQL (2005)",
+  "nth_name": "MSSQL(2005)",
+  "john_format": "mssql05",
+  "input_kind": "verbatim",
+  "example": "0x010018102152f8f28c8499d8ef263c53f8be369d799f931b2fbe",
+  "cat": "both"
+ },
+ {
+  "mode": 141,
+  "name": "Episerver 6.x < .NET 4",
+  "nth_name": "EPiServer 6.x < v4",
+  "john_format": "episerver",
+  "input_kind": "verbatim",
+  "example": "$episerver$*0*bEtiVGhPNlZpcUN4a3ExTg==*utkfN0EOgljbv5FoZ6+AcZD5iLk",
+  "cat": "both"
+ },
+ {
+  "mode": 200,
+  "name": "MySQL323",
+  "nth_name": "MySQL323",
+  "john_format": "mysql",
+  "input_kind": "verbatim",
+  "example": "7196759210defdc0",
+  "cat": "both"
+ },
+ {
+  "mode": 400,
+  "name": "phpass, WordPress (MD5),Joomla (MD5)",
+  "nth_name": "phpBB v3.x",
+  "john_format": "phpass",
+  "input_kind": "verbatim",
+  "example": "$P$984478476IagS59wHZvyQMArzfx58u.",
+  "cat": "both"
+ },
+ {
+  "mode": 500,
+  "name": "md5crypt, MD5 (Unix), Cisco-IOS $1$ (MD5)2",
+  "nth_name": "MD5 Crypt",
+  "john_format": "md5crypt",
+  "input_kind": "verbatim",
+  "example": "$1$28772684$iEwNOgGugqO9.bIz5sk8k/",
+  "cat": "both"
+ },
+ {
+  "mode": 600,
+  "name": "BLAKE2b-512",
+  "nth_name": "Blake2",
+  "john_format": "raw-blake2",
+  "input_kind": "verbatim",
+  "example": "$BLAKE2$296c269e70ac5f0095e6fb47693480f0f7b97ccd0307f5c3bfa4df8f5ca5c9308a0e7108e80a0a9c0ebb715e8b7109b072046c6cd5e155b4cfd2f27216283b1e",
+  "cat": "both"
+ },
+ {
+  "mode": 900,
+  "name": "MD4",
+  "nth_name": "MD4",
+  "john_format": "raw-md4",
+  "input_kind": "verbatim",
+  "example": "afe04867ec7a3845145579a95f72eca7",
+  "cat": "both"
+ },
+ {
+  "mode": 1000,
+  "name": "NTLM",
+  "nth_name": "NTLM",
+  "john_format": "nt",
+  "input_kind": "verbatim",
+  "example": "b4b9b02e6f09a9bd760f388b67351e2b",
+  "cat": "both"
+ },
+ {
+  "mode": 1300,
+  "name": "SHA2-224",
+  "nth_name": "SHA-224",
+  "john_format": "raw-sha224",
+  "input_kind": "verbatim",
+  "example": "e4fa1555ad877bf0ec455483371867200eee89550a93eff2f95a6198",
+  "cat": "both"
+ },
+ {
+  "mode": 1400,
+  "name": "SHA2-256",
+  "nth_name": "SHA-256",
+  "john_format": "raw-sha256",
+  "input_kind": "verbatim",
+  "example": "127e6fbfe24a750e72930c220a8e138275656b8e5d8f48a98c3c92df2caba935",
+  "cat": "both"
+ },
+ {
+  "mode": 1421,
+  "name": "hMailServer",
+  "nth_name": "hMailServer",
+  "john_format": "hmailserver",
+  "input_kind": "verbatim",
+  "example": "8fe7ca27a17adc337cd892b1d959b4e487b8f0ef09e32214f44fb1b07e461c532e9ec3",
+  "cat": "both"
+ },
+ {
+  "mode": 1441,
+  "name": "Episerver 6.x >= .NET 4",
+  "nth_name": "EPiServer 6.x \u2265 v4",
+  "john_format": "episerver",
+  "input_kind": "verbatim",
+  "example": "$episerver$*1*MDEyMzQ1Njc4OWFiY2RlZg==*lRjiU46qHA7S6ZE7RfKUcYhB85ofArj1j7TrCtu3u6Y",
+  "cat": "both"
+ },
+ {
+  "mode": 1500,
+  "name": "descrypt, DES (Unix), Traditional DES",
+  "nth_name": "DES(Unix)",
+  "john_format": "descrypt",
+  "input_kind": "verbatim",
+  "example": "48c/R8JAv757A",
+  "cat": "both"
+ },
+ {
+  "mode": 1700,
+  "name": "SHA2-512",
+  "nth_name": "SHA-512",
+  "john_format": "raw-sha512",
+  "input_kind": "verbatim",
+  "example": "82a9dda829eb7f8ffe9fbe49e45d47d2dad9664fbb7adf72492e3c81ebd3e29134d9bc12212bf83c6840f10e8246b9db54a4859b7ccd0123d86e5872c1e5082f",
+  "cat": "both"
+ },
+ {
+  "mode": 1711,
+  "name": "SSHA-512(Base64), LDAP {SSHA512}",
+  "nth_name": "SSHA-512(Base64)",
+  "john_format": "ssha512",
+  "input_kind": "verbatim",
+  "example": "{SSHA512}ALtwKGBdRgD+U0fPAy31C28RyKYx7+a8kmfksccsOeLknLHv2DBXYI7TDnTolQMBuPkWDISgZr2cHfnNPFjGZTEyNDU4OTkw",
+  "cat": "both"
+ },
+ {
+  "mode": 1722,
+  "name": "macOS v10.7",
+  "nth_name": "OSX v10.7",
+  "john_format": "xsha512",
+  "input_kind": "verbatim",
+  "example": "648742485c9b0acd786a233b2330197223118111b481abfa0ab8b3e8ede5f014fc7c523991c007db6882680b09962d16fd9c45568260531bdb34804a5e31c22b4cfeb32d",
+  "cat": "both"
+ },
+ {
+  "mode": 1731,
+  "name": "MSSQL (2012, 2014)",
+  "nth_name": "MSSQL(2012)",
+  "john_format": "mssql12",
+  "input_kind": "verbatim",
+  "example": "0x02000102030434ea1b17802fd95ea6316bd61d2c94622ca3812793e8fb1672487b5c904a45a31b2ab4a78890d563d2fcf5663e46fe797d71550494be50cf4915d3f4d55ec375",
+  "cat": "both"
+ },
+ {
+  "mode": 1800,
+  "name": "sha512crypt $6$, SHA512 (Unix)2",
+  "nth_name": "SHA-512 Crypt",
+  "john_format": "sha512crypt",
+  "input_kind": "verbatim",
+  "example": "$6$52450745$k5ka2p8bFuSmoVT1tzOyyuaREkkKBcCNqoDKzYiJL9RaE8yMnPgh2XzzF0NDrUhgrcLwg78xs1w5pJiypEdFX/",
+  "cat": "both"
+ },
+ {
+  "mode": 2100,
+  "name": "Domain Cached Credentials 2 (DCC2), MS Cache 2",
+  "nth_name": "Domain Cached Credentials 2",
+  "john_format": "mscash2",
+  "input_kind": "verbatim",
+  "example": "$DCC2$10240#tom#e4e938d12fe5974dc42a90120bd9c90f",
+  "cat": "both"
+ },
+ {
+  "mode": 2400,
+  "name": "Cisco-PIX MD5",
+  "nth_name": "Cisco-PIX(MD5)",
+  "john_format": "pix-md5",
+  "input_kind": "verbatim",
+  "example": "dRRVnUmUHXOTt9nk",
+  "cat": "both"
+ },
+ {
+  "mode": 3200,
+  "name": "bcrypt $2*$, Blowfish (Unix)",
+  "nth_name": "Blowfish(OpenBSD)",
+  "john_format": "bcrypt",
+  "input_kind": "verbatim",
+  "example": "$2a$05$LhayLxezLhK1LhWvKxCyLOj0j1u.Kj0jZ0pEmm134uzrQlFvQJLF6",
+  "cat": "both"
+ },
+ {
+  "mode": 3711,
+  "name": "MediaWiki B type",
+  "nth_name": "MediaWiki",
+  "john_format": "mediawiki",
+  "input_kind": "verbatim",
+  "example": "$B$56668501$0ce106caa70af57fd525aeaf80ef2898",
+  "cat": "both"
+ },
+ {
+  "mode": 5500,
+  "name": "NetNTLMv1 / NetNTLMv1+ESS",
+  "nth_name": "NetNTLMv1-VANILLA / NetNTLMv1+ESS",
+  "john_format": "netntlm",
+  "input_kind": "netntlm",
+  "example": "u4-netntlm::kNS:338d08f8e26de93300000000000000000000000000000000:9526fb8c23a90751cdd619b6cea564742e1e4bf33006ba41:cb8086049ec4736c",
+  "cat": "both"
+ },
+ {
+  "mode": 5600,
+  "name": "NetNTLMv2",
+  "nth_name": "NetNTLMv2",
+  "john_format": "netntlmv2",
+  "input_kind": "netntlm",
+  "example": "admin::N46iSNekpT:08ca45b7d7ea58ee:88dcbe4446168966a153a0064958dac6:5c7830315c7830310000000000000b45c67103d07d7b95acd12ffa11230e0000000052920b85f78d013c31cdb3b92f5d765c783030",
+  "cat": "both"
+ },
+ {
+  "mode": 6000,
+  "name": "RIPEMD-160",
+  "nth_name": "RIPEMD-160",
+  "john_format": "ripemd-160",
+  "input_kind": "verbatim",
+  "example": "012cb9b334ec1aeb71a9c8ce85586082467f7eb6",
+  "cat": "both"
+ },
+ {
+  "mode": 6100,
+  "name": "Whirlpool",
+  "nth_name": "Whirlpool",
+  "john_format": "whirlpool",
+  "input_kind": "verbatim",
+  "example": "7ca8eaaaa15eaa4c038b4c47b9313e92da827c06940e69947f85bc0fbef3eb8fd254da220ad9e208b6b28f6bb9be31dd760f1fdb26112d83f87d96b416a4d258",
+  "cat": "both"
+ },
+ {
+  "mode": 6400,
+  "name": "AIX {ssha256}",
+  "nth_name": "AIX(ssha256)",
+  "john_format": "aix-ssha256",
+  "input_kind": "verbatim",
+  "example": "{ssha256}06$aJckFGJAB30LTe10$ohUsB7LBPlgclE3hJg9x042DLJvQyxVCX.nZZLEz.g2",
+  "cat": "both"
+ },
+ {
+  "mode": 6500,
+  "name": "AIX {ssha512}",
+  "nth_name": "AIX(ssha512)",
+  "john_format": "aix-ssha512",
+  "input_kind": "verbatim",
+  "example": "{ssha512}06$bJbkFGJAB30L2e23$bXiXjyH5YGIyoWWmEVwq67nCU5t7GLy9HkCzrodRCQCx3r9VvG98o7O3V0r9cVrX3LPPGuHqT5LLn0oGCuI1..",
+  "cat": "both"
+ },
+ {
+  "mode": 6700,
+  "name": "AIX {ssha1}",
+  "nth_name": "AIX(ssha1)",
+  "john_format": "aix-ssha1",
+  "input_kind": "verbatim",
+  "example": "{ssha1}06$bJbkFGJAB30L2e23$dCESGOsP7jaIIAJ1QAcmaGeG.kr",
+  "cat": "both"
+ },
+ {
+  "mode": 6900,
+  "name": "GOST R 34.11-94",
+  "nth_name": "GOST R 34.11-94",
+  "john_format": "gost",
+  "input_kind": "verbatim",
+  "example": "df226c2c6dcb1d995c0299a33a084b201544293c31fc3d279530121d36bbcea9",
+  "cat": "both"
+ },
+ {
+  "mode": 7000,
+  "name": "FortiGate (FortiOS)",
+  "nth_name": "Fortigate(FortiOS)",
+  "john_format": "fortigate",
+  "input_kind": "verbatim",
+  "example": "AK1AAECAwQFBgcICRARNGqgeC3is8gv2xWWRony9NJnDgE=",
+  "cat": "both"
+ },
+ {
+  "mode": 7100,
+  "name": "macOS v10.8+ (PBKDF2-SHA512)",
+  "nth_name": "OSX v10.8",
+  "john_format": "pbkdf2-hmac-sha512",
+  "input_kind": "verbatim",
+  "example": "$ml$35460$93a94bd24b5de64d79a5e49fa372827e739f4d7b6975c752c9a0ff1e5cf72e05$752351df64dd2ce9dc9c64a72ad91de6581a15c19176266b44d98919dfa81f0f96cbcb20a1ffb400718c20382030f637892f776627d34e021bad4f81b7de8222",
+  "cat": "both"
+ },
+ {
+  "mode": 7400,
+  "name": "sha256crypt $5$, SHA256 (Unix)2",
+  "nth_name": "SHA-256 Crypt",
+  "john_format": "sha256crypt",
+  "input_kind": "verbatim",
+  "example": "$5$rounds=5000$GX7BopJZJxPc/KEK$le16UF8I2Anb.rOrn22AUPWvzUETDGefUmAV8AZkGcD",
+  "cat": "both"
+ },
+ {
+  "mode": 7500,
+  "name": "Kerberos 5, etype 23, AS-REQ Pre-Auth",
+  "nth_name": "Kerberos 5 AS-REQ Pre-Auth",
+  "john_format": "krb5pa-md5",
+  "input_kind": "verbatim",
+  "example": "$krb5pa$23$user$realm$salt$4e751db65422b2117f7eac7b721932dc8aa0d9966785ecd958f971f622bf5c42dc0c70b532363138363631363132333238383835",
+  "cat": "both"
+ },
+ {
+  "mode": 7700,
+  "name": "SAP CODVN B (BCODE)",
+  "nth_name": "SAP CODVN B (BCODE)",
+  "john_format": "sapb",
+  "input_kind": "verbatim",
+  "example": "USER$C8B48F26B87B7EA7",
+  "cat": "both"
+ },
+ {
+  "mode": 7800,
+  "name": "SAP CODVN F/G (PASSCODE)",
+  "nth_name": "SAP CODVN F/G (PASSCODE)",
+  "john_format": "sapg",
+  "input_kind": "verbatim",
+  "example": "USER$ABCAD719B17E7F794DF7E686E563E9E2D24DE1D0",
+  "cat": "both"
+ },
+ {
+  "mode": 7900,
+  "name": "Drupal7",
+  "nth_name": "Drupal > v7.x",
+  "john_format": "drupal7",
+  "input_kind": "verbatim",
+  "example": "$S$C33783772bRXEx1aCsvY.dqgaaSu76XmVlKrW9Qu8IQlvxHlmzLf",
+  "cat": "both"
+ },
+ {
+  "mode": 8000,
+  "name": "Sybase ASE",
+  "nth_name": "Sybase ASE",
+  "john_format": "sybasease",
+  "input_kind": "verbatim",
+  "example": "0xc00778168388631428230545ed2c976790af96768afa0806fe6c0da3b28f3e132137eac56f9bad027ea2",
+  "cat": "both"
+ },
+ {
+  "mode": 8100,
+  "name": "Citrix NetScaler (SHA1)",
+  "nth_name": "Citrix Netscaler",
+  "john_format": "citrix_ns10",
+  "input_kind": "verbatim",
+  "example": "1765058016a22f1b4e076dccd1c3df4e8e5c0839ccded98ea",
+  "cat": "both"
+ },
+ {
+  "mode": 8500,
+  "name": "RACF",
+  "nth_name": "RACF",
+  "john_format": "racf",
+  "input_kind": "verbatim",
+  "example": "$racf$*USER*FC2577C6EBE6265B",
+  "cat": "both"
+ },
+ {
+  "mode": 8700,
+  "name": "Lotus Notes/Domino 6",
+  "nth_name": "Lotus Notes/Domino 6",
+  "john_format": "dominosec",
+  "input_kind": "verbatim",
+  "example": "(GDpOtD35gGlyDksQRxEU)",
+  "cat": "both"
+ },
+ {
+  "mode": 9400,
+  "name": "MS Office 2007",
+  "nth_name": "Microsoft Office 2007",
+  "john_format": "office",
+  "input_kind": "verbatim",
+  "example": "$office$*2007*20*128*16*411a51284e0d0200b131a8949aaaa5cc*117d532441c63968bee7647d9b7df7d6*df1d601ccf905b375575108f42ef838fb88e1cde",
+  "cat": "both"
+ },
+ {
+  "mode": 9500,
+  "name": "MS Office 2010",
+  "nth_name": "Microsoft Office 2010",
+  "john_format": "office",
+  "input_kind": "verbatim",
+  "example": "$office$*2010*100000*128*16*77233201017277788267221014757262*b2d0ca4854ba19cf95a2647d5eee906c*e30cbbb189575cafb6f142a90c2622fa9e78d293c5b0c001517b3f5b82993557",
+  "cat": "both"
+ },
+ {
+  "mode": 9600,
+  "name": "MS Office 2013",
+  "nth_name": "Microsoft Office 2013",
+  "john_format": "office",
+  "input_kind": "verbatim",
+  "example": "$office$*2013*100000*256*16*7dd611d7eb4c899f74816d1dec817b3b*948dc0b2c2c6c32f14b5995a543ad037*0b7ee0e48e935f937192a59de48a7d561ef2691d5c8a3ba87ec2d04402a94895",
+  "cat": "both"
+ },
+ {
+  "mode": 9700,
+  "name": "MS Office \u21d0 2003 MD5 + RC4, oldoffice$0, oldoffice$1",
+  "nth_name": "Microsoft Office \u2264 2003 (MD5+RC4)",
+  "john_format": "oldoffice",
+  "input_kind": "verbatim",
+  "example": "$oldoffice$1*04477077758555626246182730342136*b1b72ff351e41a7c68f6b45c4e938bd6*0d95331895e99f73ef8b6fbc4a78ac1a",
+  "cat": "both"
+ },
+ {
+  "mode": 9710,
+  "name": "MS Office \u21d0 2003 $0/$1, MD5 + RC4, collider #123",
+  "nth_name": "Microsoft Office \u2264 2003 (MD5+RC4) collider-mode #1",
+  "john_format": "oldoffice",
+  "input_kind": "verbatim",
+  "example": "$oldoffice$0*55045061647456688860411218030058*e7e24d163fbd743992d4b8892bf3f2f7*493410dbc832557d3fe1870ace8397e2",
+  "cat": "both"
+ },
+ {
+  "mode": 9720,
+  "name": "MS Office \u21d0 2003 $0/$1, MD5 + RC4, collider #2",
+  "nth_name": "MS Office \u21d0 2003 $0/$1, MD5 + RC4, collider #2",
+  "john_format": "oldoffice",
+  "input_kind": "verbatim",
+  "example": "$oldoffice$0*55045061647456688860411218030058*e7e24d163fbd743992d4b8892bf3f2f7*493410dbc832557d3fe1870ace8397e2:91b2e062b9",
+  "cat": "both"
+ },
+ {
+  "mode": 9800,
+  "name": "MS Office \u21d0 2003 SHA1 + RC4, oldoffice$3, oldoffice$4",
+  "nth_name": "Microsoft Office \u2264 2003 (SHA1+RC4)",
+  "john_format": "oldoffice",
+  "input_kind": "verbatim",
+  "example": "$oldoffice$3*83328705222323020515404251156288*2855956a165ff6511bc7f4cd77b9e101*941861655e73a09c40f7b1e9dfd0c256ed285acd",
+  "cat": "both"
+ },
+ {
+  "mode": 9810,
+  "name": "MS Office \u21d0 2003 $3, SHA1 + RC4, collider #124",
+  "nth_name": "Microsoft Office \u2264 2003 (SHA1+RC4) collider-mode #1",
+  "john_format": "oldoffice",
+  "input_kind": "verbatim",
+  "example": "$oldoffice$3*83328705222323020515404251156288*2855956a165ff6511bc7f4cd77b9e101*941861655e73a09c40f7b1e9dfd0c256ed285acd",
+  "cat": "both"
+ },
+ {
+  "mode": 9820,
+  "name": "MS Office \u21d0 2003 $3, SHA1 + RC4, collider #2",
+  "nth_name": "MS Office \u21d0 2003 $3, SHA1 + RC4, collider #2",
+  "john_format": "oldoffice",
+  "input_kind": "verbatim",
+  "example": "$oldoffice$3*83328705222323020515404251156288*2855956a165ff6511bc7f4cd77b9e101*941861655e73a09c40f7b1e9dfd0c256ed285acd:b8f63619ca",
+  "cat": "both"
+ },
+ {
+  "mode": 10300,
+  "name": "SAP CODVN H (PWDSALTEDHASH) iSSHA-1",
+  "nth_name": "SAP CODVN H (PWDSALTEDHASH) iSSHA-1",
+  "john_format": "saph",
+  "input_kind": "verbatim",
+  "example": "{x-issha, 1024}C0624EvGSdAMCtuWnBBYBGA0chvqAflKY74oEpw/rpY=",
+  "cat": "both"
+ },
+ {
+  "mode": 10400,
+  "name": "PDF 1.1 - 1.3 (Acrobat 2 - 4)",
+  "nth_name": "PDF 1.1 - 1.3 (Acrobat 2 - 4)",
+  "john_format": "pdf",
+  "input_kind": "verbatim",
+  "example": "$pdf$1*2*40*-1*0*16*51726437280452826511473255744374*32*9b09be05c226214fa1178342673d86f273602b95104f2384b6c9b709b2cbc058*32*0000000000000000000000000000000000000000000000000000000000000000",
+  "cat": "both"
+ },
+ {
+  "mode": 10410,
+  "name": "PDF 1.1 - 1.3 (Acrobat 2 - 4), collider #125",
+  "nth_name": "PDF 1.1 - 1.3 (Acrobat 2 - 4), collider #1",
+  "john_format": "pdf",
+  "input_kind": "verbatim",
+  "example": "$pdf$1*2*40*-1*0*16*01221086741440841668371056103222*32*27c3fecef6d46a78eb61b8b4dbc690f5f8a2912bbb9afc842c12d79481568b74*32*0000000000000000000000000000000000000000000000000000000000000000",
+  "cat": "both"
+ },
+ {
+  "mode": 10500,
+  "name": "PDF 1.4 - 1.6 (Acrobat 5 - 8)",
+  "nth_name": "PDF 1.4 - 1.6 (Acrobat 5 - 8)",
+  "john_format": "pdf",
+  "input_kind": "verbatim",
+  "example": "$pdf$2*3*128*-1028*1*16*da42ee15d4b3e08fe5b9ecea0e02ad0f*32*c9b59d72c7c670c42eeb4fca1d2ca15000000000000000000000000000000000*32*c4ff3e868dc87604626c2b8c259297a14d58c6309c70b00afdfb1fbba10ee571",
+  "cat": "both"
+ },
+ {
+  "mode": 10600,
+  "name": "PDF 1.7 Level 3 (Acrobat 9)",
+  "nth_name": "PDF 1.7 Level 3 (Acrobat 9)",
+  "john_format": "pdf",
+  "input_kind": "verbatim",
+  "example": "$pdf$5*5*256*-1028*1*16*20583814402184226866485332754315*127*f95d927a94829db8e2fbfbc9726ebe0a391b22a084ccc2882eb107a74f7884812058381440218422686648533275431500000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000*127*00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000*32*0000000000000000000000000000000000000000000000000000000000000000*32*0000000000000000000000000000000000000000000000000000000000000000",
+  "cat": "both"
+ },
+ {
+  "mode": 10700,
+  "name": "PDF 1.7 Level 8 (Acrobat 10 - 11)",
+  "nth_name": "PDF 1.7 Level 8 (Acrobat 10 - 11)",
+  "john_format": "pdf",
+  "input_kind": "verbatim",
+  "example": "$pdf$5*6*256*-1028*1*16*21240790753544575679622633641532*127*2d1ecff66ea354d3d34325a6503da57e03c199c21b13dd842f8d515826054d8d2124079075354457567962263364153200000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000*127*00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000*32*0000000000000000000000000000000000000000000000000000000000000000*32*0000000000000000000000000000000000000000000000000000000000000000",
+  "cat": "both"
+ },
+ {
+  "mode": 10800,
+  "name": "SHA2-384",
+  "nth_name": "SHA-384",
+  "john_format": "raw-sha384",
+  "input_kind": "verbatim",
+  "example": "07371af1ca1fca7c6941d2399f3610f1e392c56c6d73fddffe38f18c430a2817028dae1ef09ac683b62148a2c8757f42",
+  "cat": "both"
+ },
+ {
+  "mode": 11100,
+  "name": "PostgreSQL CRAM (MD5)",
+  "nth_name": "PostgreSQL Challenge-Response Authentication (MD5)",
+  "john_format": "postgres",
+  "input_kind": "verbatim",
+  "example": "$postgres$postgres*f0784ea5*2091bb7d4725d1ca85e8de6ec349baf6",
+  "cat": "both"
+ },
+ {
+  "mode": 11300,
+  "name": "Bitcoin/Litecoin wallet.dat",
+  "nth_name": "Bitcoin / Litecoin",
+  "john_format": "bitcoin",
+  "input_kind": "verbatim",
+  "example": "$bitcoin$96$d011a1b6a8d675b7a36d0cd2efaca32a9f8dc1d57d6d01a58399ea04e703e8bbb44899039326f7a00f171a7bbc854a54$16$1563277210780230$158555$96$628835426818227243334570448571536352510740823233055715845322741625407685873076027233865346542174$66$625882875480513751851333441623702852811440775888122046360561760525",
+  "cat": "both"
+ },
+ {
+  "mode": 11600,
+  "name": "7-Zip",
+  "nth_name": "7-zip",
+  "john_format": "7z",
+  "input_kind": "verbatim",
+  "example": "$7z$0$19$0$salt$8$f6196259a7326e3f0000000000000000$185065650$112$98$f3bc2a88062c419a25acd40c0c2d75421cf23263f69c51b13f9b1aada41a8a09f9adeae45d67c60b56aad338f20c0dcc5eb811c7a61128ee0746f922cdb9c59096869f341c7a9cb1ac7bb7d771f546b82cf4e6f11a5ecd4b61751e4d8de66dd6e2dfb5b7d1022d2211e2d66ea1703f96",
+  "cat": "both"
+ },
+ {
+  "mode": 12400,
+  "name": "BSDi Crypt, Extended DES",
+  "nth_name": "BSDi Crypt",
+  "john_format": "bsdicrypt",
+  "input_kind": "verbatim",
+  "example": "_9G..8147mpcfKT8g0U.",
+  "cat": "both"
+ },
+ {
+  "mode": 12500,
+  "name": "RAR3-hp",
+  "nth_name": "RAR3-hp",
+  "john_format": "rar",
+  "input_kind": "verbatim",
+  "example": "$RAR3$*0*45109af8ab5f297a*adbf6c5385d7a40373e8f77d7b89d317",
+  "cat": "both"
+ },
+ {
+  "mode": 13000,
+  "name": "RAR5",
+  "nth_name": "RAR5",
+  "john_format": "rar5",
+  "input_kind": "verbatim",
+  "example": "$rar5$16$74575567518807622265582327032280$15$f8b4064de34ac02ecabfe9abdf93ed6a$8$9843834ed0f7c754",
+  "cat": "both"
+ },
+ {
+  "mode": 13100,
+  "name": "Kerberos 5, etype 23, TGS-REP",
+  "nth_name": "Kerberos 5 TGS-REP etype 23",
+  "john_format": "krb5tgs",
+  "input_kind": "verbatim",
+  "example": "$krb5tgs$23$*user$realm$test/spn*$63386d22d359fe42230300d56852c9eb$891ad31d09ab89c6b3b8c5e5de6c06a7f49fd559d7a9a3c32576c8fedf705376cea582ab5938f7fc8bc741acf05c5990741b36ef4311fe3562a41b70a4ec6ecba849905f2385bb3799d92499909658c7287c49160276bca0006c350b0db4fd387adc27c01e9e9ad0c20ed53a7e6356dee2452e35eca2a6a1d1432796fc5c19d068978df74d3d0baf35c77de12456bf1144b6a750d11f55805f5a16ece2975246e2d026dce997fba34ac8757312e9e4e6272de35e20d52fb668c5ed",
+  "cat": "both"
+ },
+ {
+  "mode": 13400,
+  "name": "KeePass 1 AES / without keyfile",
+  "nth_name": "KeePass 1 AES (without keyfile)",
+  "john_format": "KeePass",
+  "input_kind": "verbatim",
+  "example": "$keepass$*1*50000*0*375756b9e6c72891a8e5645a3338b8c8*82afc053e8e1a6cfa39adae4f5fe5e59f545a54d6956593d1709b39cacd7f796*c698fbfc7d1b71431d10611e2216ab21*24a63140f4eb3bfd7d59b7694eea38d1d93a43bc3af989755d2b326286c4d510*1*192*1a65072f436e9da0c9e832eca225a04ab78821b55d9f550860ade2ef8126a2c4050cf4d033374abd3dac6d0c5907c6cbb033643b203825c12e6c9853b5ac17a4809559fe723e01b4a2ab87cc83c8ba7ee4a757b8a0cf1674106f21f6675cba12064443d65436650df10ea0923c4cadfd4bfe341a6f4fa23a1a67f7d12a489fc5410ef6db9f6607905de491d3b3b915852a1b6c231c96366cbdee5ea9bd7f73ffd2f7a579215528ae1bf0ea540947ebfe39ca84bc6cbeded4f8e8fb6ed8f32dd5",
+  "cat": "both"
+ },
+ {
+  "mode": 13600,
+  "name": "WinZip",
+  "nth_name": "WinZip",
+  "john_format": "zip",
+  "input_kind": "verbatim",
+  "example": "$zip2$*0*3*0*e3222d3b65b5a2785b192d31e39ff9de*1320*e*19648c3e063c82a9ad3ef08ed833*3135c79ecb86cd6f48fc*$/zip2$",
+  "cat": "both"
+ },
+ {
+  "mode": 14700,
+  "name": "iTunes backup < 10.011",
+  "nth_name": "iTunes backup < 10.0",
+  "john_format": "itunes-backup",
+  "input_kind": "verbatim",
+  "example": "$itunes_backup$*9*b8e3f3a970239b22ac199b622293fe4237b9d16e74bad2c3c3568cd1bd3c471615a6c4f867265642*10000*4542263740587424862267232255853830404566**",
+  "cat": "both"
+ },
+ {
+  "mode": 14800,
+  "name": "iTunes backup >= 10.011",
+  "nth_name": "iTunes backup >= 10.0",
+  "john_format": "itunes-backup",
+  "input_kind": "verbatim",
+  "example": "$itunes_backup$*10*8b715f516ff8e64442c478c2d9abb046fc6979ab079007d3dbcef3ddd84217f4c3db01362d88fa68*10000*2353363784073608264337337723324886300850*10000000*425b4bb4e200b5fd4c66979c9caca31716052063",
+  "cat": "both"
+ },
+ {
+  "mode": 15100,
+  "name": "Juniper/NetBSD sha1crypt",
+  "nth_name": "SHA-1 Crypt",
+  "john_format": "sha1crypt",
+  "input_kind": "verbatim",
+  "example": "$sha1$15100$jiJDkz0E$E8C7RQAD3NetbSDz7puNAY.5Y2jr",
+  "cat": "both"
+ },
+ {
+  "mode": 15600,
+  "name": "Ethereum Wallet, PBKDF2-HMAC-SHA256",
+  "nth_name": "Ethereum Wallet, PBKDF2-HMAC-SHA256",
+  "john_format": "ethereum",
+  "input_kind": "verbatim",
+  "example": "$ethereum$p*262144*3238383137313130353438343737383736323437353437383831373034343735*06eae7ee0a4b9e8abc02c9990e3730827396e8531558ed15bb733faf12a44ce1*e6d5891d4f199d31ec434fe25d9ecc2530716bc3b36d5bdbc1fab7685dda3946",
+  "cat": "both"
+ },
+ {
+  "mode": 16300,
+  "name": "Ethereum Pre-Sale Wallet, PBKDF2-HMAC-SHA256",
+  "nth_name": "Ethereum Pre-Sale Wallet, PBKDF2-HMAC-SHA256",
+  "john_format": "ethereum",
+  "input_kind": "verbatim",
+  "example": "$ethereum$w*e94a8e49deac2d62206bf9bfb7d2aaea7eb06c1a378cfc1ac056cc599a569793c0ecc40e6a0c242dee2812f06b644d70f43331b1fa2ce4bd6cbb9f62dd25b443235bdb4c1ffb222084c9ded8c719624b338f17e0fd827b34d79801298ac75f74ed97ae16f72fccecf862d09a03498b1b8bd1d984fc43dd507ede5d4b6223a582352386407266b66c671077eefc1e07b5f42508bf926ab5616658c984968d8eec25c9d5197a4a30eed54c161595c3b4d558b17ab8a75ccca72b3d949919d197158ea5cfbc43ac7dd73cf77807dc2c8fe4ef1e942ccd11ec24fe8a410d48ef4b8a35c93ecf1a21c51a51a08f3225fbdcc338b1e7fdafd7d94b82a81d88c2e9a429acc3f8a5974eafb7af8c912597eb6fdcd80578bd12efddd99de47b44e7c8f6c38f2af3116b08796172eda89422e9ea9b99c7f98a7e331aeb4bb1b06f611e95082b629332c31dbcfd878aed77d300c9ed5c74af9cd6f5a8c4a261dd124317fb790a04481d93aec160af4ad8ec84c04d943a869f65f07f5ccf8295dc1c876f30408eac77f62192cbb25842470b4a5bdb4c8096f56da7e9ed05c21f61b94c54ef1c2e9e417cce627521a40a99e357dd9b7a7149041d589cbacbe0302db57ddc983b9a6d79ce3f2e9ae8ad45fa40b934ed6b36379b780549ae7553dbb1cab238138c05743d0103335325bd90e27d8ae1ea219eb8905503c5ad54fa12d22e9a7d296eee07c8a7b5041b8d56b8af290274d01eb0e4ad174eb26b23b5e9fb46ff7f88398e6266052292acb36554ccb9c2c03139fe72d3f5d30bd5d10bd79d7cb48d2ab24187d8efc3750d5a24980fb12122591455d14e75421a2074599f1cc9fdfc8f498c92ad8b904d3c4307f80c46921d8128*f3abede76ac15228f1b161dd9660bb9094e81b1b*d201ccd492c284484c7824c4d37b1593",
+  "cat": "both"
+ },
+ {
+  "mode": 16600,
+  "name": "Electrum Wallet (Salt-Type 1-3)",
+  "nth_name": "Electrum Wallet (Salt-Type 1-3)",
+  "john_format": "electrum",
+  "input_kind": "verbatim",
+  "example": "$electrum$1*44358283104603165383613672586868*c43a6632d9f59364f74c395a03d8c2ea",
+  "cat": "both"
+ },
+ {
+  "mode": 17200,
+  "name": "PKZIP (Compressed)",
+  "nth_name": "PKZIP (Compressed)",
+  "john_format": "pkzip",
+  "input_kind": "verbatim",
+  "example": "$pkzip2$1*1*2*0*e3*1c5*eda7a8de*0*28*8*e3*eda7*5096*a9fc1f4e951c8fb3031a6f903e5f4e3211c8fdc4671547bf77f6f682afbfcc7475d83898985621a7af9bccd1349d1976500a68c48f630b7f22d7a0955524d768e34868880461335417ddd149c65a917c0eb0a4bf7224e24a1e04cf4ace5eef52205f4452e66ded937db9545f843a68b1e84a2e933cc05fb36d3db90e6c5faf1bee2249fdd06a7307849902a8bb24ec7e8a0886a4544ca47979a9dfeefe034bdfc5bd593904cfe9a5309dd199d337d3183f307c2cb39622549a5b9b8b485b7949a4803f63f67ca427a0640ad3793a519b2476c52198488e3e2e04cac202d624fb7d13c2*$/pkzip2$",
+  "cat": "both"
+ },
+ {
+  "mode": 17210,
+  "name": "PKZIP (Uncompressed)",
+  "nth_name": "PKZIP (Uncompressed)",
+  "john_format": "pkzip",
+  "input_kind": "verbatim",
+  "example": "$pkzip2$1*1*2*0*1d1*1c5*eda7a8de*0*28*0*1d1*eda7*5096*1dea673da43d9fc7e2be1a1f4f664269fceb6cb88723a97408ae1fe07f774d31d1442ea8485081e63f919851ca0b7588d5e3442317fff19fe547a4ef97492ed75417c427eea3c4e146e16c100a2f8b6abd7e5988dc967e5a0e51f641401605d673630ea52ebb04da4b388489901656532c9aa474ca090dbac7cf8a21428d57b42a71da5f3d83fed927361e5d385ca8e480a6d42dea5b4bf497d3a24e79fc7be37c8d1721238cbe9e1ea3ae1eb91fc02aabdf33070d718d5105b70b3d7f3d2c28b3edd822e89a5abc0c8fee117c7fbfbfd4b4c8e130977b75cb0b1da080bfe1c0859e6483c42f459c8069d45a76220e046e6c2a2417392fd87e4aa4a2559eaab3baf78a77a1b94d8c8af16a977b4bb45e3da211838ad044f209428dba82666bf3d54d4eed82c64a9b3444a44746b9e398d0516a2596d84243b4a1d7e87d9843f38e45b6be67fd980107f3ad7b8453d87300e6c51ac9f5e3f6c3b702654440c543b1d808b62f7a313a83b31a6faaeedc2620de7057cd0df80f70346fe2d4dccc318f0b5ed128bcf0643e63d754bb05f53afb2b0fa90b34b538b2ad3648209dff587df4fa18698e4fa6d858ad44aa55d2bba3b08dfdedd3e28b8b7caf394d5d9d95e452c2ab1c836b9d74538c2f0d24b9b577*$/pkzip2$",
+  "cat": "both"
+ },
+ {
+  "mode": 17220,
+  "name": "PKZIP (Compressed Multi-File)",
+  "nth_name": "PKZIP (Compressed Multi-File)",
+  "john_format": "pkzip",
+  "input_kind": "verbatim",
+  "example": "$pkzip2$3*1*1*0*8*24*a425*8827*d1730095cd829e245df04ebba6c52c0573d49d3bbeab6cb385b7fa8a28dcccd3098bfdd7*1*0*8*24*2a74*882a*51281ac874a60baedc375ca645888d29780e20d4076edd1e7154a99bde982152a736311f*2*0*e3*1c5*eda7a8de*0*29*8*e3*eda7*5096*1455781b59707f5151139e018bdcfeebfc89bc37e372883a7ec0670a5eafc622feb338f9b021b6601a674094898a91beac70e41e675f77702834ca6156111a1bf7361bc9f3715d77dfcdd626634c68354c6f2e5e0a7b1e1ce84a44e632d0f6e36019feeab92fb7eac9dda8df436e287aafece95d042059a1b27d533c5eab62c1c559af220dc432f2eb1a38a70f29e8f3cb5a207704274d1e305d7402180fd47e026522792f5113c52a116d5bb25b67074ffd6f4926b221555234aabddc69775335d592d5c7d22462b75de1259e8342a9ba71cb06223d13c7f51f13be2ad76352c3b8ed*$/pkzip2$",
+  "cat": "both"
+ },
+ {
+  "mode": 17225,
+  "name": "PKZIP (Mixed Multi-File)",
+  "nth_name": "PKZIP (Mixed Multi-File)",
+  "john_format": "pkzip",
+  "input_kind": "verbatim",
+  "example": "$pkzip2$3*1*1*0*0*24*3e2c*3ef8*0619e9d17ff3f994065b99b1fa8aef41c056edf9fa4540919c109742dcb32f797fc90ce0*1*0*8*24*431a*3f26*18e2461c0dbad89bd9cc763067a020c89b5e16195b1ac5fa7fb13bd246d000b6833a2988*2*0*23*17*1e3c1a16*2e4*2f*0*23*1e3c*3f2d*54ea4dbc711026561485bbd191bf300ae24fa0997f3779b688cdad323985f8d3bb8b0c*$/pkzip2$",
+  "cat": "both"
+ },
+ {
+  "mode": 17230,
+  "name": "PKZIP (Mixed Multi-File Checksum-Only)",
+  "nth_name": "PKZIP (Mixed Multi-File Checksum-Only)",
+  "john_format": "pkzip",
+  "input_kind": "verbatim",
+  "example": "$pkzip2$8*1*1*0*8*24*a425*8827*3bd479d541019c2f32395046b8fbca7e1dca218b9b5414975be49942c3536298e9cc939e*1*0*8*24*2a74*882a*537af57c30fd9fd4b3eefa9ce55b6bff3bbfada237a7c1dace8ebf3bb0de107426211da3*1*0*8*24*2a74*882a*5f406b4858d3489fd4a6a6788798ac9b924b5d0ca8b8e5a6371739c9edcfd28c82f75316*1*0*8*24*2a74*882a*1843aca546b2ea68bd844d1e99d4f74d86417248eb48dd5e956270e42a331c18ea13f5ed*1*0*8*24*2a74*882a*aca3d16543bbfb2e5d2659f63802e0fa5b33e0a1f8ae47334019b4f0b6045d3d8eda3af1*1*0*8*24*2a74*882a*fbe0efc9e10ae1fc9b169bd060470bf3e39f09f8d83bebecd5216de02b81e35fe7e7b2f2*1*0*8*24*2a74*882a*537886dbabffbb7cac77deb01dc84760894524e6966183b4478a4ef56f0c657375a235a1*1*0*8*24*eda7*5096*40eb30ef1ddd9b77b894ed46abf199b480f1e5614fde510855f92ae7b8026a11f80e4d5f*$/pkzip2$",
+  "cat": "both"
+ },
+ {
+  "mode": 17400,
+  "name": "SHA3-256",
+  "nth_name": "SHA3-256",
+  "john_format": "dynamic_380",
+  "input_kind": "verbatim",
+  "example": "d60fcf6585da4e17224f58858970f0ed5ab042c3916b76b0b828e62eaf636cbd",
+  "cat": "both"
+ },
+ {
+  "mode": 17600,
+  "name": "SHA3-512",
+  "nth_name": "SHA3-512",
+  "john_format": "raw-sha3",
+  "input_kind": "verbatim",
+  "example": "7c2dc1d743735d4e069f3bda85b1b7e9172033dfdd8cd599ca094ef8570f3930c3f2c0b7afc8d6152ce4eaad6057a2ff22e71934b3a3dd0fb55a7fc84a53144e",
+  "cat": "both"
+ },
+ {
+  "mode": 18900,
+  "name": "Android Backup",
+  "nth_name": "Android Backup",
+  "john_format": "androidbackup",
+  "input_kind": "verbatim",
+  "example": "$ab$5*0*10000*b8900e4885ff9cad8f01ee1957a43bd633fea12491440514ae27aa83f2f5c006ec7e7fa0bce040add619919b4eb60608304b7d571a2ed87fd58c9ad6bc5fcf4c*7d254d93e16be9312fb1ccbfc6265c40cb0c5eab7b605a95a116e2383fb1cf12b688223f96221dcd2bf5410d4ca6f90e0789ee00157fa91658b42665d6b6844c*fc9f6be604d1c59ac32664ec2c5b9b30*00c4972149af3adcc235899e9d20611ea6e8de2212afcb9fcfefde7e35b691c2d0994eb47e4f9a260526ba47f4caea71af9c7fadcd5685d50126276f6acdd59966528b13ccc26036a0eaba2f2451aa64b05766d0edd03c988dcf87e2a9eec52d",
+  "cat": "both"
+ },
+ {
+  "mode": 20300,
+  "name": "Python passlib pbkdf2-sha256",
+  "nth_name": "PBKDF2-SHA256(Generic)",
+  "john_format": "pbkdf2-hmac-sha256",
+  "input_kind": "verbatim",
+  "example": "$pbkdf2-sha256$29000$x9h7j/Ge8x6DMEao1VqrdQ$kra3R1wEnY8mPdDWOpTqOTINaAmZvRMcYd8u5OBQP9A",
+  "cat": "both"
+ },
+ {
+  "mode": 21700,
+  "name": "Electrum Wallet (Salt-Type 4)",
+  "nth_name": "Electrum Wallet (Salt-Type 4)",
+  "john_format": "electrum",
+  "input_kind": "verbatim",
+  "example": "$electrum$4*03eae309d8bda5dcbddaae8145469193152763894b7260a6c4ba181b3ac2ed5653*8c594086a64dc87a9c1f8a69f646e31e8d3182c3c722def4427aa20684776ac26092c6f60bf2762e27adfa93fe1e952dcb8d6362224b9a371953aa3a2edb596ce5eb4c0879c4353f2cc515ec6c9e7a6defa26c5df346d18a62e9d40fcc606bc8c34322bf2212f77770a683788db0baf4cb43595c2a27fe5ff8bdcb1fd915bcd725149d8ee8f14c71635fecb04da5dde97584f4581ceb7d907dceed80ae5daa8352dda20b25fd6001e99a96b7cf839a36cd3f5656304e6998c18e03dd2fb720cb41386c52910c9cb83272c3d50f3a6ff362ab8389b0c21c75133c971df0a75b331796371b060b32fe1673f4a041d7ae08bbdeffb45d706eaf65f99573c07972701c97766b4d7a8a03bba0f885eb3845dfd9152286e1de1f93e25ce04c54712509166dda80a84c2d34652f68e6c01e662f8b1cc7c15103a4502c29332a4fdbdda470c875809e15aab3f2fcb061ee96992ad7e8ab9da88203e35f47d6e88b07a13b0e70ef76de3be20dc06facbddc1e47206b16b44573f57396265116b4d243e77d1c98bc2b28aa3ec0f8d959764a54ecdd03d8360ff2823577fe2183e618aac15b30c1d20986841e3d83c0bfabcedb7c27ddc436eb7113db927e0beae7522b04566631a090b214660152a4f4a90e19356e66ee7309a0671b2e7bfde82667538d193fc7e397442052c6c611b6bf0a04f629a1dc7fa9eb44bfad1bfc6a0bce9f0564c3b483737e447720b7fd038c9a961a25e9594b76bf8c8071c83fcacd689c7469f698ee4aee4d4f626a73e21ce4967e705e4d83e1145b4260330367d8341c84723a1b02567ffbab26aac3afd1079887b4391f05d09780fc65f8b4f68cd51391c06593919d7eafd0775f83045b8f5c2e59cef902ff500654ea29b7623c7594ab2cc0e05ffe3f10abc46c9c5dac824673c307dcbff5bc5f3774141ff99f6a34ec4dd8a58d154a1c72636a2422b8fafdef399dec350d2b91947448582d52291f2261d264d29399ae3c92dc61769a49224af9e7c98d74190f93eb49a44db7587c1a2afb5e1a4bec5cdeb8ad2aac9728d5ae95600c52e9f063c11cdb32b7c1d8435ce76fcf1fa562bd38f14bf6c303c70fb373d951b8a691ab793f12c0f3336d6191378bccaed32923bba81868148f029e3d5712a2fb9f610997549710716db37f7400690c8dfbed12ff0a683d8e4d0079b380e2fd856eeafb8c6eedfac8fb54dacd6bd8a96e9f8d23ea87252c1a7c2b53efc6e6aa1f0cc30fbaaf68ee7d46666afc15856669cd9baebf9397ff9f322cce5285e68a985f3b6aadce5e8f14e9f9dd16764bc4e9f62168aa265d8634ab706ed40b0809023f141c36717bd6ccef9ec6aa6bfd2d00bda9375c2fee9ebba49590a166*1b0997cf64bb2c2ff88cb87bcacd9729d404bd46db18117c20d94e67c946fedc",
+  "cat": "both"
+ },
+ {
+  "mode": 21800,
+  "name": "Electrum Wallet (Salt-Type 5)",
+  "nth_name": "Electrum Wallet (Salt-Type 5)",
+  "john_format": "electrum",
+  "input_kind": "verbatim",
+  "example": "$electrum$5*02170fee7c35f1ef3b229edc90fbd0793b688a0d6f41137a97aab2343d315cce16*94cf72d8f5d774932b414a3344984859e43721268d2eb35fa531de5a2fc7024b463c730a54f4f46229dd9fede5034b19ac415c2916e9c16b02094f845795df0c397ff76d597886b1f9e014ad1a8f64a3f617d9900aa645b3ba86f16ce542251fc22c41d93fa6bc118be96d9582917e19d2a299743331804cfc7ce2c035367b4cbcfb70adfb1e10a0f2795769f2165d8fd13daa8b45eeac495b5b63e91a87f63b42e483f84a881e49adecacf6519cb564694b42dd9fe80fcbc6cdb63cf5ae33f35255266f5c2524dd93d3cc15eba0f2ccdc3c109cc2d7e8f711b8b440f168caf8b005e8bcdfe694148e94a04d2a738f09349a96600bd8e8edae793b26ebae231022f24e96cb158db141ac40400a9e9ef099e673cfe017281537c57f82fb45c62bdb64462235a6eefb594961d5eb2c46537958e4d04250804c6e9f343ab7a0db07af6b8a9d1a6c5cfcd311b8fb8383ac9ed9d98d427d526c2f517fc97473bd87cb59899bd0e8fb8c57fa0f7e0d53daa57c972cf92764af4b1725a5fb8f504b663ec519731929b3caaa793d8ee74293eee27d0e208a60e26290bc546e6fa9ed865076e13febfea249729218c1b5752e912055fbf993fbac5df2cca2b37c5e0f9c30789858ceeb3c482a8db123966775aeed2eee2fc34efb160d164929f51589bff748ca773f38978bff3508d5a7591fb2d2795df983504a788071f469d78c88fd7899cabbc5804f458653d0206b82771a59522e1fa794d7de1536c51a437f5d6df5efd6654678e5794ca429b5752e1103340ed80786f1e9da7f5b39af628b2212e4d88cd36b8a7136d50a6b6e275ab406ba7c57cc70d77d01c4c16e9363901164fa92dc9e9b99219d5376f24862e775968605001e71b000e2c7123b4b43f3ca40db17efd729388782e46e64d43ccb947db4eb1473ff1a3836b74fe312cd1a33b73b8b8d80c087088932277773c329f2f66a01d6b3fc1e651c56959ebbed7b14a21b977f3acdedf1a0d98d519a74b50c39b3052d840106da4145345d86ec0461cddafacc2a4f0dd646457ad05bf04dcbcc80516a5c5ed14d2d639a70e77b686f19cbfb63f546d81ae19cc8ba35cce3f3b5b9602df25b678e14411fecec87b8347f5047513df415c6b1a3d39871a6bcb0f67d9cf8311596deae45fd1d84a04fd58f1fd55c5156b7309af09094c99a53674809cb87a45f95a2d69f9997a38085519cb4e056f9efd56672a2c1fe927d5ea8eec25b8aff6e56f9a2310f1a481daf407b8adf16201da267c59973920fd21bb087b88123ef98709839d6a3ee34efb8ccd5c15ed0e46cff3172682769531164b66c8689c35a26299dd26d09233d1f64f9667474141cf9c6a6de7f2bc52c3bb44cfe679ff4b912c06df406283836b3581773cb76d375304f46239da5996594a8d03b14c02f1b35a432dc44a96331242ae31174*33a7ee59d6d17ed1ee99dc0a71771227e6f3734b17ba36eb589bdced56244135",
+  "cat": "both"
+ },
+ {
+  "mode": 22100,
+  "name": "BitLocker",
+  "nth_name": "BitLocker",
+  "john_format": "bitlocker",
+  "input_kind": "verbatim",
+  "example": "$bitlocker$1$16$6f972989ddc209f1eccf07313a7266a2$1048576$12$3a33a8eaff5e6f81d907b591$60$316b0f6d4cb445fb056f0e3e0633c413526ff4481bbf588917b70a4e8f8075f5ceb45958a800b42cb7ff9b7f5e17c6145bf8561ea86f52d3592059fb",
+  "cat": "both"
+ },
+ {
+  "mode": 23001,
+  "name": "SecureZIP AES-128",
+  "nth_name": "SecureZIP AES-128",
+  "john_format": "securezip",
+  "input_kind": "verbatim",
+  "example": "$zip3$*0*1*128*0*b4630625c92b6e7848f6fd86*df2f62611b3d02d2c7e05a48dad57c7d93b0bac1362261ab533807afb69db856676aa6e350320130b5cbf27c55a48c0f75739654ac312f1cf5c37149557fc88a92c7e3dde8d23edd2b839036e88092a708b7e818bf1b6de92f0efb5cce184cceb11db6b3ca0527d0bdf1f1137ee6660d9890928cd80542ac1f439515519147c14d965b5ba107c6227f971e3e115170bf*0*0*0*file.txt",
+  "cat": "both"
+ },
+ {
+  "mode": 23002,
+  "name": "SecureZIP AES-192",
+  "nth_name": "SecureZIP AES-192",
+  "john_format": "securezip",
+  "input_kind": "verbatim",
+  "example": "$zip3$*0*1*192*0*53ff2de8c280778e1e0ab997*603eb37dbab9ea109e2c405e37d8cae1ec89e1e0d0b9ce5bf55d1b571c343b6a3df35fe381c30249cb0738a9b956ba8e52dfc5552894296300446a771032776c811ff8a71d9bb3c4d6c37016c027e41fea2d157d5b0ce17804b1d7c1606b7c1121d37851bd705e001f2cd755bbf305966d129a17c1d48ff8e87cfa41f479090cd456527db7d1d43f9020ad8e73f851a5*0*0*0*file.txt",
+  "cat": "both"
+ },
+ {
+  "mode": 23003,
+  "name": "SecureZIP AES-256",
+  "nth_name": "SecureZIP AES-256",
+  "john_format": "securezip",
+  "input_kind": "verbatim",
+  "example": "$zip3$*0*1*256*0*39bff47df6152a0214d7a967*65ff418ffb3b1198cccdef0327c03750f328d6dd5287e00e4c467f33b92a6ef40a74bb11b5afad61a6c3c9b279d8bd7961e96af7b470c36fc186fd3cfe059107021c9dea0cf206692f727eeca71f18f5b0b6ee1f702b648bba01aa21c7b7f3f0f7d547838aad46868155a04214f22feef7b31d7a15e1abe6dba5e569c62ee640783bb4a54054c2c69e93ece9f1a2af9d*0*0*0*file.txt",
+  "cat": "both"
+ },
+ {
+  "mode": 23700,
+  "name": "RAR3-p (Uncompressed)",
+  "nth_name": "RAR3-p (Uncompressed)",
+  "john_format": "rar",
+  "input_kind": "verbatim",
+  "example": "$RAR3$*1*e54a73729887cb53*49b0a846*16*14*1*34620bcca8176642a210b1051901921e*30",
+  "cat": "both"
+ },
+ {
+  "mode": 23800,
+  "name": "RAR3-p (Compressed)",
+  "nth_name": "RAR3-p (Compressed)",
+  "john_format": "rar",
+  "input_kind": "verbatim",
+  "example": "$RAR3$*1*ad56eb40219c9da2*834064ce*32*13*1*eb47b1abe17a1a75bce6c92ab1cef3f4126035ea95deaf08b3f32a0c7b8078e1*33",
+  "cat": "both"
+ },
+ {
+  "mode": 27000,
+  "name": "NetNTLMv1 / NetNTLMv1+ESS (NT)22",
+  "nth_name": "NetNTLMv1 / NetNTLMv1+ESS (NT)22",
+  "john_format": "netntlm",
+  "input_kind": "netntlm",
+  "example": "::5V4T:ada06359242920a500000000000000000000000000000000:0556d5297b5daa70eaffde82ef99293a3f3bb59b7c9704ea:9c23f6c094853920",
+  "cat": "both"
+ },
+ {
+  "mode": 27100,
+  "name": "NetNTLMv2 (NT)22",
+  "nth_name": "NetNTLMv2 (NT)22",
+  "john_format": "netntlmv2",
+  "input_kind": "netntlm",
+  "example": "0UL5G37JOI0SX::6VB1IS0KA74:ebe1afa18b7fbfa6:aab8bf8675658dd2a939458a1077ba08:010100000000000031c8aa092510945398b9f7b7dde1a9fb00000000f7876f2b04b700",
+  "cat": "both"
+ },
+ {
+  "mode": 0,
+  "name": "Argon2i",
+  "nth_name": "Argon2i",
+  "john_format": "argon2",
+  "input_kind": "verbatim",
+  "example": "$argon2d$v=19$m=4096,t=3,p=1$ZGFtYWdlX2RvbmU$w9w3s5/zV8+PcAZlJhnTCOE+vBkZssmZf6jOq3dKv50",
+  "cat": "johnonly"
+ },
+ {
+  "mode": 0,
+  "name": "Eggdrop IRC Bot",
+  "nth_name": "Eggdrop IRC Bot",
+  "john_format": "bfegg",
+  "input_kind": "verbatim",
+  "example": "+9F93o1OxwgK1",
+  "cat": "johnonly"
+ },
+ {
+  "mode": 0,
+  "name": "Dahua",
+  "nth_name": "Dahua",
+  "john_format": "dahua",
+  "input_kind": "verbatim",
+  "example": "$dahua$4WzwxXxM",
+  "cat": "johnonly"
+ },
+ {
+  "mode": 0,
+  "name": "RIPEMD-256",
+  "nth_name": "RIPEMD-256",
+  "john_format": "dynamic_140",
+  "input_kind": "verbatim",
+  "example": "$dynamic_140$1419109aa0de60e6ba0b6d2b2f602c13b07e97b5ffc85b6be2297badc699262f",
+  "cat": "johnonly"
+ },
+ {
+  "mode": 0,
+  "name": "RIPEMD-320",
+  "nth_name": "RIPEMD-320",
+  "john_format": "dynamic_150",
+  "input_kind": "verbatim",
+  "example": "$dynamic_150$303aa1dcb731cd4e4bff2a60971eb7376c6c47cb59947c804776d115470183c8cc2e487337b45412",
+  "cat": "johnonly"
+ },
+ {
+  "mode": 0,
+  "name": "md5(utf16($pass))",
+  "nth_name": "md5(utf16($pass))",
+  "john_format": "dynamic_29",
+  "input_kind": "verbatim",
+  "example": "$dynamic_29$16c47151c18ac087cd12b3a70746c790",
+  "cat": "johnonly"
+ },
+ {
+  "mode": 0,
+  "name": "Haval-256 (4 rounds)",
+  "nth_name": "Haval-256 (4 rounds)",
+  "john_format": "dynamic_290",
+  "input_kind": "verbatim",
+  "example": "$dynamic_290$8f409f1bb6b30c5016fdce55f652642261575bedca0b9533f32f5455459142b5",
+  "cat": "johnonly"
+ },
+ {
+  "mode": 0,
+  "name": "Haval-256 (5 rounds)",
+  "nth_name": "Haval-256 (5 rounds)",
+  "john_format": "dynamic_300",
+  "input_kind": "verbatim",
+  "example": "$dynamic_300$976cd6254c337969e5913b158392a2921af16fca51f5601d486e0a9de01156e7",
+  "cat": "johnonly"
+ },
+ {
+  "mode": 0,
+  "name": "md4($salt.$pass)",
+  "nth_name": "md4($salt.$pass)",
+  "john_format": "dynamic_31",
+  "input_kind": "verbatim",
+  "example": "$dynamic_31$5f4de0716cc8e0c8ebbd20f5adbdc09f$fHyMBLzW",
+  "cat": "johnonly"
+ },
+ {
+  "mode": 0,
+  "name": "md4($pass.$salt)",
+  "nth_name": "md4($pass.$salt)",
+  "john_format": "dynamic_32",
+  "input_kind": "verbatim",
+  "example": "$dynamic_32$7587e30d68ce5d7e2d4e7d98a8f69ff5$RAkUuD88",
+  "cat": "johnonly"
+ },
+ {
+  "mode": 0,
+  "name": "PANAMA",
+  "nth_name": "PANAMA",
+  "john_format": "dynamic_320",
+  "input_kind": "verbatim",
+  "example": "$dynamic_320$a2a70386b81fb918be17f00ff3e3b376a0462c4dc2eec7f2c63202c8874c037d",
+  "cat": "johnonly"
+ },
+ {
+  "mode": 0,
+  "name": "md4(utf16($pass))",
+  "nth_name": "md4(utf16($pass))",
+  "john_format": "dynamic_33",
+  "input_kind": "verbatim",
+  "example": "$dynamic_33$aacd12d27c87cac8fc0b8538aed6f058",
+  "cat": "johnonly"
+ },
+ {
+  "mode": 0,
+  "name": "Skein-224",
+  "nth_name": "Skein-224",
+  "john_format": "dynamic_330",
+  "input_kind": "verbatim",
+  "example": "$dynamic_330$0c71f7dda7e1fb752544c93e821c2a0a1f991a694db5f60fd48de904",
+  "cat": "johnonly"
+ },
+ {
+  "mode": 0,
+  "name": "md5(md4($pass))",
+  "nth_name": "md5(md4($pass))",
+  "john_format": "dynamic_34",
+  "input_kind": "verbatim",
+  "example": "$dynamic_34$70bd0343fde5c0ce439b8eaed1c5930d",
+  "cat": "johnonly"
+ },
+ {
+  "mode": 0,
+  "name": "Skein-384",
+  "nth_name": "Skein-384",
+  "john_format": "dynamic_350",
+  "input_kind": "verbatim",
+  "example": "$dynamic_350$b4329745321c8f6b788a04526dad856b4a87f510ee496b743f61b048209fc3261c1ebbb8a35040a7ff58c34378c4536c",
+  "cat": "johnonly"
+ },
+ {
+  "mode": 0,
+  "name": "net-md5",
+  "nth_name": "net-md5",
+  "john_format": "dynamic_39",
+  "input_kind": "verbatim",
+  "example": "$dynamic_39$7d53f3e19b84242657361938a144536a$8WCoX6IuLNNs8VGgxCwubdW5IQgNffRn93DlpDVck29B1PY8Jr7KrIWdBA9p",
+  "cat": "johnonly"
+ },
+ {
+  "mode": 0,
+  "name": "SHA3-384",
+  "nth_name": "SHA3-384",
+  "john_format": "dynamic_390",
+  "input_kind": "verbatim",
+  "example": "$dynamic_390$ec01498288516fc926459f58e2c6ad8df9b473cb0fc08c2596da7cf0e49be4b298d88cea927ac7f539f1edf228376d25",
+  "cat": "johnonly"
+ },
+ {
+  "mode": 0,
+  "name": "sha224($salt.$pass)",
+  "nth_name": "sha224($salt.$pass)",
+  "john_format": "dynamic_51",
+  "input_kind": "verbatim",
+  "example": "$dynamic_51$0b6ab0ba2c3dd88e825c465183d855322dc389396115a2b8b942552d$Zg",
+  "cat": "johnonly"
+ },
+ {
+  "mode": 0,
+  "name": "sha224($pass.$salt))",
+  "nth_name": "sha224($pass.$salt))",
+  "john_format": "dynamic_52",
+  "input_kind": "verbatim",
+  "example": "$dynamic_52$c02cea6414abbb26b353ffa55380b4da38b56f93f550167460f2b2e8$d495DQCK",
+  "cat": "johnonly"
+ },
+ {
+  "mode": 0,
+  "name": "sha224(sha224($pass))",
+  "nth_name": "sha224(sha224($pass))",
+  "john_format": "dynamic_53",
+  "input_kind": "verbatim",
+  "example": "$dynamic_53$9045f340c4c6cb4c9d2175d5a966cf06d1dcbbfbb59a352156a4b7c4",
+  "cat": "johnonly"
+ },
+ {
+  "mode": 0,
+  "name": "sha224(sha224_raw($pass))",
+  "nth_name": "sha224(sha224_raw($pass))",
+  "john_format": "dynamic_54",
+  "input_kind": "verbatim",
+  "example": "$dynamic_54$dd5585fdb1252a3efa02bf9f922afabe9597ddcfe57f229e0ecd4c02",
+  "cat": "johnonly"
+ },
+ {
+  "mode": 0,
+  "name": "sha224(sha224($pass).$salt)",
+  "nth_name": "sha224(sha224($pass).$salt)",
+  "john_format": "dynamic_55",
+  "input_kind": "verbatim",
+  "example": "$dynamic_55$aa76e5957376e31952715529cd72ec81d3c076d2152d8b5c8d0efb16$cVfR3OJX",
+  "cat": "johnonly"
+ },
+ {
+  "mode": 0,
+  "name": "sha224($salt.sha224($pass))",
+  "nth_name": "sha224($salt.sha224($pass))",
+  "john_format": "dynamic_56",
+  "input_kind": "verbatim",
+  "example": "$dynamic_56$0c8b6bb4c29742f326aab75dacde2cba0c924f541ac8af44b7c448cb$WFJsOVXq",
+  "cat": "johnonly"
+ },
+ {
+  "mode": 0,
+  "name": "sha224(sha224($salt).sha224($pass))",
+  "nth_name": "sha224(sha224($salt).sha224($pass))",
+  "john_format": "dynamic_57",
+  "input_kind": "verbatim",
+  "example": "$dynamic_57$fb133d9adb3d7cd284311ec909b0168a020554e184adcaac4f018e18$w21ElJCa",
+  "cat": "johnonly"
+ },
+ {
+  "mode": 0,
+  "name": "sha224(sha224($pass).sha224($pass))",
+  "nth_name": "sha224(sha224($pass).sha224($pass))",
+  "john_format": "dynamic_58",
+  "input_kind": "verbatim",
+  "example": "$dynamic_58$960f782c001ed315755b7f42a6e36166b7cb580006633ef4bd6fcd10",
+  "cat": "johnonly"
+ },
+ {
+  "mode": 0,
+  "name": "sha384($salt.$pass)",
+  "nth_name": "sha384($salt.$pass)",
+  "john_format": "dynamic_71",
+  "input_kind": "verbatim",
+  "example": "$dynamic_71$2cc3894a72439a47e4558ff278076ef8f432454e18dc94f9f972c05f4c28259adaa3906551e1b30b3459c8e4c67b939d$EH",
+  "cat": "johnonly"
+ },
+ {
+  "mode": 0,
+  "name": "sha384($pass.$salt)",
+  "nth_name": "sha384($pass.$salt)",
+  "john_format": "dynamic_72",
+  "input_kind": "verbatim",
+  "example": "$dynamic_72$3bced5eee31c2ba9493bcd07e56536cc1c6f9f7709520b425a759a54fcec0d7a53680812716407a6e0b6e757631996d5$b9WL2vC8",
+  "cat": "johnonly"
+ },
+ {
+  "mode": 0,
+  "name": "sha384(sha384($pass))",
+  "nth_name": "sha384(sha384($pass))",
+  "john_format": "dynamic_73",
+  "input_kind": "verbatim",
+  "example": "$dynamic_73$d1c7baa840529e4f64dd82de1ffa6f1912b028ccab35d9cca431d50388711a65cdadb3920dc34baf696ccd972a4c7ef9",
+  "cat": "johnonly"
+ },
+ {
+  "mode": 0,
+  "name": "sha384(sha384_raw($pass))",
+  "nth_name": "sha384(sha384_raw($pass))",
+  "john_format": "dynamic_74",
+  "input_kind": "verbatim",
+  "example": "$dynamic_74$dbc81fc4a583f0a9e29381cc61fbc38fb1beac9057c4256a0700601f8980bb9da1856e31af5fb36d4aef3f91605ff57e",
+  "cat": "johnonly"
+ },
+ {
+  "mode": 0,
+  "name": "sha384(sha384($pass).$salt)",
+  "nth_name": "sha384(sha384($pass).$salt)",
+  "john_format": "dynamic_75",
+  "input_kind": "verbatim",
+  "example": "$dynamic_75$f14c57288d45d58bb0ab24ed03209cb0b5ac57963d4a454536b4415d8e7e11753208c52ac923d54726cfd197af956fd0$W1QG1oNr",
+  "cat": "johnonly"
+ },
+ {
+  "mode": 0,
+  "name": "sha384($salt.sha384($pass))",
+  "nth_name": "sha384($salt.sha384($pass))",
+  "john_format": "dynamic_76",
+  "input_kind": "verbatim",
+  "example": "$dynamic_76$b2ae724870d28da5111060fda398c9516f04f556fccb22d819de9801a26120eaf85fe9e209fe618d6a2a8f89e30ffc5e$4uS21WR2",
+  "cat": "johnonly"
+ },
+ {
+  "mode": 0,
+  "name": "sha384(sha384($salt).sha384($pass))",
+  "nth_name": "sha384(sha384($salt).sha384($pass))",
+  "john_format": "dynamic_77",
+  "input_kind": "verbatim",
+  "example": "$dynamic_77$a5c0d19086b33e8751c4ed51e16b8809938d9587fbb86c21faf17acd652dd2dfb1602f0a9a92ae15dc058e6e09a69b23$6fe9QLsN",
+  "cat": "johnonly"
+ },
+ {
+  "mode": 0,
+  "name": "sha384(sha384($pass).sha384($pass))",
+  "nth_name": "sha384(sha384($pass).sha384($pass))",
+  "john_format": "dynamic_78",
+  "input_kind": "verbatim",
+  "example": "$dynamic_78$bcc4c9d333738be9668acee9859c53e137fd513185167df88eecf5cf91060a62164ea3570940a4ef4381300fcf232eba",
+  "cat": "johnonly"
+ },
+ {
+  "mode": 0,
+  "name": "Haval-128",
+  "nth_name": "Haval-128",
+  "john_format": "haval-128-4",
+  "input_kind": "verbatim",
+  "example": "EE6BBF4D6A46A679B3A856C88538BB98",
+  "cat": "johnonly"
+ },
+ {
+  "mode": 0,
+  "name": "MD2",
+  "nth_name": "MD2",
+  "john_format": "md2",
+  "input_kind": "verbatim",
+  "example": "$md2$ab4f496bfb2a530b219ff33031fe06b0",
+  "cat": "johnonly"
+ },
+ {
+  "mode": 0,
+  "name": "RIPEMD-128",
+  "nth_name": "RIPEMD-128",
+  "john_format": "ripemd-128",
+  "input_kind": "verbatim",
+  "example": "cdf26213a150dc3ecb610f18f6b38b46",
+  "cat": "johnonly"
+ },
+ {
+  "mode": 0,
+  "name": "Siemens-S7",
+  "nth_name": "Siemens-S7",
+  "john_format": "siemens-s7",
+  "input_kind": "verbatim",
+  "example": "$siemens-s7$1$599fe00cdb61f76cc6e949162f22c95943468acb$002e45951f62602b2f5d15df217f49da2f5379cb",
+  "cat": "johnonly"
+ },
+ {
+  "mode": 0,
+  "name": "Skein-256",
+  "nth_name": "Skein-256",
+  "john_format": "skein-256",
+  "input_kind": "verbatim",
+  "example": "39CCC4554A8B31853B9DE7A1FE638A24CCE6B35A55F2431009E18780335D2621",
+  "cat": "johnonly"
+ },
+ {
+  "mode": 0,
+  "name": "Skein-512",
+  "nth_name": "Skein-512",
+  "john_format": "skein-512",
+  "input_kind": "verbatim",
+  "example": "71b7bce6fe6452227b9ced6014249e5bf9a9754c3ad618ccc4e0aae16b316cc8ca698d864307ed3e80b6ef1570812ac5272dc409b5a012df2a579102f340617a",
+  "cat": "johnonly"
+ },
+ {
+  "mode": 0,
+  "name": "Snefru-128",
+  "nth_name": "Snefru-128",
+  "john_format": "snefru-128",
+  "input_kind": "verbatim",
+  "example": "53b8a9b1c9ed00174d88d705fb7bae30",
+  "cat": "johnonly"
+ },
+ {
+  "mode": 0,
+  "name": "Snefru-256",
+  "nth_name": "Snefru-256",
+  "john_format": "snefru-256",
+  "input_kind": "verbatim",
+  "example": "$snefru$4170e04e900e6221562ceb5ff6ea27fa9b9b0d9587add44a4379a02619c5a106",
+  "cat": "johnonly"
+ },
+ {
+  "mode": 0,
+  "name": "Tiger-192",
+  "nth_name": "Tiger-192",
+  "john_format": "tiger",
+  "input_kind": "verbatim",
+  "example": "3293AC630C13F0245F92BBB1766E16167A4E58492DDE73F3",
+  "cat": "johnonly"
+ },
+ {
+  "mode": 0,
+  "name": "VNC",
+  "nth_name": "VNC",
+  "john_format": "vnc",
+  "input_kind": "verbatim",
+  "example": "$vnc$*2F7532B3EFD17EEA5DD3A0949FFDF1D8*0EB42D4D9AC1EF1B6EF6647B9594A621",
+  "cat": "johnonly"
+ }
+]

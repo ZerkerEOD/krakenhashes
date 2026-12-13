@@ -48,6 +48,9 @@ type Rule struct {
 type RuleBasic struct {
 	ID   int    `json:"id"`
 	Name string `json:"name"`
+	// RuleType is the rule's engine ("hashcat", "john", "custom") so forms can
+	// filter the rule list by the selected engine.
+	RuleType string `json:"rule_type"`
 }
 
 // RuleAddRequest represents a request to add a new rule

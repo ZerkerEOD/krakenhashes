@@ -108,10 +108,17 @@ func (r *jobWorkflowRepository) GetWorkflowByName(ctx context.Context, name stri
 
 // ListWorkflows retrieves all job workflows.
 func (r *jobWorkflowRepository) ListWorkflows(ctx context.Context) ([]models.JobWorkflow, error) {
+	// step_engines is the DISTINCT set of engines across a workflow's steps, built with
+	// one correlated aggregate so the list UI can badge engines without the N+1 cost of
+	// loading full steps. array_remove drops the NULL that the LEFT JOINs yield for a
+	// stepless workflow, leaving an empty array.
 	query := `
-		SELECT w.id, w.name, w.loopback_all_eligible, w.cloud_burst_enabled, w.created_at, w.updated_at, COUNT(s.id) as step_count
+		SELECT w.id, w.name, w.loopback_all_eligible, w.cloud_burst_enabled, w.created_at, w.updated_at,
+		       COUNT(s.id) as step_count,
+		       array_remove(array_agg(DISTINCT pj.engine), NULL) as step_engines
 		FROM job_workflows w
 		LEFT JOIN job_workflow_steps s ON w.id = s.job_workflow_id
+		LEFT JOIN preset_jobs pj ON s.preset_job_id = pj.id
 		GROUP BY w.id, w.name, w.loopback_all_eligible, w.cloud_burst_enabled, w.created_at, w.updated_at
 		ORDER BY w.name
 	` // TODO: Pagination
@@ -125,14 +132,16 @@ func (r *jobWorkflowRepository) ListWorkflows(ctx context.Context) ([]models.Job
 	workflows := []models.JobWorkflow{}
 	for rows.Next() {
 		var wf models.JobWorkflow
-		if err := rows.Scan(&wf.ID, &wf.Name, &wf.LoopbackAllEligible, &wf.CloudBurstEnabled, &wf.CreatedAt, &wf.UpdatedAt, &wf.StepCount); err != nil {
+		var stepEngines pq.StringArray
+		if err := rows.Scan(&wf.ID, &wf.Name, &wf.LoopbackAllEligible, &wf.CloudBurstEnabled, &wf.CreatedAt, &wf.UpdatedAt, &wf.StepCount, &stepEngines); err != nil {
 			debug.Error("Error scanning job workflow row: %v", err)
 			return nil, fmt.Errorf("error scanning job workflow row: %w", err)
 		}
+		wf.StepEngines = []string(stepEngines)
 
-		// Steps are deliberately left nil: this query only counts them. Filling Steps with
-		// stepCount zero-value structs used to ship arrays of nil-UUID ghost steps to API
-		// clients; callers that need real steps fetch them separately (GH #78).
+		// Steps are deliberately left nil: this query only aggregates them (count + engines).
+		// Filling Steps with stepCount zero-value structs used to ship arrays of nil-UUID
+		// ghost steps to API clients; callers that need real steps fetch them separately (GH #78).
 		workflows = append(workflows, wf)
 	}
 
@@ -211,7 +220,8 @@ func (r *jobWorkflowRepository) GetWorkflowSteps(ctx context.Context, workflowID
 			pj.binary_version as preset_job_binary_version,
 			pj.binary_version as preset_job_binary_name,
 			pj.wordlist_ids as preset_job_wordlist_ids,
-			pj.rule_ids as preset_job_rule_ids
+			pj.rule_ids as preset_job_rule_ids,
+			pj.engine as preset_job_engine
 		FROM job_workflow_steps jws
 		JOIN preset_jobs pj ON jws.preset_job_id = pj.id
 		WHERE jws.job_workflow_id = $1
@@ -231,6 +241,7 @@ func (r *jobWorkflowRepository) GetWorkflowSteps(ctx context.Context, workflowID
 			&step.ID, &step.JobWorkflowID, &step.PresetJobID, &step.StepOrder, &step.LoopbackEnabled,
 			&step.PresetJobName, &step.PresetJobAttackMode, &step.PresetJobPriority,
 			&step.PresetJobBinaryVersion, &step.PresetJobBinaryName, &step.PresetJobWordlistIDs, &step.PresetJobRuleIDs,
+			&step.PresetJobEngine,
 		); err != nil {
 			debug.Error("Error scanning job workflow step row: %v", err)
 			return nil, fmt.Errorf("error scanning job workflow step row: %w", err)

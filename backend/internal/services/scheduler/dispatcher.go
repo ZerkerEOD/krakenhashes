@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/ZerkerEOD/krakenhashes/backend/internal/db"
+	"github.com/ZerkerEOD/krakenhashes/backend/internal/john"
 	"github.com/ZerkerEOD/krakenhashes/backend/internal/models"
 	"github.com/ZerkerEOD/krakenhashes/backend/pkg/debug"
 	"github.com/google/uuid"
@@ -58,6 +59,13 @@ type DispatchInputs struct {
 	// agents on a unit while dispatchOne only ever sees one allocation at a
 	// time inside its own transaction.
 	EndgameShares map[uuid.UUID]map[int]int64
+
+	// Scopes is each allocation's benchmark scope (BenchmarkScopeFor),
+	// computed by the caller alongside AgentSpeeds. dispatchOne writes its
+	// Compute to job_tasks.compute so progress-driven speed refreshes update
+	// the benchmark row of the scope the chunk was sized from. A missing entry
+	// normalizes to the hashcat scope ('gpu'), the column default.
+	Scopes map[Allocation]models.BenchmarkScope
 }
 
 // DispatchedTask is the output handed back to the scheduling cycle so it
@@ -82,6 +90,39 @@ type DispatchedTask struct {
 // hash; pessimistic enough that the first chunk is small enough to land
 // quickly and refine the cache, optimistic enough to be useful.
 const ConservativeAgentSpeed int64 = 1_000_000_000
+
+// conservativeSpeedForEngine is the no-benchmark speed floor, chosen by engine.
+// ConservativeAgentSpeed (1 GH/s) is a GPU/hashcat shape; a John CPU agent runs
+// ~1e6 cand/s (john.ReferenceCandidatesPerSecond), 10–1000× slower, so using the
+// GPU floor would grossly oversize an unbenchmarked John chunk (and inflate the
+// endgame window math). Used only until a real benchmark exists for the pair.
+func conservativeSpeedForEngine(engine models.BinaryType) int64 {
+	if models.NormalizeEngine(engine) == models.BinaryTypeJohn {
+		return john.ReferenceCandidatesPerSecond
+	}
+	return ConservativeAgentSpeed
+}
+
+// reserveJohnTerminalNode works around a john-jumbo hang: a MULTI-node
+// "--node=a-b/TOTAL" range whose max b == TOTAL never terminates (john hashes
+// its candidates at full speed but never reaches DONE/exit; reproduced
+// standalone — "3331-3465/3466" completes in ~10s, "3331-3466/3466" hangs).
+// The scheduler builds the final remainder chunk as exactly "<start>-<base>/<base>",
+// so a larger John job wedges on its last chunk. For John, when a chunk would
+// end exactly at base and spans >= 2 virtual nodes (and is NOT the whole
+// [0,base) range, which emits no --node and runs fine), cap it at base-1 so it
+// emits "a-(base-1)/base" (completes); the next dispatch then covers
+// [base-1,base) as the single terminal node "base-base/base" (completes
+// instantly). Non-John engines and all other shapes are returned unchanged.
+func reserveJohnTerminalNode(engine models.BinaryType, rangeStart, rangeEnd, baseKeyspace int64) int64 {
+	if models.NormalizeEngine(engine) != models.BinaryTypeJohn {
+		return rangeEnd
+	}
+	if rangeEnd == baseKeyspace && rangeStart > 0 && rangeEnd-rangeStart >= 2 {
+		return baseKeyspace - 1
+	}
+	return rangeEnd
+}
 
 // DispatchOneChunkPerAgent iterates the allocations and, for each,
 // inserts one job_keyspace_intervals row + one job_tasks row in a
@@ -189,7 +230,7 @@ func dispatchOne(
 	baseKeyspace := *unit.BaseKeyspace
 	speed, hasSpeed := in.AgentSpeeds[alloc.AgentID]
 	if !hasSpeed || speed <= 0 {
-		speed = ConservativeAgentSpeed
+		speed = conservativeSpeedForEngine(in.Scopes[alloc].Engine)
 	}
 
 	// Chunk duration: system default, then the per-job value, then the cloud
@@ -257,6 +298,9 @@ func dispatchOne(
 	if rangeEnd > baseKeyspace {
 		rangeEnd = baseKeyspace
 	}
+	// John-jumbo terminal-node workaround (see reserveJohnTerminalNode): never
+	// let a multi-node John chunk end exactly at base, or john hangs forever.
+	rangeEnd = reserveJohnTerminalNode(in.Scopes[alloc].Engine, rangeStart, rangeEnd, baseKeyspace)
 
 	// Effective-coordinate snapshot for the bar visualization. Computed as an
 	// EXACT big.Int multiply-then-divide from the unit's authoritative
@@ -354,7 +398,8 @@ func dispatchOne(
 				effective_keyspace_start, effective_keyspace_end,
 				increment_layer_id,
 				is_keyspace_split,
-				last_activity_at, benchmark_speed
+				last_activity_at, benchmark_speed,
+				compute
 			) VALUES (
 				$1, $2, $3, 'assigned',
 				$4, $5, $6,
@@ -362,7 +407,8 @@ func dispatchOne(
 				$10, $11,
 				$12,
 				true,
-				$8, $9
+				$8, $9,
+				$13
 			)
 		`,
 			taskID,
@@ -375,6 +421,7 @@ func dispatchOne(
 			speed,
 			effStartArg, effEndArg,
 			incrementLayerIDArg,
+			in.Scopes[alloc].Normalize().Compute,
 		)
 		if err != nil {
 			return fmt.Errorf("insert task: %w", err)

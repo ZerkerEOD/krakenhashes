@@ -2,6 +2,7 @@ package scheduler
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"fmt"
 	"strconv"
@@ -83,6 +84,45 @@ type BenchmarkGap struct {
 	AttackMode int
 	HashType   int
 	SaltCount  *int // nil for non-salted; the actual count for salted
+	// Scope is the benchmark scope from BenchmarkScopeFor. DispatchBenchmarks
+	// stores it on the benchmark_requests row, and HandleBenchmarkResult files
+	// the result under the stored scope.
+	Scope models.BenchmarkScope
+}
+
+// BenchmarkScopeFor is the SINGLE decision point for which benchmark scope
+// (engine, compute) an (agent, unit) pair is benchmarked, sized and dispatched
+// under. Every scheduler-v2 benchmark read and write for that pair — the
+// cached-speed check, blocklist and cooldown checks, the benchmark request,
+// chunk sizing and the task's job_tasks.compute — uses its result, so they can
+// never disagree.
+//
+//   - hashcat units (and units with no engine set): {hashcat, gpu}.
+//   - john units: {john, cpu}.
+//
+// The agent is not consulted yet. A later package makes the John branch pick
+// opencl (gpu compute) when the hash type has a John OpenCL format and the
+// agent has an enabled John OpenCL device; that change belongs here and
+// nowhere else. Callers that only know the engine pass AgentInfo{ID: id}.
+func BenchmarkScopeFor(agent AgentInfo, unit UnitInfo) models.BenchmarkScope {
+	_ = agent // reserved for the per-agent John OpenCL decision
+	switch models.NormalizeEngine(unit.Engine) {
+	case models.BinaryTypeJohn:
+		// NOTE(phase 4F OpenCL, blocked on GPU spike): the John CPU benchmark
+		// path is complete and ships {john,cpu} + john_format. OpenCL is the ONE
+		// isolated edit that belongs here and nowhere else: when the hash type
+		// has a John OpenCL format (hash_types.john_opencl_format) AND this agent
+		// reports an enabled John OpenCL device, return
+		// {Engine: BinaryTypeJohn, Compute: ComputeGPU} so dispatch ships
+		// john_opencl_format instead of john_format. That requires AgentInfo to
+		// carry John-OpenCL-device presence, which in turn needs the agent to
+		// report `john --list=opencl-devices` — all gated on an OpenCL John build
+		// on a GPU box, which does not exist here. Until then every John unit is
+		// {john,cpu}; no fake OpenCL device reporting is added anywhere.
+		return models.BenchmarkScope{Engine: models.BinaryTypeJohn, Compute: models.ComputeCPU}
+	default:
+		return models.HashcatScope()
+	}
 }
 
 // IdentifyMissingBenchmarks scans the (agent, unit) cross-product and
@@ -113,24 +153,26 @@ func IdentifyMissingBenchmarks(
 	type combo struct {
 		hashType  int
 		saltCount *int
+		engine    models.BinaryType
 	}
 	unitCombos := map[uuid.UUID]combo{}
 	for _, u := range units {
 		var ht int
 		var isSalted bool
 		var totalHashes int
+		var engine models.BinaryType
 		err := database.QueryRowContext(ctx, `
-			SELECT h.hash_type_id, ht.is_salted, h.total_hashes
+			SELECT h.hash_type_id, ht.is_salted, h.total_hashes, je.engine
 			FROM job_executions je
 			JOIN hashlists h ON h.id = je.hashlist_id
 			JOIN hash_types ht ON ht.id = h.hash_type_id
 			WHERE je.id = $1
-		`, u.ParentJobID).Scan(&ht, &isSalted, &totalHashes)
+		`, u.ParentJobID).Scan(&ht, &isSalted, &totalHashes, &engine)
 		if err != nil {
 			debug.Warning("benchmark: lookup hash_type for unit %s failed: %v", u.ID, err)
 			continue
 		}
-		c := combo{hashType: ht}
+		c := combo{hashType: ht, engine: engine}
 		if isSalted && totalHashes > 0 {
 			sc := totalHashes
 			c.saltCount = &sc
@@ -158,7 +200,9 @@ func IdentifyMissingBenchmarks(
 			if !compatFn(u.ID, agentID) {
 				continue
 			}
-			has, err := agentHasBenchmarkFor(ctx, database, agentID, int(u.AttackMode), c.hashType, c.saltCount)
+			scope := BenchmarkScopeFor(AgentInfo{ID: agentID},
+				UnitInfo{ID: u.ID, ParentJobID: u.ParentJobID, Engine: c.engine})
+			has, err := agentHasBenchmarkFor(ctx, database, agentID, scope, int(u.AttackMode), c.hashType, c.saltCount)
 			if err != nil {
 				debug.Warning("benchmark: check (agent=%d combo=%d/%d/%v): %v", agentID, u.AttackMode, c.hashType, c.saltCount, err)
 				continue
@@ -182,7 +226,7 @@ func IdentifyMissingBenchmarks(
 			// HandleBenchmarkResult), so a normal completion releases
 			// the guard immediately. Orphaned rows from crashed agents
 			// time out after benchmarkInFlightWindow.
-			inFlight, err := agentHasInFlightBenchmark(ctx, database, agentID, int(u.AttackMode), c.hashType)
+			inFlight, err := agentHasInFlightBenchmark(ctx, database, agentID, scope, int(u.AttackMode), c.hashType)
 			if err != nil {
 				debug.Warning("benchmark: in-flight check (agent=%d unit=%s): %v", agentID, u.ID, err)
 				continue
@@ -197,7 +241,7 @@ func IdentifyMissingBenchmarks(
 			// Without this check, every cycle re-fires the same
 			// failing benchmark, hammering the agent. Global entries
 			// (job_execution_id IS NULL) also match.
-			blocked, err := agentBenchmarkBlocklisted(ctx, database, agentID, u.ParentJobID, int(u.AttackMode), c.hashType)
+			blocked, err := agentBenchmarkBlocklisted(ctx, database, agentID, u.ParentJobID, scope, int(u.AttackMode), c.hashType)
 			if err != nil {
 				debug.Warning("benchmark: blocklist check (agent=%d unit=%s): %v", agentID, u.ID, err)
 				continue
@@ -214,7 +258,7 @@ func IdentifyMissingBenchmarks(
 			// salt_count = total_hashes) keeps them in sync so this should
 			// never trigger; if it does, throttle the re-dispatch to once
 			// per cooldown and log loudly instead of storming the agent.
-			recently, err := agentBenchmarkedSuccessfullyRecently(ctx, database, agentID, int(u.AttackMode), c.hashType, benchmarkRedispatchCooldown)
+			recently, err := agentBenchmarkedSuccessfullyRecently(ctx, database, agentID, scope, int(u.AttackMode), c.hashType, benchmarkRedispatchCooldown)
 			if err != nil {
 				debug.Warning("benchmark: recent-success check (agent=%d unit=%s): %v", agentID, u.ID, err)
 			} else if recently {
@@ -228,6 +272,7 @@ func IdentifyMissingBenchmarks(
 				AttackMode: int(u.AttackMode),
 				HashType:   c.hashType,
 				SaltCount:  c.saltCount,
+				Scope:      scope,
 			})
 			pickedPerAgent[agentID] = true
 		}
@@ -236,12 +281,13 @@ func IdentifyMissingBenchmarks(
 }
 
 // agentBenchmarkBlocklisted reports whether agent_benchmark_blocklist
-// has an active uncleared entry that prevents (agent, attack_mode,
+// has an active uncleared entry that prevents (agent, scope, attack_mode,
 // hash_type) from being benchmarked. Job-scoped entries (matching
 // parent_job_id) and global entries (job_execution_id IS NULL) both
-// count. Matches the legacy IsBlocklisted query shape at
-// benchmark_repository.go:852.
-func agentBenchmarkBlocklisted(ctx context.Context, database *db.DB, agentID int, parentJobID uuid.UUID, attackMode, hashType int) (bool, error) {
+// count. Matches the legacy IsBlocklisted query shape in
+// benchmark_repository.go.
+func agentBenchmarkBlocklisted(ctx context.Context, database *db.DB, agentID int, parentJobID uuid.UUID, scope models.BenchmarkScope, attackMode, hashType int) (bool, error) {
+	scope = scope.Normalize()
 	var exists bool
 	err := database.QueryRowContext(ctx, `
 		SELECT EXISTS (
@@ -250,15 +296,17 @@ func agentBenchmarkBlocklisted(ctx context.Context, database *db.DB, agentID int
 			  AND (job_execution_id = $2 OR job_execution_id IS NULL)
 			  AND attack_mode = $3
 			  AND hash_type = $4
+			  AND engine = $5
+			  AND compute = $6
 			  AND cleared_at IS NULL
 			  AND expires_at > NOW()
 		)
-	`, agentID, parentJobID, attackMode, hashType).Scan(&exists)
+	`, agentID, parentJobID, attackMode, hashType, scope.Engine, scope.Compute).Scan(&exists)
 	return exists, err
 }
 
 // agentHasInFlightBenchmark reports whether benchmark_requests has an
-// uncompleted row for (agent, attack_mode, hash_type) within the
+// uncompleted row for (agent, scope, attack_mode, hash_type) within the
 // in-flight staleness window. Used by IdentifyMissingBenchmarks to
 // skip combos where the agent is still running a previous benchmark.
 //
@@ -269,7 +317,10 @@ func agentBenchmarkBlocklisted(ctx context.Context, database *db.DB, agentID int
 // any pending request for (agent, mode, type) blocks dispatch
 // regardless of salt_count. That's the intended scope — agents run one
 // benchmark at a time per (mode, type) regardless of salt count.
-func agentHasInFlightBenchmark(ctx context.Context, database *db.DB, agentID, attackMode, hashType int) (bool, error) {
+// (getIdleAgents separately keeps an agent with ANY in-flight benchmark, of
+// any scope, out of the idle pool.)
+func agentHasInFlightBenchmark(ctx context.Context, database *db.DB, agentID int, scope models.BenchmarkScope, attackMode, hashType int) (bool, error) {
+	scope = scope.Normalize()
 	var exists bool
 	err := database.QueryRowContext(ctx, `
 		SELECT EXISTS(
@@ -279,15 +330,20 @@ func agentHasInFlightBenchmark(ctx context.Context, database *db.DB, agentID, at
 			  AND hash_type = $3
 			  AND completed_at IS NULL
 			  AND requested_at > NOW() - ($4::text || ' seconds')::interval
+			  AND engine = $5
+			  AND compute = $6
 		)
-	`, agentID, strconv.Itoa(attackMode), hashType, strconv.Itoa(int(benchmarkInFlightWindow.Seconds()))).Scan(&exists)
+	`, agentID, strconv.Itoa(attackMode), hashType, strconv.Itoa(int(benchmarkInFlightWindow.Seconds())),
+		scope.Engine, scope.Compute).Scan(&exists)
 	return exists, err
 }
 
 // agentHasBenchmarkFor reports whether agent_benchmarks already has a
-// row for the (agent, attack_mode, hash_type, salt_count) combo.
-// NULL-safe equality on salt_count via IS NOT DISTINCT FROM.
-func agentHasBenchmarkFor(ctx context.Context, database *db.DB, agentID, attackMode, hashType int, saltCount *int) (bool, error) {
+// row for the (agent, scope, attack_mode, hash_type, salt_count) combo.
+// NULL-safe equality on salt_count via IS NOT DISTINCT FROM. A speed of
+// another scope (e.g. a hashcat speed for a John unit) does not count.
+func agentHasBenchmarkFor(ctx context.Context, database *db.DB, agentID int, scope models.BenchmarkScope, attackMode, hashType int, saltCount *int) (bool, error) {
+	scope = scope.Normalize()
 	var sc interface{}
 	if saltCount != nil {
 		sc = *saltCount
@@ -298,8 +354,9 @@ func agentHasBenchmarkFor(ctx context.Context, database *db.DB, agentID, attackM
 			SELECT 1 FROM agent_benchmarks
 			WHERE agent_id = $1 AND attack_mode = $2 AND hash_type = $3
 			  AND salt_count IS NOT DISTINCT FROM $4
+			  AND engine = $5 AND compute = $6
 		)
-	`, agentID, attackMode, hashType, sc).Scan(&exists)
+	`, agentID, attackMode, hashType, sc, scope.Engine, scope.Compute).Scan(&exists)
 	return exists, err
 }
 
@@ -343,12 +400,13 @@ func agentFileSyncInProgress(ctx context.Context, database *db.DB, agentID int, 
 }
 
 // agentBenchmarkedSuccessfullyRecently reports whether agent_benchmark_history
-// has a successful row for (agent, attack_mode, hash_type) within the given
-// window, IGNORING salt_count. Used as the endless-loop safety cap: a recent
+// has a successful row for (agent, scope, attack_mode, hash_type) within the
+// given window, IGNORING salt_count. Used as the endless-loop safety cap: a recent
 // success that the salt-aware agent_benchmarks lookup nonetheless misses
 // signals a cache-key mismatch, which we throttle rather than re-dispatch every
 // cycle. See benchmarkRedispatchCooldown.
-func agentBenchmarkedSuccessfullyRecently(ctx context.Context, database *db.DB, agentID, attackMode, hashType int, within time.Duration) (bool, error) {
+func agentBenchmarkedSuccessfullyRecently(ctx context.Context, database *db.DB, agentID int, scope models.BenchmarkScope, attackMode, hashType int, within time.Duration) (bool, error) {
+	scope = scope.Normalize()
 	var exists bool
 	err := database.QueryRowContext(ctx, `
 		SELECT EXISTS(
@@ -356,8 +414,9 @@ func agentBenchmarkedSuccessfullyRecently(ctx context.Context, database *db.DB, 
 			WHERE agent_id = $1 AND attack_mode = $2 AND hash_type = $3
 			  AND success = true
 			  AND recorded_at > NOW() - ($4::text || ' seconds')::interval
+			  AND engine = $5 AND compute = $6
 		)
-	`, agentID, attackMode, hashType, strconv.Itoa(int(within.Seconds()))).Scan(&exists)
+	`, agentID, attackMode, hashType, strconv.Itoa(int(within.Seconds())), scope.Engine, scope.Compute).Scan(&exists)
 	return exists, err
 }
 
@@ -416,21 +475,25 @@ func DispatchBenchmarks(
 		//     agentHasBenchmarkFor missed the cache write (race);
 		//     resetting the row is still correct — we genuinely are
 		//     re-running the benchmark.
+		// The row stores the gap's scope (engine, compute) and the key
+		// includes it, so a hashcat request and a John request for the same
+		// (agent, attack_mode, hash_type) are separate rows.
 		// If the INSERT fails (DB issue), we log and STILL send the
 		// WS message — losing the tracking row is recoverable (worst
 		// case: one duplicate dispatch next cycle), but losing the
 		// benchmark request entirely would stall the cycle.
+		scope := g.Scope.Normalize()
 		if _, insErr := database.ExecContext(ctx, `
-			INSERT INTO benchmark_requests (agent_id, job_execution_id, attack_mode, hash_type, request_type, requested_at)
-			VALUES ($1, $2, $3, $4, 'agent_speed', NOW())
-			ON CONFLICT (agent_id, attack_mode, hash_type) DO UPDATE
+			INSERT INTO benchmark_requests (agent_id, job_execution_id, attack_mode, hash_type, request_type, requested_at, engine, compute)
+			VALUES ($1, $2, $3, $4, 'agent_speed', NOW(), $5, $6)
+			ON CONFLICT (agent_id, attack_mode, hash_type, engine, compute) DO UPDATE
 			SET requested_at     = NOW(),
 			    completed_at     = NULL,
 			    success          = NULL,
 			    error_message    = NULL,
 			    job_execution_id = EXCLUDED.job_execution_id,
 			    request_type     = EXCLUDED.request_type
-		`, g.AgentID, unit.ParentJobID, strconv.Itoa(g.AttackMode), g.HashType); insErr != nil {
+		`, g.AgentID, unit.ParentJobID, strconv.Itoa(g.AttackMode), g.HashType, scope.Engine, scope.Compute); insErr != nil {
 			debug.Warning("benchmark: failed to record in-flight row for agent %d combo=%d/%d: %v (continuing with dispatch)", g.AgentID, g.AttackMode, g.HashType, insErr)
 		}
 		if sErr := wsSender.SendMessage(g.AgentID, msg); sErr != nil {
@@ -438,8 +501,8 @@ func DispatchBenchmarks(
 			continue
 		}
 		busyAgents[g.AgentID] = true
-		debug.Info("scheduler-v2 benchmark dispatched: agent=%d combo=mode%d/type%d/salts=%v requestID=%s",
-			g.AgentID, g.AttackMode, g.HashType, g.SaltCount, req.RequestID)
+		debug.Info("scheduler-v2 benchmark dispatched: agent=%d combo=mode%d/type%d/salts=%v scope=%s/%s requestID=%s",
+			g.AgentID, g.AttackMode, g.HashType, g.SaltCount, scope.Engine, scope.Compute, req.RequestID)
 	}
 	return busyAgents, errs
 }
@@ -487,15 +550,21 @@ func buildBenchmarkRequest(
 	var customCharsets models.CustomCharsets
 	var charsetFiles models.CustomCharsetFiles
 	var hexCharset bool
+	// johnFormat (hash_types.john_format) rides the SAME lookup. LEFT JOIN so a
+	// missing/unknown hash type can't break a benchmark; only read onto the
+	// request for a John-scope benchmark below.
+	var johnFormat sql.NullString
 	err = database.QueryRowContext(ctx, `
 		SELECT je.hashlist_id, h.hash_type_id, COALESCE(h.original_file_path, ''),
 		       COALESCE(je.additional_args, ''),
-		       je.custom_charsets, je.custom_charset_files, je.hex_charset
+		       je.custom_charsets, je.custom_charset_files, je.hex_charset,
+		       ht.john_format
 		FROM job_executions je
 		JOIN hashlists h ON h.id = je.hashlist_id
+		LEFT JOIN hash_types ht ON ht.id = h.hash_type_id
 		WHERE je.id = $1
 	`, unit.ParentJobID).Scan(&hashlistID, &hashType, &originalFilePath, &jobAdditionalArgs,
-		&customCharsets, &charsetFiles, &hexCharset)
+		&customCharsets, &charsetFiles, &hexCharset, &johnFormat)
 	if err != nil {
 		return nil, fmt.Errorf("lookup parent + hashlist: %w", err)
 	}
@@ -519,12 +588,15 @@ func buildBenchmarkRequest(
 		// Never send a benchmark without a binary (GH #91): an error here
 		// skips this request before it is recorded as in flight, so the next
 		// cycle retries it instead of the agent failing on an empty path.
-		binID, berr := binaryResolver.DetermineBinaryForTask(ctx, g.AgentID, unit.ParentJobID)
+		// Resolve by the gap's engine (g.Scope comes from BenchmarkScopeFor,
+		// i.e. the unit's engine), so a benchmark only ever gets a binary of
+		// the job's own engine.
+		binID, berr := binaryResolver.DetermineBinaryForTask(ctx, g.AgentID, unit.ParentJobID, g.Scope.Engine)
 		if berr != nil {
-			return nil, fmt.Errorf("resolve hashcat binary: %w", berr)
+			return nil, fmt.Errorf("resolve %s binary: %w", models.NormalizeEngine(g.Scope.Engine), berr)
 		}
 		if binID <= 0 {
-			return nil, fmt.Errorf("resolve hashcat binary: got id %d", binID)
+			return nil, fmt.Errorf("resolve %s binary: got id %d", models.NormalizeEngine(g.Scope.Engine), binID)
 		}
 		binaryPath = fmt.Sprintf("binaries/%d", binID)
 		// Non-fatal: an unnamed binary simply reverts to the older
@@ -568,6 +640,14 @@ func buildBenchmarkRequest(
 		TestDuration:            testDuration,
 		TimeoutDuration:         timeoutDuration,
 		MinStatusUpdates:        minStatusUpdates,
+		// Stamp the unit's engine (from the gap's scope). JohnFormat below.
+		Engine: string(models.NormalizeEngine(g.Scope.Engine)),
+	}
+	// John --format for a John-scope benchmark (from hash_types.john_format).
+	// Gated on engine==john so a hashcat benchmark payload is byte-identical to
+	// before. The OpenCL-format/compute choice is Package F; use john_format now.
+	if models.NormalizeEngine(g.Scope.Engine) == models.BinaryTypeJohn && johnFormat.Valid {
+		req.JohnFormat = johnFormat.String
 	}
 	// Scope the benchmark to the agent's ENABLED devices, exactly like a real
 	// task (mirrors cycle.enabledDeviceIDsForAgent). A benchmark must never run

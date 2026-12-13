@@ -341,7 +341,7 @@ func (s *NotificationWebhookService) Send(
 		}
 		lastErr = err
 
-		debug.Warning("Webhook delivery attempt failed", map[string]interface{}{
+		debug.Warning("Webhook delivery attempt failed %v", map[string]interface{}{
 			"url":     url,
 			"attempt": attempt + 1,
 			"error":   err.Error(),

@@ -181,7 +181,7 @@ func (d *NotificationDispatcher) Dispatch(ctx context.Context, params models.Not
 	}
 
 	if len(deliveryErrors) > 0 {
-		debug.Warning("Some notification deliveries failed", map[string]interface{}{
+		debug.Warning("Some notification deliveries failed %v", map[string]interface{}{
 			"notification_id": notification.ID,
 			"error_count":     len(deliveryErrors),
 		})
