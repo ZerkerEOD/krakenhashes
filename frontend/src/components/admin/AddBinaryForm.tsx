@@ -20,7 +20,6 @@ import {
 import CloudUploadIcon from '@mui/icons-material/CloudUpload';
 import { useToast } from '../ui/toast';
 import { AddBinaryRequest, UploadBinaryRequest, addBinary, uploadBinary } from '../../services/binary';
-import { useEngines } from '../../hooks/useEngines';
 
 interface AddBinaryFormProps {
   onSuccess: () => void;
@@ -33,15 +32,12 @@ const extractVersionFromFileName = (fileName: string): string => {
   // hashcat-6.2.6+813.7z -> 6.2.6+813
   // hashcat-6.2.6.7z -> 6.2.6
   // john-1.9.0-jumbo-1.tar.gz -> 1.9.0-jumbo-1
-  const versionMatch = fileName.match(/[-_](\d+\.\d+(?:\.\d+)?(?:[+\-]\w+(?:\.\d+)?)?)/);
+  const versionMatch = fileName.match(/[-_](\d+\.\d+(?:\.\d+)?(?:[-+]\w+)*)/);
   return versionMatch ? versionMatch[1] : '';
 };
 
 const AddBinaryForm: React.FC<AddBinaryFormProps> = ({ onSuccess, onCancel }) => {
   const { t } = useTranslation('admin');
-  // John binaries are only registrable once the backend John gate is on; while
-  // it is off the John option stays disabled exactly as before.
-  const { johnEnabled } = useEngines();
   const [sourceMode, setSourceMode] = useState<'url' | 'upload'>('url');
   const [formData, setFormData] = useState({
     binary_type: 'hashcat' as 'hashcat' | 'john',
@@ -76,6 +72,21 @@ const AddBinaryForm: React.FC<AddBinaryFormProps> = ({ onSuccess, onCancel }) =>
       } catch (error) {
         console.warn('Failed to parse URL:', error);
       }
+    }
+
+    if (name === 'binary_type') {
+      const nextType = value as 'hashcat' | 'john';
+      setFormData((prev) => ({
+        ...prev,
+        binary_type: nextType,
+        // Agents only extract .zip/.7z for John, so never carry a stale tar
+        // selection into a John upload.
+        compression_type:
+          nextType === 'john' && (prev.compression_type === 'tar.gz' || prev.compression_type === 'tar.xz')
+            ? '7z'
+            : prev.compression_type,
+      }));
+      return;
     }
 
     setFormData((prev) => ({
@@ -182,7 +193,7 @@ const AddBinaryForm: React.FC<AddBinaryFormProps> = ({ onSuccess, onCancel }) =>
             </Select>
           </FormControl>
 
-          {/* Binary Type - John selectable only once the John gate is on */}
+          {/* Binary Type - Hashcat and John are both supported binary types added from this form */}
           <TextField
             select
             label={t('binaryManagement.form.binaryTypeLabel')}
@@ -193,9 +204,7 @@ const AddBinaryForm: React.FC<AddBinaryFormProps> = ({ onSuccess, onCancel }) =>
             fullWidth
           >
             <MenuItem value="hashcat">Hashcat</MenuItem>
-            <MenuItem value="john" disabled={!johnEnabled}>
-              {johnEnabled ? t('binaryManagement.form.john') : t('binaryManagement.form.johnPending')}
-            </MenuItem>
+            <MenuItem value="john">{t('binaryManagement.form.john')}</MenuItem>
           </TextField>
 
           {/* Compression Type */}
@@ -210,8 +219,12 @@ const AddBinaryForm: React.FC<AddBinaryFormProps> = ({ onSuccess, onCancel }) =>
           >
             <MenuItem value="7z">7z</MenuItem>
             <MenuItem value="zip">ZIP</MenuItem>
-            <MenuItem value="tar.gz">TAR.GZ</MenuItem>
-            <MenuItem value="tar.xz">TAR.XZ</MenuItem>
+            {formData.binary_type !== 'john' && (
+              <MenuItem value="tar.gz">TAR.GZ</MenuItem>
+            )}
+            {formData.binary_type !== 'john' && (
+              <MenuItem value="tar.xz">TAR.XZ</MenuItem>
+            )}
           </TextField>
 
           {/* Source-specific field: URL or File Upload */}
@@ -267,6 +280,7 @@ const AddBinaryForm: React.FC<AddBinaryFormProps> = ({ onSuccess, onCancel }) =>
             name="version"
             value={formData.version}
             onChange={handleChange}
+            required
             fullWidth
             helperText={t('binaryManagement.form.versionHelp') as string}
           />

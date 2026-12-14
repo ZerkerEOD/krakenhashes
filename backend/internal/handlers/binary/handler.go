@@ -52,6 +52,11 @@ func (h *Handler) HandleAddVersion(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "binary_type must be hashcat or john", http.StatusBadRequest)
 		return
 	}
+	// John binaries must be a format agents can extract (.zip or .7z)
+	if req.BinaryType == binary.BinaryTypeJohn && !validJohnCompression(req.CompressionType) {
+		http.Error(w, "John binaries must be packaged as .zip or .7z", http.StatusBadRequest)
+		return
+	}
 
 	// Get user ID from context
 	userID, ok := r.Context().Value("user_id").(string)
@@ -316,6 +321,11 @@ func (h *Handler) HandleUploadVersion(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "binary_type must be hashcat or john", http.StatusBadRequest)
 		return
 	}
+	// John binaries must be a format agents can extract (.zip or .7z)
+	if binary.BinaryType(binaryType) == binary.BinaryTypeJohn && !validJohnCompression(binary.CompressionType(compressionType)) {
+		http.Error(w, "John binaries must be packaged as .zip or .7z", http.StatusBadRequest)
+		return
+	}
 
 	// Get uploaded file
 	file, header, err := r.FormFile("file")
@@ -378,6 +388,13 @@ func (h *Handler) HandleGetPatterns(w http.ResponseWriter, r *http.Request) {
 // (the binary_type database enum).
 func validBinaryType(t binary.BinaryType) bool {
 	return t == binary.BinaryTypeHashcat || t == binary.BinaryTypeJohn
+}
+
+// validJohnCompression reports whether c is an archive format agents can
+// extract for a John binary. Agents only unpack .zip and .7z, so a tar
+// package would register as available and then never run a John job.
+func validJohnCompression(c binary.CompressionType) bool {
+	return c == binary.CompressionType7z || c == binary.CompressionTypeZip
 }
 
 // ServePatterns writes the version-pattern options for ONE binary type. It

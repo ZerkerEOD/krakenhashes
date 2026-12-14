@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"io"
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
@@ -107,5 +108,135 @@ func TestHandleUploadVersion_RejectsInvalidBinaryType(t *testing.T) {
 		rr := httptest.NewRecorder()
 		h.HandleUploadVersion(rr, req)
 		require.Equal(t, http.StatusBadRequest, rr.Code, "binary_type %q", bt)
+	}
+}
+
+// recordingBinaryManager wraps the read-only FakeBinaryManager and records a
+// successful add as an active, verified version so a valid John add is visible
+// to CountActiveBinaries. The embedded fake's AddVersion/AddVersionFromUpload
+// are stubs that return an error, so a handler-level positive test needs these
+// overrides to observe success; everything else (reads, counts) is inherited.
+type recordingBinaryManager struct {
+	*testutil.FakeBinaryManager
+	nextID int64
+}
+
+func newRecordingManager() *recordingBinaryManager {
+	return &recordingBinaryManager{FakeBinaryManager: hashcatOnlyFake(), nextID: 1000}
+}
+
+func (m *recordingBinaryManager) record(v *binary.BinaryVersion) {
+	m.nextID++
+	v.ID = m.nextID
+	v.IsActive = true
+	v.VerificationStatus = binary.VerificationStatusVerified
+	m.Versions = append([]*binary.BinaryVersion{v}, m.Versions...)
+}
+
+func (m *recordingBinaryManager) AddVersion(ctx context.Context, v *binary.BinaryVersion) error {
+	m.record(v)
+	return nil
+}
+
+func (m *recordingBinaryManager) AddVersionFromUpload(ctx context.Context, v *binary.BinaryVersion, file io.Reader, fileSize int64) error {
+	m.record(v)
+	return nil
+}
+
+// TestHandleAddVersion_AcceptsJohnWithValidCompression is the positive sibling
+// of TestHandleAddVersion_RejectsInvalidBinaryType: a John add with a valid
+// .zip/.7z compression and a version succeeds and leaves an active, verified
+// John binary behind. This guards the bootstrap path, where the first John
+// binary must be addable before John is reported as available.
+func TestHandleAddVersion_AcceptsJohnWithValidCompression(t *testing.T) {
+	ctx := context.Background()
+	for _, ct := range []string{"7z", "zip"} {
+		m := newRecordingManager()
+		before, err := m.CountActiveBinaries(ctx, binary.BinaryTypeJohn)
+		require.NoError(t, err)
+		require.Equal(t, 0, before, "no John binary should exist before the add")
+
+		h := NewHandler(m)
+		body := `{"binary_type":"john","compression_type":"` + ct + `","source_url":"http://example.invalid/john.` + ct + `","file_name":"john-1.9.0-jumbo-1.` + ct + `","version":"1.9.0-jumbo-1"}`
+		req := httptest.NewRequest(http.MethodPost, "/api/admin/binary", strings.NewReader(body))
+		req = req.WithContext(context.WithValue(req.Context(), "user_id", uuid.NewString()))
+		rr := httptest.NewRecorder()
+		h.HandleAddVersion(rr, req)
+
+		require.Equal(t, http.StatusCreated, rr.Code, "compression %q", ct)
+		after, err := m.CountActiveBinaries(ctx, binary.BinaryTypeJohn)
+		require.NoError(t, err)
+		require.Greater(t, after, 0, "compression %q should leave an active verified John binary", ct)
+	}
+}
+
+// TestHandleUploadVersion_AcceptsJohnWithValidCompression is the upload-path
+// positive sibling.
+func TestHandleUploadVersion_AcceptsJohnWithValidCompression(t *testing.T) {
+	ctx := context.Background()
+	for _, ct := range []string{"7z", "zip"} {
+		m := newRecordingManager()
+		h := NewHandler(m)
+
+		var buf bytes.Buffer
+		w := multipart.NewWriter(&buf)
+		require.NoError(t, w.WriteField("binary_type", "john"))
+		require.NoError(t, w.WriteField("compression_type", ct))
+		require.NoError(t, w.WriteField("file_name", "john-1.9.0-jumbo-1."+ct))
+		require.NoError(t, w.WriteField("version", "1.9.0-jumbo-1"))
+		fw, err := w.CreateFormFile("file", "john-1.9.0-jumbo-1."+ct)
+		require.NoError(t, err)
+		_, _ = fw.Write([]byte("data"))
+		require.NoError(t, w.Close())
+
+		req := httptest.NewRequest(http.MethodPost, "/api/admin/binary/upload", &buf)
+		req.Header.Set("Content-Type", w.FormDataContentType())
+		req = req.WithContext(context.WithValue(req.Context(), "user_id", uuid.NewString()))
+		rr := httptest.NewRecorder()
+		h.HandleUploadVersion(rr, req)
+
+		require.Equal(t, http.StatusCreated, rr.Code, "compression %q", ct)
+		after, err := m.CountActiveBinaries(ctx, binary.BinaryTypeJohn)
+		require.NoError(t, err)
+		require.Greater(t, after, 0, "compression %q should leave an active verified John binary", ct)
+	}
+}
+
+// TestHandleAddVersion_RejectsJohnTarCompression asserts a John binary cannot
+// be registered as a tar archive, since agents only extract .zip/.7z and a tar
+// package would register as available and then never run a John job.
+func TestHandleAddVersion_RejectsJohnTarCompression(t *testing.T) {
+	h := NewHandler(withJohnFake())
+	for _, ct := range []string{"tar.gz", "tar.xz"} {
+		body := `{"binary_type":"john","compression_type":"` + ct + `","source_url":"http://example.invalid/john.tar","file_name":"john-1.9.0.` + ct + `","version":"1.9.0"}`
+		req := httptest.NewRequest(http.MethodPost, "/api/admin/binary", strings.NewReader(body))
+		req = req.WithContext(context.WithValue(req.Context(), "user_id", uuid.NewString()))
+		rr := httptest.NewRecorder()
+		h.HandleAddVersion(rr, req)
+		require.Equal(t, http.StatusBadRequest, rr.Code, "compression %q", ct)
+	}
+}
+
+// TestHandleUploadVersion_RejectsJohnTarCompression is the upload-path sibling.
+func TestHandleUploadVersion_RejectsJohnTarCompression(t *testing.T) {
+	h := NewHandler(withJohnFake())
+	for _, ct := range []string{"tar.gz", "tar.xz"} {
+		var buf bytes.Buffer
+		w := multipart.NewWriter(&buf)
+		require.NoError(t, w.WriteField("binary_type", "john"))
+		require.NoError(t, w.WriteField("compression_type", ct))
+		require.NoError(t, w.WriteField("file_name", "john-1.9.0."+ct))
+		require.NoError(t, w.WriteField("version", "1.9.0"))
+		fw, err := w.CreateFormFile("file", "john-1.9.0."+ct)
+		require.NoError(t, err)
+		_, _ = fw.Write([]byte("data"))
+		require.NoError(t, w.Close())
+
+		req := httptest.NewRequest(http.MethodPost, "/api/admin/binary/upload", &buf)
+		req.Header.Set("Content-Type", w.FormDataContentType())
+		req = req.WithContext(context.WithValue(req.Context(), "user_id", uuid.NewString()))
+		rr := httptest.NewRecorder()
+		h.HandleUploadVersion(rr, req)
+		require.Equal(t, http.StatusBadRequest, rr.Code, "compression %q", ct)
 	}
 }
