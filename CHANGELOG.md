@@ -6,6 +6,11 @@ Patch releases are rolled into their minor version's section.
 
 ## 3.3.0 - 2026-12-13
 
+### 3.3.1 - 2026-12-14
+
+- Binaries page: you can now add a John the Ripper binary on a fresh setup. The John option in the add-binary form was disabled until a John binary already existed, which made it impossible to upload the first one.
+- John binaries are restricted to .zip and .7z, the formats agents can extract. A tar.gz or tar.xz John upload is now rejected with a clear message instead of registering a binary that can never run.
+
 John the Ripper (jumbo) joins hashcat as a cracking engine. You pick the engine per attack, on a custom job, a preset, or a workflow step, and a single hashlist can be worked by hashcat jobs and John jobs at the same time. Cracked hashes are removed from the hashlist as they are found, so the two engines work through the remaining uncracked hashes rather than repeating each other. hashcat stays the default and its behaviour is unchanged.
 
 ### What's new
