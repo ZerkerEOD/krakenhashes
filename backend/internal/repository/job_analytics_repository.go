@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/ZerkerEOD/krakenhashes/backend/internal/db"
+	"github.com/ZerkerEOD/krakenhashes/backend/internal/models"
 	"github.com/google/uuid"
 )
 
@@ -99,6 +100,8 @@ type JobAnalyticsEntry struct {
 	HashlistID             int64      `json:"hashlist_id"`
 	HashlistName           string     `json:"hashlist_name"`
 	OverallProgressPercent float64    `json:"overall_progress_percent"`
+	// Engine is the cracking engine (hashcat or john); always normalized.
+	Engine string `json:"engine"`
 }
 
 // TimelinePoint represents a single data point in a time series
@@ -379,6 +382,7 @@ func (r *JobAnalyticsRepository) GetJobsList(ctx context.Context, filter *JobAna
 		"status":             "je.status",
 		"attack_mode":        "je.attack_mode",
 		"hash_type":          "je.hash_type",
+		"engine":             "je.engine",
 	}
 	sortColumn, ok := allowedSorts[sortBy]
 	if !ok {
@@ -400,7 +404,7 @@ func (r *JobAnalyticsRepository) GetJobsList(ctx context.Context, filter *JobAna
 	nextIdx := len(filterArgs) + 1
 	dataQuery := fmt.Sprintf(`
 		SELECT je.id, je.name, je.attack_mode, je.hash_type, je.effective_keyspace,
-			je.status, je.priority, je.started_at, je.completed_at,
+			je.status, je.priority, je.started_at, je.completed_at, je.engine,
 			EXTRACT(EPOCH FROM (COALESCE(je.cracking_completed_at, je.completed_at) - je.started_at)) as duration_seconds,
 			je.overall_progress_percent, je.hashlist_id,
 			COALESCE(ts.task_count, 0), COALESCE(ts.total_cracks, 0),
@@ -439,7 +443,7 @@ func (r *JobAnalyticsRepository) GetJobsList(ctx context.Context, filter *JobAna
 		var progressPercent sql.NullFloat64
 		err := rows.Scan(
 			&j.ID, &j.Name, &j.AttackMode, &j.HashType, &j.EffectiveKeyspace,
-			&j.Status, &j.Priority, &j.StartedAt, &j.CompletedAt,
+			&j.Status, &j.Priority, &j.StartedAt, &j.CompletedAt, &j.Engine,
 			&j.DurationSeconds, &progressPercent, &j.HashlistID,
 			&j.TaskCount, &j.TotalCracks,
 			&j.AvgSpeed, &j.MaxSpeed,
@@ -449,6 +453,7 @@ func (r *JobAnalyticsRepository) GetJobsList(ctx context.Context, filter *JobAna
 		if err != nil {
 			return nil, 0, fmt.Errorf("failed to scan job entry: %w", err)
 		}
+		j.Engine = string(models.NormalizeEngine(models.BinaryType(j.Engine)))
 		if progressPercent.Valid {
 			j.OverallProgressPercent = progressPercent.Float64
 		}

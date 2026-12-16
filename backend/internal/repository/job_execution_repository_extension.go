@@ -112,7 +112,7 @@ func (r *JobExecutionRepository) GetByIDWithUser(ctx context.Context, id uuid.UU
 	query := `
 		SELECT
 			je.id, je.preset_job_id, je.hashlist_id, je.status, je.priority, COALESCE(je.max_agents, 0) as max_agents,
-			je.processed_keyspace, je.attack_mode, je.created_by,
+			je.processed_keyspace, je.attack_mode, je.engine, je.engine_options, je.created_by,
 			je.created_at, je.started_at, je.completed_at, je.error_message, je.interrupted_by, je.updated_at,
 			je.base_keyspace, je.effective_keyspace, je.multiplication_factor,
 			je.overall_progress_percent, je.dispatched_keyspace,
@@ -133,7 +133,7 @@ func (r *JobExecutionRepository) GetByIDWithUser(ctx context.Context, id uuid.UU
 	var workflowID sql.Null[uuid.UUID]
 	err := r.db.QueryRowContext(ctx, query, id).Scan(
 		&exec.ID, &exec.PresetJobID, &exec.HashlistID, &exec.Status, &exec.Priority, &exec.MaxAgents,
-		&exec.ProcessedKeyspace, &exec.AttackMode, &exec.CreatedBy,
+		&exec.ProcessedKeyspace, &exec.AttackMode, &exec.Engine, &exec.EngineOptions, &exec.CreatedBy,
 		&exec.CreatedAt, &exec.StartedAt, &exec.CompletedAt, &exec.ErrorMessage, &exec.InterruptedBy, &exec.UpdatedAt,
 		&exec.BaseKeyspace, &exec.EffectiveKeyspace, &exec.MultiplicationFactor,
 		&exec.OverallProgressPercent, &exec.DispatchedKeyspace,
@@ -173,7 +173,7 @@ func (r *JobExecutionRepository) ListWithFilters(ctx context.Context, limit, off
 	query := `
 		SELECT
 			je.id, je.preset_job_id, je.hashlist_id, je.status, je.priority, COALESCE(je.max_agents, 0) as max_agents,
-			je.processed_keyspace, je.attack_mode, je.created_by,
+			je.processed_keyspace, je.attack_mode, je.engine, je.engine_options, je.created_by,
 			je.created_at, je.started_at, je.completed_at, je.error_message, je.interrupted_by, je.updated_at,
 			je.archived_at
 		FROM job_executions je
@@ -268,7 +268,7 @@ func (r *JobExecutionRepository) ListWithFilters(ctx context.Context, limit, off
 		var exec models.JobExecution
 		err := rows.Scan(
 			&exec.ID, &exec.PresetJobID, &exec.HashlistID, &exec.Status, &exec.Priority, &exec.MaxAgents,
-			&exec.ProcessedKeyspace, &exec.AttackMode, &exec.CreatedBy,
+			&exec.ProcessedKeyspace, &exec.AttackMode, &exec.Engine, &exec.EngineOptions, &exec.CreatedBy,
 			&exec.CreatedAt, &exec.StartedAt, &exec.CompletedAt, &exec.ErrorMessage, &exec.InterruptedBy, &exec.UpdatedAt,
 			&exec.ArchivedAt,
 		)
@@ -683,7 +683,7 @@ func (r *JobExecutionRepository) ListWithFiltersAndUser(ctx context.Context, lim
 	query := `
 		SELECT
 			je.id, je.preset_job_id, je.hashlist_id, je.status, je.priority, COALESCE(je.max_agents, 0) as max_agents,
-			je.processed_keyspace, je.attack_mode, je.created_by,
+			je.processed_keyspace, je.attack_mode, je.engine, je.engine_options, je.created_by,
 			je.created_at, je.started_at, je.completed_at, je.error_message, je.interrupted_by, je.updated_at,
 			je.base_keyspace, je.effective_keyspace, je.multiplication_factor,
 			je.overall_progress_percent, je.dispatched_keyspace,
@@ -803,7 +803,7 @@ func (r *JobExecutionRepository) ListWithFiltersAndUser(ctx context.Context, lim
 		var workflowID sql.Null[uuid.UUID]
 		err := rows.Scan(
 			&exec.ID, &exec.PresetJobID, &exec.HashlistID, &exec.Status, &exec.Priority, &exec.MaxAgents,
-			&exec.ProcessedKeyspace, &exec.AttackMode, &exec.CreatedBy,
+			&exec.ProcessedKeyspace, &exec.AttackMode, &exec.Engine, &exec.EngineOptions, &exec.CreatedBy,
 			&exec.CreatedAt, &exec.StartedAt, &exec.CompletedAt, &exec.ErrorMessage, &exec.InterruptedBy, &exec.UpdatedAt,
 			&exec.BaseKeyspace, &exec.EffectiveKeyspace, &exec.MultiplicationFactor,
 			&exec.OverallProgressPercent, &exec.DispatchedKeyspace,

@@ -222,6 +222,9 @@ type JobSummary struct {
 	ProcessedKeyspace      *models.BigInt `json:"processed_keyspace,omitempty"`
 	DispatchedKeyspace     *models.BigInt `json:"dispatched_keyspace,omitempty"`
 	OverallProgressPercent float64        `json:"overall_progress_percent"`
+	// Engine is the cracking engine (hashcat or john); always normalized, an
+	// empty DB value reads as hashcat.
+	Engine string `json:"engine"`
 }
 
 // ListJobs handles GET /api/jobs with pagination and filtering
@@ -428,6 +431,7 @@ func (h *UserJobsHandler) ListJobs(w http.ResponseWriter, r *http.Request) {
 			ProcessedKeyspace:      &processedKeyspace,
 			DispatchedKeyspace:     &dispatchedKeyspace,
 			OverallProgressPercent: overallProgressPercent,
+			Engine:                 string(models.NormalizeEngine(job.Engine)),
 		}
 
 		applyJobRefs(&summary, &jobWithUser)
@@ -1842,6 +1846,7 @@ func (h *UserJobsHandler) GetJobDetail(w http.ResponseWriter, r *http.Request) {
 		"cloud_max_instances":         job.CloudMaxInstances,
 		"chunk_size_seconds":          job.ChunkSizeSeconds,
 		"attack_mode":                 job.AttackMode,
+		"engine":                      string(models.NormalizeEngine(job.Engine)),
 		"hash_type":                   formattedHashType,
 		"effective_keyspace":          job.EffectiveKeyspace,
 		"base_keyspace":               job.BaseKeyspace,
@@ -2875,6 +2880,7 @@ func (h *UserJobsHandler) ListUserJobs(w http.ResponseWriter, r *http.Request) {
 			ProcessedKeyspace:      &processedKeyspace,
 			DispatchedKeyspace:     &dispatchedKeyspace,
 			OverallProgressPercent: overallProgressPercent,
+			Engine:                 string(models.NormalizeEngine(job.Engine)),
 		}
 
 		applyJobRefs(&summary, &jobWithUser)
