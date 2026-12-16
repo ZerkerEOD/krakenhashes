@@ -1804,7 +1804,13 @@ func (s *AnalyticsService) generateLMToNTLMMasks(lmPasswords []*models.Hash) *mo
 				ExampleLM:         example,
 			})
 
-			totalKeyspace += keyspace
+			// Saturating add: keyspace is already capped at math.MaxInt64 and
+			// non-negative, so the total never wraps into a negative value.
+			if totalKeyspace > math.MaxInt64-keyspace {
+				totalKeyspace = math.MaxInt64
+			} else {
+				totalKeyspace += keyspace
+			}
 		}
 	}
 
@@ -1896,29 +1902,39 @@ func generateMasksForPattern(pattern string) []string {
 	return masks
 }
 
-// calculateMaskKeyspace estimates the keyspace for a hashcat mask
-// NOTE: int64 can overflow for very long masks (e.g. ?s×13 > MaxInt64); the
-// estimate degrades silently, so callers must not treat it as exact.
+// calculateMaskKeyspace estimates the keyspace for a hashcat mask. The running
+// product is saturated at math.MaxInt64, so a long mask (e.g. ?s x13, or an LM
+// pattern like 26^7 x 33^6) yields a capped positive estimate instead of
+// overflowing into a negative/garbage value. Callers must treat a result of
+// math.MaxInt64 as "at least this large", not exact.
 func calculateMaskKeyspace(mask string) int64 {
 	keyspace := int64(1)
+	// mul multiplies keyspace by factor, saturating at math.MaxInt64 on overflow.
+	mul := func(factor int64) {
+		if keyspace > math.MaxInt64/factor {
+			keyspace = math.MaxInt64
+		} else {
+			keyspace *= factor
+		}
+	}
 	i := 0
 	for i < len(mask) {
 		if mask[i] == '?' && i+1 < len(mask) {
 			switch mask[i+1] {
 			case 'l': // lowercase
-				keyspace *= 26
+				mul(26)
 			case 'u': // uppercase
-				keyspace *= 26
+				mul(26)
 			case 'd': // digits
-				keyspace *= 10
+				mul(10)
 			case 's': // special
-				keyspace *= 33
+				mul(33)
 			case 'a': // all printable
-				keyspace *= 95
-			case 'b': // all bytes (0x00-0xff) — hashcat convention
-				keyspace *= 256
+				mul(95)
+			case 'b': // all bytes (0x00-0xff), hashcat convention
+				mul(256)
 			case 'h', 'H': // hex
-				keyspace *= 16
+				mul(16)
 			}
 			i += 2
 		} else {
