@@ -8,10 +8,10 @@ import (
 
 func TestParseMask(t *testing.T) {
 	tests := []struct {
-		name      string
-		mask      string
-		wantLen   int
-		wantErr   bool
+		name    string
+		mask    string
+		wantLen int
+		wantErr bool
 	}{
 		{
 			name:    "simple lowercase mask",
