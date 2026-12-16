@@ -252,7 +252,7 @@
       "clientPotfileName_other": "Potfile klienta ({{count, number}} haseł)",
       "mask": "Maska",
       "maskPlaceholder": "np. ?u?l?l?l?l?d?d",
-      "maskHelper": "?l = małe litery, ?u = wielkie litery, ?d = cyfra, ?s = znak specjalny, ?1-?4 = niestandardowe",
+      "maskHelper": "?l = małe litery, ?u = wielkie litery, ?d = cyfra, ?s = znak specjalny, ?a = wszystko, ?b = wszystkie bajty (0-255), ?h/?H = szesnastkowe, ?1-?4 = niestandardowe",
       "incrementModeLabel": "Tryb przyrostu",
       "incrementModeOff": "Wyłączony",
       "incrementModeForward": "Przyrost (L→P)",

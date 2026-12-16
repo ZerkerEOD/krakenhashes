@@ -733,7 +733,7 @@
         "binaryVersion": "Wybierz wersję binarną hashcat do użycia",
         "priority": "Zadania o wyższym priorytecie uruchamiają się najpierw (0-{{maxPriority}})",
         "maskPattern": "Wzór maski Hashcat (np. ?u?l?l?l?d?d?d?d)",
-        "maskPatternExamples": "?l=małe litery, ?u=duże litery, ?d=cyfra, ?s=znaki specjalne, ?a=wszystko",
+        "maskPatternExamples": "?l=małe litery, ?u=duże litery, ?d=cyfra, ?s=znaki specjalne, ?a=wszystko, ?b=wszystkie bajty (0-255), ?h/?H=szesnastkowe",
         "incrementMode": "Użyj trybu inkrementacji, aby spróbować masek o różnych długościach",
         "incrementMin": "Minimalna długość maski do spróbowania",
         "incrementMax": "Maksymalna długość maski do spróbowania",

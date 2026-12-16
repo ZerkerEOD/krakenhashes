@@ -688,7 +688,7 @@
         "binaryVersion": "사용할 hashcat 바이너리 버전을 선택하세요",
         "priority": "우선순위가 높은 작업이 먼저 실행됩니다 (0-{{maxPriority}})",
         "maskPattern": "Hashcat 마스크 패턴 (예: ?u?l?l?l?d?d?d?d)",
-        "maskPatternExamples": "?l=소문자, ?u=대문자, ?d=숫자, ?s=특수 문자, ?a=모두",
+        "maskPatternExamples": "?l=소문자, ?u=대문자, ?d=숫자, ?s=특수 문자, ?a=모두, ?b=모든 바이트 (0-255), ?h/?H=16진수",
         "incrementMode": "증분 모드를 사용하여 다양한 길이의 마스크를 시도하세요",
         "incrementMin": "시도할 최소 마스크 길이",
         "incrementMax": "시도할 최대 마스크 길이",

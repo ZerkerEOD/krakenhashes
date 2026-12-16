@@ -372,7 +372,7 @@ Create these preset jobs:
 ### Common Issues
 
 1. **"Wordlist not found"**: Ensure wordlists are uploaded before creating preset jobs
-2. **"Invalid mask pattern"**: Check mask syntax (?d=digit, ?l=lowercase, ?u=uppercase, ?s=special)
+2. **"Invalid mask pattern"**: Check mask syntax (?d=digit, ?l=lowercase, ?u=uppercase, ?s=special, ?a=all printable, ?b=all bytes 0x00-0xff, ?h/?H=hex, ?1-?4=custom)
 3. **"Priority exceeds maximum"**: Check system settings for max priority value
 
 ### Performance Tips

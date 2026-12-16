@@ -241,7 +241,7 @@
       "clientPotfileName_other": "Potfile del cliente ({{count, number}} contraseñas)",
       "mask": "Máscara",
       "maskPlaceholder": "p. ej., ?u?l?l?l?l?d?d",
-      "maskHelper": "?l = minúscula, ?u = mayúscula, ?d = dígito, ?s = especial, ?1-?4 = personalizado",
+      "maskHelper": "?l = minúscula, ?u = mayúscula, ?d = dígito, ?s = especial, ?a = todos, ?b = todos los bytes (0-255), ?h/?H = hexadecimal, ?1-?4 = personalizado",
       "incrementModeLabel": "Modo de incremento",
       "incrementModeOff": "Desactivado",
       "incrementModeForward": "Incremento (I→D)",

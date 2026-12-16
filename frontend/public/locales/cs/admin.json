@@ -733,7 +733,7 @@
         "binaryVersion": "Vyberte verzi binárního souboru Hashcat, kterou chcete používat",
         "priority": "Úlohy s vyšší prioritou se spouštějí dříve (0–{{maxPriority}})",
         "maskPattern": "Vzor masky Hashcat (např. ?u?l?l?l?d?d?d?d)",
-        "maskPatternExamples": "?l=malá písmena, ?u=velká písmena, ?d=číslice, ?s=speciální, ?a=vše",
+        "maskPatternExamples": "?l=malá písmena, ?u=velká písmena, ?d=číslice, ?s=speciální, ?a=vše, ?b=všechny bajty (0-255), ?h/?H=hexadecimální",
         "incrementMode": "Použijte režim inkrementace ke zkoušení masek různých délek",
         "incrementMin": "Minimální délka masky, kterou chcete vyzkoušet",
         "incrementMax": "Maximální délka masky, kterou chcete vyzkoušet",

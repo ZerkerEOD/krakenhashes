@@ -219,7 +219,7 @@
       "clientPotfileName_other": "클라이언트 Potfile ({{count, number}}개 비밀번호)",
       "mask": "마스크",
       "maskPlaceholder": "예: ?u?l?l?l?l?d?d",
-      "maskHelper": "?l = 소문자, ?u = 대문자, ?d = 숫자, ?s = 특수 문자, ?1-?4 = 사용자 정의",
+      "maskHelper": "?l = 소문자, ?u = 대문자, ?d = 숫자, ?s = 특수 문자, ?a = 모두, ?b = 모든 바이트 (0-255), ?h/?H = 16진수, ?1-?4 = 사용자 정의",
       "incrementModeLabel": "증분 모드",
       "incrementModeOff": "끄기",
       "incrementModeForward": "증분 (좌→우)",

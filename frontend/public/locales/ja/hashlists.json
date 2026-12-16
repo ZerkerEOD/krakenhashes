@@ -219,7 +219,7 @@
       "clientPotfileName_other": "クライアントpotファイル（{{count, number}} パスワード）",
       "mask": "マスク",
       "maskPlaceholder": "例：?u?l?l?l?l?d?d",
-      "maskHelper": "?l = 小文字、?u = 大文字、?d = 数字、?s = 特殊文字、?1-?4 = カスタム",
+      "maskHelper": "?l = 小文字、?u = 大文字、?d = 数字、?s = 特殊文字、?a = 全て、?b = 全バイト（0-255）、?h/?H = 16進数、?1-?4 = カスタム",
       "incrementModeLabel": "インクリメントモード",
       "incrementModeOff": "オフ",
       "incrementModeForward": "インクリメント（L→R）",

@@ -230,7 +230,7 @@
       "clientPotfileName_other": "Klant-potfile ({{count, number}} wachtwoorden)",
       "mask": "Masker",
       "maskPlaceholder": "bijv. ?u?l?l?l?l?d?d",
-      "maskHelper": "?l = kleine letters, ?u = hoofdletters, ?d = cijfer, ?s = speciaal, ?1-?4 = aangepast",
+      "maskHelper": "?l = kleine letters, ?u = hoofdletters, ?d = cijfer, ?s = speciaal, ?a = alle, ?b = alle bytes (0-255), ?h/?H = hexadecimaal, ?1-?4 = aangepast",
       "incrementModeLabel": "Verhogingsmodus",
       "incrementModeOff": "Uit",
       "incrementModeForward": "Verhoging (L→R)",

@@ -219,7 +219,7 @@
       "clientPotfileName_other": "客户 Potfile（{{count, number}} 个密码）",
       "mask": "掩码",
       "maskPlaceholder": "例如 ?u?l?l?l?l?d?d",
-      "maskHelper": "?l = 小写，?u = 大写，?d = 数字，?s = 特殊字符，?1-?4 = 自定义",
+      "maskHelper": "?l = 小写，?u = 大写，?d = 数字，?s = 特殊字符，?a = 全部，?b = 全部字节（0-255），?h/?H = 十六进制，?1-?4 = 自定义",
       "incrementModeLabel": "递增模式",
       "incrementModeOff": "关闭",
       "incrementModeForward": "递增（左→右）",

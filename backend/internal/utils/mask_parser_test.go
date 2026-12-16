@@ -250,6 +250,16 @@ func TestCalculateEffectiveKeyspace(t *testing.T) {
 			want: 95 * 95 * 95,
 		},
 		{
+			name: "byte charset ?b = 256 per position (issue 158)",
+			mask: "?b?b?b?b",
+			want: 256 * 256 * 256 * 256, // 4,294,967,296
+		},
+		{
+			name: "hex charsets",
+			mask: "?h?H",
+			want: 16 * 16,
+		},
+		{
 			name: "with literal (does not multiply)",
 			mask: "pass?l?d",
 			want: 26 * 10,

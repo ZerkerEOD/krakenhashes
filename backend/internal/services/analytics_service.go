@@ -1897,6 +1897,8 @@ func generateMasksForPattern(pattern string) []string {
 }
 
 // calculateMaskKeyspace estimates the keyspace for a hashcat mask
+// NOTE: int64 can overflow for very long masks (e.g. ?s×13 > MaxInt64); the
+// estimate degrades silently, so callers must not treat it as exact.
 func calculateMaskKeyspace(mask string) int64 {
 	keyspace := int64(1)
 	i := 0
@@ -1910,9 +1912,13 @@ func calculateMaskKeyspace(mask string) int64 {
 			case 'd': // digits
 				keyspace *= 10
 			case 's': // special
-				keyspace *= 32
+				keyspace *= 33
 			case 'a': // all printable
 				keyspace *= 95
+			case 'b': // all bytes (0x00-0xff) — hashcat convention
+				keyspace *= 256
+			case 'h', 'H': // hex
+				keyspace *= 16
 			}
 			i += 2
 		} else {

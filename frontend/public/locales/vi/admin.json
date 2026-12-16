@@ -688,7 +688,7 @@
         "binaryVersion": "Chọn phiên bản binary hashcat để sử dụng",
         "priority": "Công việc có ưu tiên cao chạy trước (0-{{maxPriority}})",
         "maskPattern": "Mẫu mask hashcat (ví dụ: ?u?l?l?l?d?d?d?d)",
-        "maskPatternExamples": "?l=ký tự thường, ?u=ký tự hoa, ?d=chữ số, ?s=ký tự đặc biệt, ?a=tất cả",
+        "maskPatternExamples": "?l=ký tự thường, ?u=ký tự hoa, ?d=chữ số, ?s=ký tự đặc biệt, ?a=tất cả, ?b=tất cả các byte (0-255), ?h/?H=thập lục phân",
         "incrementMode": "Sử dụng chế độ tăng dần để thử mask có độ dài khác nhau",
         "incrementMin": "Độ dài mask tối thiểu để thử",
         "incrementMax": "Độ dài mask tối đa để thử",

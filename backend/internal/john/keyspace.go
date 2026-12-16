@@ -99,13 +99,15 @@ func WordlistCandidates(lines, rules int64) models.BigInt {
 }
 
 // MaskKeyspace returns the number of candidates a mask enumerates. It mirrors the
-// metachar→cardinality mapping of services.calculateMaskKeyspace (?l/?u = 26,
-// ?d = 10, ?s = 32, ?a = 95); John's mask metachars match hashcat's, so the two
-// agree. Unlike that int64 helper it accumulates in big.Int, so a long mask
-// (e.g. ?a×10 = 95^10) cannot silently overflow into a negative/garbage keyspace
-// before it feeds node sizing. Unknown metachars (custom charsets ?1-?4, ?b, …)
-// and literal characters contribute no multiplier, exactly as the mirrored
-// helper does — a first-cut estimate, refined by the agent benchmark downstream.
+// metachar→cardinality mapping of utils mask keyspace handling (getCharsetSize:
+// ?l/?u = 26, ?d = 10, ?s = 33, ?a = 95, ?h/?H = 16 — matching hashcat), with
+// one deliberate divergence: ?b. John's byte charset excludes NUL
+// (0x01–0xff = 255) where hashcat's is 0x00–0xff = 256. Unlike that int64
+// helper it accumulates in big.Int, so a long
+// mask (e.g. ?a×10 = 95^10) cannot silently overflow into a negative/garbage
+// keyspace before it feeds node sizing. Unknown metachars (custom charsets
+// ?1-?4, …) and literal characters contribute no multiplier — a first-cut
+// estimate, refined by the agent benchmark downstream.
 func MaskKeyspace(mask string) models.BigInt {
 	keyspace := big.NewInt(1)
 	for i := 0; i < len(mask); {
@@ -117,9 +119,13 @@ func MaskKeyspace(mask string) models.BigInt {
 			case 'd': // digits
 				mult = 10
 			case 's': // special
-				mult = 32
+				mult = 33
 			case 'a': // all printable ASCII
 				mult = 95
+			case 'b': // all bytes; John excludes NUL (0x01-0xff) => 255, unlike hashcat's 256
+				mult = 255
+			case 'h', 'H': // hex (lower/upper)
+				mult = 16
 			}
 			if mult > 0 {
 				keyspace.Mul(keyspace, big.NewInt(mult))
