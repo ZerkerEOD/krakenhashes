@@ -345,7 +345,7 @@ const JobDetails: React.FC = () => {
   };
 
   const formatSpeed = (speed?: number): string => {
-    const unit = jobData.engine === 'john' ? 'c/s' : 'H/s';
+    const unit = jobData?.engine === 'john' ? 'c/s' : 'H/s';
     if (!speed) return t('common.notAvailable');
     if (speed >= 1e12) return `${(speed / 1e12).toFixed(2)} T${unit}`;
     if (speed >= 1e9) return `${(speed / 1e9).toFixed(2)} G${unit}`;
