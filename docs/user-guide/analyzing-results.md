@@ -91,7 +91,7 @@ View the passwords cracked by a **specific job**, so you can judge how effective
 
 **Access**:
 1. Go to **Jobs** and select a job
-2. Open the job's cracked-hashes view from the POT link on the job detail page
+2. On the job detail page, click the **Cracks Found** count, which links to this view once the job has at least one crack (a job with zero cracks shows a plain `0` with no link)
 
 By default this view lists **only the hashes that job cracked** (attributed by the task that produced each crack), not every crack on the job's hashlist. A toggle at the top switches between:
 

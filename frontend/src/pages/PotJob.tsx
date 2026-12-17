@@ -35,23 +35,31 @@ export default function PotJob() {
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
+    // Guard against a stale response applying if the component stays mounted across job
+    // routes (e.g. reduced-motion history nav) and an earlier job's request resolves last.
+    let cancelled = false;
     const loadJobInfo = async () => {
       if (!id) return;
 
       try {
         setLoading(true);
         const response = await api.get<JobExecution>(`/api/jobs/${id}`);
+        if (cancelled) return;
         setJobName(response.data.name);
         setHashlistId(response.data.hashlist_id ?? null);
       } catch (err) {
+        if (cancelled) return;
         console.error('Error loading job info:', err);
         setError(t('errors.loadJobFailed') as string);
       } finally {
-        setLoading(false);
+        if (!cancelled) setLoading(false);
       }
     };
 
     loadJobInfo();
+    return () => {
+      cancelled = true;
+    };
   }, [id, t]);
 
   const fetchData = async (limit: number, offset: number, search?: string) => {
