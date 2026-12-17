@@ -27,7 +27,13 @@
     "title": "Prolomené hashe pro úlohu: {{jobName}}",
     "description": "Zobrazte všechny úspěšně prolomené hashe hesel z tohoto spuštění úlohy.",
     "tableTitle": "Prolomené hashe - {{jobName}}",
-    "defaultName": "Úloha {{id}}"
+    "tableTitleHashlistView": "Prolomené hashe - {{jobName}} (celý hashlist)",
+    "defaultName": "Úloha {{id}}",
+    "viewToggle": {
+      "label": "Zobrazení prolomených hashů",
+      "jobOnly": "Prolomené hashe této úlohy",
+      "allHashlist": "Všechny hashe hashlistu"
+    }
   },
   "columns": {
     "originalHash": "Původní hash",

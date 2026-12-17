@@ -27,7 +27,13 @@
     "title": "Hash đã bẻ khóa cho công việc: {{jobName}}",
     "description": "Xem tất cả các hash mật khẩu đã bẻ khóa thành công từ quá trình thực hiện công việc này.",
     "tableTitle": "Hash đã bẻ khóa - {{jobName}}",
-    "defaultName": "Công việc {{id}}"
+    "tableTitleHashlistView": "Hash đã bẻ khóa - {{jobName}} (toàn bộ hashlist)",
+    "defaultName": "Công việc {{id}}",
+    "viewToggle": {
+      "label": "Xem hash đã bẻ khóa",
+      "jobOnly": "Hash bẻ khóa của công việc này",
+      "allHashlist": "Tất cả hash của hashlist"
+    }
   },
   "columns": {
     "originalHash": "Hash gốc",

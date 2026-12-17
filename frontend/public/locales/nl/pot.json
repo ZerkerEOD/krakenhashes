@@ -27,7 +27,13 @@
     "title": "Gekraakte hashes voor taak: {{jobName}}",
     "description": "Bekijk alle succesvol gekraakte wachtwoordhashes van deze taakuitvoering.",
     "tableTitle": "Gekraakte hashes - {{jobName}}",
-    "defaultName": "Taak {{id}}"
+    "tableTitleHashlistView": "Gekraakte hashes - {{jobName}} (volledige hashlist)",
+    "defaultName": "Taak {{id}}",
+    "viewToggle": {
+      "label": "Weergave van gekraakte hashes",
+      "jobOnly": "Gekraakte hashes van deze taak",
+      "allHashlist": "Alle hashes van de hashlist"
+    }
   },
   "columns": {
     "originalHash": "Originele hash",

@@ -27,7 +27,13 @@
     "title": "Взломанные хеши для задания: {{jobName}}",
     "description": "Просмотр всех успешно взломанных хешей паролей из этого задания.",
     "tableTitle": "Взломанные хеши — {{jobName}}",
-    "defaultName": "Задание {{id}}"
+    "tableTitleHashlistView": "Взломанные хеши — {{jobName}} (весь хешлист)",
+    "defaultName": "Задание {{id}}",
+    "viewToggle": {
+      "label": "Просмотр взломанных хешей",
+      "jobOnly": "Взломанные хеши этого задания",
+      "allHashlist": "Все хеши хешлиста"
+    }
   },
   "columns": {
     "originalHash": "Исходный хеш",

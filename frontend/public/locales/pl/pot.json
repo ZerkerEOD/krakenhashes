@@ -27,7 +27,13 @@
     "title": "Złamane hasze dla zadania: {{jobName}}",
     "description": "Przeglądaj wszystkie pomyślnie złamane hasze haseł z tego wykonania zadania.",
     "tableTitle": "Złamane hasze - {{jobName}}",
-    "defaultName": "Zadanie {{id}}"
+    "tableTitleHashlistView": "Złamane hasze - {{jobName}} (cała hashlista)",
+    "defaultName": "Zadanie {{id}}",
+    "viewToggle": {
+      "label": "Widok złamanych haszy",
+      "jobOnly": "Złamane hasze tego zadania",
+      "allHashlist": "Wszystkie hasze z hashlisty"
+    }
   },
   "columns": {
     "originalHash": "Oryginalny hasz",

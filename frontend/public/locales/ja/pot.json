@@ -27,7 +27,13 @@
     "title": "ジョブ: {{jobName}} のクラック済みハッシュ",
     "description": "このジョブ実行からのすべてのクラック済みパスワードハッシュを表示します。",
     "tableTitle": "クラック済みハッシュ - {{jobName}}",
-    "defaultName": "ジョブ {{id}}"
+    "tableTitleHashlistView": "クラック済みハッシュ - {{jobName}}（ハッシュリスト全体）",
+    "defaultName": "ジョブ {{id}}",
+    "viewToggle": {
+      "label": "クラック済みハッシュの表示",
+      "jobOnly": "このジョブのクラック結果",
+      "allHashlist": "ハッシュリスト全体のクラック結果"
+    }
   },
   "columns": {
     "originalHash": "元のハッシュ値",

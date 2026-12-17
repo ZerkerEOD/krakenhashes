@@ -27,7 +27,13 @@
     "title": "Hashes cassés du Job : {{jobName}}",
     "description": "Consultez tous les hashes de mots de passe cassés avec succès lors de l'exécution de ce Job.",
     "tableTitle": "Hashes cassés - {{jobName}}",
-    "defaultName": "Job {{id}}"
+    "tableTitleHashlistView": "Hashes cassés - {{jobName}} (hashlist entier)",
+    "defaultName": "Job {{id}}",
+    "viewToggle": {
+      "label": "Vue des hashes cassés",
+      "jobOnly": "Hashes cassés de ce Job",
+      "allHashlist": "Tous les hashes de la hashlist"
+    }
   },
   "columns": {
     "originalHash": "Hash d'origine",

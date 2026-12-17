@@ -27,7 +27,13 @@
     "title": "Зламані хеші для завдання: {{jobName}}",
     "description": "Переглядайте всі успішно зламані хеші паролів із цього виконання завдання.",
     "tableTitle": "Зламані хеші - {{jobName}}",
-    "defaultName": "Завдання {{id}}"
+    "tableTitleHashlistView": "Зламані хеші - {{jobName}} (весь хешлист)",
+    "defaultName": "Завдання {{id}}",
+    "viewToggle": {
+      "label": "Перегляд зламаних хешів",
+      "jobOnly": "Зламані хеші цього завдання",
+      "allHashlist": "Усі хеші хешлиста"
+    }
   },
   "columns": {
     "originalHash": "Оригінальний хеш",

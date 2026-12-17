@@ -27,7 +27,13 @@
     "title": "Geknackte Hashes für Auftrag: {{jobName}}",
     "description": "Alle erfolgreich geknackten Passwort-Hashes aus dieser Auftragsausführung anzeigen.",
     "tableTitle": "Geknackte Hashes - {{jobName}}",
-    "defaultName": "Auftrag {{id}}"
+    "tableTitleHashlistView": "Geknackte Hashes - {{jobName}} (gesamte Hashlist)",
+    "defaultName": "Auftrag {{id}}",
+    "viewToggle": {
+      "label": "Ansicht der geknackten Hashes",
+      "jobOnly": "Geknackte Hashes dieses Auftrags",
+      "allHashlist": "Alle Hashes der Hashlist"
+    }
   },
   "columns": {
     "originalHash": "Original-Hash",

@@ -1,6 +1,13 @@
 import React, { useState, useEffect } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
-import { Box, Button, Alert, CircularProgress } from '@mui/material';
+import {
+  Box,
+  Button,
+  Alert,
+  CircularProgress,
+  ToggleButton,
+  ToggleButtonGroup,
+} from '@mui/material';
 import { ArrowBack as ArrowBackIcon } from '@mui/icons-material';
 import { useTranslation } from 'react-i18next';
 import { EntityLink, PageHeader } from '../components/ui';
@@ -12,13 +19,18 @@ import { api } from '../services/api';
 interface JobExecution {
   id: string;
   name: string;
+  hashlist_id: number;
 }
+
+type PotJobView = 'job' | 'hashlist';
 
 export default function PotJob() {
   const { t } = useTranslation('pot');
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
   const [jobName, setJobName] = useState<string>('');
+  const [hashlistId, setHashlistId] = useState<number | null>(null);
+  const [view, setView] = useState<PotJobView>('job');
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
@@ -30,6 +42,7 @@ export default function PotJob() {
         setLoading(true);
         const response = await api.get<JobExecution>(`/api/jobs/${id}`);
         setJobName(response.data.name);
+        setHashlistId(response.data.hashlist_id ?? null);
       } catch (err) {
         console.error('Error loading job info:', err);
         setError(t('errors.loadJobFailed') as string);
@@ -43,7 +56,15 @@ export default function PotJob() {
 
   const fetchData = async (limit: number, offset: number, search?: string) => {
     if (!id) throw new Error('No job ID provided');
+    if (view === 'hashlist') {
+      if (!hashlistId) throw new Error('No hashlist ID available');
+      return await potService.getPotByHashlist(String(hashlistId), { limit, offset, search });
+    }
     return await potService.getPotByJob(id, { limit, offset, search });
+  };
+
+  const handleViewChange = (_: React.MouseEvent<HTMLElement>, newValue: PotJobView | null) => {
+    if (newValue) setView(newValue);
   };
 
   const handleBack = () => {
@@ -74,6 +95,7 @@ export default function PotJob() {
   }
 
   const displayName = jobName || t('job.defaultName', { id }) as string;
+  const isJobView = view === 'job';
 
   return (
     <Box sx={{ p: 3 }}>
@@ -92,12 +114,39 @@ export default function PotJob() {
         ]}
       />
 
+      <Box sx={{ mb: 2 }}>
+        <ToggleButtonGroup
+          size="small"
+          exclusive
+          value={view}
+          onChange={handleViewChange}
+          aria-label={t('job.viewToggle.label') as string}
+        >
+          <ToggleButton value="job" aria-label={t('job.viewToggle.jobOnly') as string}>
+            {t('job.viewToggle.jobOnly') as string}
+          </ToggleButton>
+          <ToggleButton
+            value="hashlist"
+            disabled={!hashlistId}
+            aria-label={t('job.viewToggle.allHashlist') as string}
+          >
+            {t('job.viewToggle.allHashlist') as string}
+          </ToggleButton>
+        </ToggleButtonGroup>
+      </Box>
+
+      {/* key={view} remounts the table on toggle so it re-fetches for the selected scope */}
       <PotTable
-        title={t('job.tableTitle', { jobName: displayName }) as string}
+        key={view}
+        title={
+          isJobView
+            ? (t('job.tableTitle', { jobName: displayName }) as string)
+            : (t('job.tableTitleHashlistView', { jobName: displayName }) as string)
+        }
         fetchData={fetchData}
-        contextType="job"
+        contextType={isJobView ? 'job' : 'hashlist'}
         contextName={displayName}
-        contextId={id}
+        contextId={isJobView ? id : hashlistId ? String(hashlistId) : undefined}
       />
     </Box>
   );

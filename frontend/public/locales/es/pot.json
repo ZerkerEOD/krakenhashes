@@ -27,7 +27,13 @@
     "title": "Hashes descifrados para el trabajo: {{jobName}}",
     "description": "Ver todos los hashes de contraseñas descifrados exitosamente de esta ejecución de trabajo.",
     "tableTitle": "Hashes descifrados - {{jobName}}",
-    "defaultName": "Trabajo {{id}}"
+    "tableTitleHashlistView": "Hashes descifrados - {{jobName}} (hashlist completo)",
+    "defaultName": "Trabajo {{id}}",
+    "viewToggle": {
+      "label": "Vista de hashes descifrados",
+      "jobOnly": "Hashes descifrados de este trabajo",
+      "allHashlist": "Todos los hashes del hashlist"
+    }
   },
   "columns": {
     "originalHash": "Hash original",
