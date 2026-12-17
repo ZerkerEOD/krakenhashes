@@ -373,5 +373,6 @@
     "crackedAt": "Prolomeno dne",
     "hashCopied": "Hash zkopírován do schránky",
     "crackedTextCopied": "Prolomený text zkopírován do schránky"
-  }
+  },
+  "engine": "Motor"
 }

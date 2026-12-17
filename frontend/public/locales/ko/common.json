@@ -337,5 +337,6 @@
     "crackedAt": "크래킹된 시간",
     "hashCopied": "해시가 클립보드에 복사됨",
     "crackedTextCopied": "크래킹된 텍스트가 클립보드에 복사됨"
-  }
+  },
+  "engine": "엔진"
 }

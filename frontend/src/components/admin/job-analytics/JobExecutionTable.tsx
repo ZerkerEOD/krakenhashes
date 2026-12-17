@@ -1,6 +1,6 @@
 import React, { useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Box, LinearProgress, Skeleton, Typography } from '@mui/material';
+import { Box, Chip, LinearProgress, Skeleton, Typography } from '@mui/material';
 import type { GridColDef, GridSortModel } from '@mui/x-data-grid';
 import { useQuery } from '@tanstack/react-query';
 import { JobAnalyticsEntry, TaskSegment } from '../../../types/jobAnalytics';
@@ -22,12 +22,13 @@ interface JobExecutionTableProps {
   onSortChange: (sortBy: string, sortOrder: string) => void;
 }
 
-const formatSpeed = (speed: number): string => {
-  if (speed >= 1e12) return `${(speed / 1e12).toFixed(1)} TH/s`;
-  if (speed >= 1e9) return `${(speed / 1e9).toFixed(1)} GH/s`;
-  if (speed >= 1e6) return `${(speed / 1e6).toFixed(1)} MH/s`;
-  if (speed >= 1e3) return `${(speed / 1e3).toFixed(1)} KH/s`;
-  return `${Math.round(speed)} H/s`;
+const formatSpeed = (speed: number, engine?: string): string => {
+  const unit = engine === 'john' ? 'c/s' : 'H/s';
+  if (speed >= 1e12) return `${(speed / 1e12).toFixed(1)} T${unit}`;
+  if (speed >= 1e9) return `${(speed / 1e9).toFixed(1)} G${unit}`;
+  if (speed >= 1e6) return `${(speed / 1e6).toFixed(1)} M${unit}`;
+  if (speed >= 1e3) return `${(speed / 1e3).toFixed(1)} K${unit}`;
+  return `${Math.round(speed)} ${unit}`;
 };
 
 const formatDuration = (seconds: number | null): string => {
@@ -141,6 +142,14 @@ const JobExecutionTable: React.FC<JobExecutionTableProps> = ({
         valueFormatter: (v: number) => attackModeLabels[v] || (t('jobAnalytics.attackModes.modeNumber', { mode: v }) as string),
       },
       {
+        field: 'engine',
+        headerName: t('jobAnalytics.jobExecution.columns.engine', 'Engine') as string,
+        width: 100,
+        // Hashcat is the default engine; show an explicit label only for John
+        // so the column stays quiet for the common case (GH #162).
+        renderCell: (p) => (p.row.engine === 'john' ? <Chip size="small" color="info" variant="outlined" label="John" /> : <Typography variant="body2">hashcat</Typography>),
+      },
+      {
         field: 'hash_type_name',
         headerName: t('jobAnalytics.benchmarkChart.hashType') as string,
         flex: 1,
@@ -164,7 +173,7 @@ const JobExecutionTable: React.FC<JobExecutionTableProps> = ({
         width: 100,
         valueFormatter: (v: number | null) => formatDuration(v),
       },
-      { field: 'avg_speed', headerName: t('jobAnalytics.summary.avgSpeed') as string, type: 'number', width: 120, valueFormatter: (v: number) => formatSpeed(v) },
+      { field: 'avg_speed', headerName: t('jobAnalytics.summary.avgSpeed') as string, type: 'number', width: 120, valueFormatter: (v: number, row) => formatSpeed(v, (row as JobAnalyticsEntry).engine) },
       { field: 'total_cracks', headerName: t('jobAnalytics.successRate.columns.cracks') as string, type: 'number', width: 90 },
       { field: 'effective_keyspace', headerName: t('jobAnalytics.jobExecution.columns.keyspace') as string, type: 'number', width: 100, valueFormatter: (v: number) => formatKeyspace(v) },
       { field: 'unique_agents', headerName: t('jobAnalytics.jobExecution.columns.agents') as string, type: 'number', width: 80 },

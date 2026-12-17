@@ -52,7 +52,8 @@
     "unknown": "Desconhecido",
     "error": "Erro:",
     "rulesLabel": "(regras)",
-    "custom": "Ataque personalizado"
+    "custom": "Ataque personalizado",
+    "engineJohn": "John the Ripper"
   },
   "tooltips": {
     "combinedHashRate": "Taxa de hash combinada",
@@ -177,7 +178,8 @@
       "speed": "Velocidade",
       "currentSpeed": "Velocidade Atual",
       "cracks": "Hashes Quebrados",
-      "startedAt": "Iniciado em"
+      "startedAt": "Iniciado em",
+      "nodeRange": "Faixa de nós"
     },
     "failedTasksTable": {
       "agentId": "ID do Agente",
@@ -200,7 +202,8 @@
       "finalProgress": "Progresso Final",
       "averageSpeed": "Velocidade Média",
       "cracks": "Hashes Quebrados",
-      "cracksFound": "Hashes Quebrados Encontrados"
+      "cracksFound": "Hashes Quebrados Encontrados",
+      "nodeRange": "Faixa de nós"
     },
     "additionalArgs": "Argumentos Adicionais",
     "attackModes": {
@@ -230,7 +233,13 @@
     "presetJob": "Job Predefinido",
     "workflow": "Fluxo de trabalho",
     "createdBy": "Criado por",
-    "system": "Sistema"
+    "system": "Sistema",
+    "engineJohn": "John the Ripper",
+    "engineHashcat": "hashcat",
+    "virtualNodeKeyspace": "Nós virtuais",
+    "virtualNodeKeyspaceHint": "John divide o trabalho neste número de nós virtuais para distribuição; a contagem de candidatos é o Keyspace Efetivo abaixo",
+    "candidates": "Candidatos",
+    "splittingVirtualNodes": "Nós virtuais"
   },
   "common": {
     "id": "ID",

@@ -52,7 +52,8 @@
     "unknown": "未知",
     "error": "错误：",
     "rulesLabel": "（规则）",
-    "custom": "自定义攻击"
+    "custom": "自定义攻击",
+    "engineJohn": "John the Ripper"
   },
   "tooltips": {
     "combinedHashRate": "综合哈希速率",
@@ -177,7 +178,8 @@
       "speed": "速度",
       "currentSpeed": "当前速度",
       "cracks": "破解",
-      "startedAt": "开始时间"
+      "startedAt": "开始时间",
+      "nodeRange": "节点范围"
     },
     "failedTasksTable": {
       "agentId": "代理 ID",
@@ -200,7 +202,8 @@
       "finalProgress": "最终进度",
       "averageSpeed": "平均速度",
       "cracks": "破解",
-      "cracksFound": "发现破解"
+      "cracksFound": "发现破解",
+      "nodeRange": "节点范围"
     },
     "additionalArgs": "附加参数",
     "attackModes": {
@@ -228,7 +231,13 @@
     "presetJob": "预设任务",
     "workflow": "工作流",
     "createdBy": "创建者",
-    "system": "系统"
+    "system": "系统",
+    "engineJohn": "John the Ripper",
+    "engineHashcat": "hashcat",
+    "virtualNodeKeyspace": "虚拟节点",
+    "virtualNodeKeyspaceHint": "John 将任务拆分为这么多个虚拟节点用于分发；候选数量见下方的有效密钥空间",
+    "candidates": "候选",
+    "splittingVirtualNodes": "虚拟节点"
   },
   "common": {
     "id": "ID",

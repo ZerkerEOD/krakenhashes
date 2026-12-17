@@ -349,5 +349,6 @@
     "crackedAt": "Kırılma Tarihi",
     "hashCopied": "Hash panoya kopyalandı",
     "crackedTextCopied": "Kırılmış metin panoya kopyalandı"
-  }
+  },
+  "engine": "Motor"
 }

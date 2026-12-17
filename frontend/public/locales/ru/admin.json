@@ -2922,7 +2922,8 @@
         "progress": "Прогресс",
         "benchmark": "Бенчмарк",
         "started": "Начало",
-        "completed": "Завершено"
+        "completed": "Завершено",
+        "engine": "Движок"
       }
     }
   },

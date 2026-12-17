@@ -2794,7 +2794,8 @@
         "progress": "Progres",
         "benchmark": "Benchmark",
         "started": "Dimulai",
-        "completed": "Selesai"
+        "completed": "Selesai",
+        "engine": "Engine"
       }
     }
   },

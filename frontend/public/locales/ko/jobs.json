@@ -52,7 +52,8 @@
     "unknown": "알 수 없음",
     "error": "오류:",
     "rulesLabel": "(규칙)",
-    "custom": "사용자 정의 공격"
+    "custom": "사용자 정의 공격",
+    "engineJohn": "John the Ripper"
   },
   "tooltips": {
     "combinedHashRate": "결합된 해시레이트",
@@ -177,7 +178,8 @@
       "speed": "속도",
       "currentSpeed": "현재 속도",
       "cracks": "크래킹",
-      "startedAt": "시작 시간"
+      "startedAt": "시작 시간",
+      "nodeRange": "노드 범위"
     },
     "failedTasksTable": {
       "agentId": "에이전트 ID",
@@ -200,7 +202,8 @@
       "finalProgress": "최종 진행률",
       "averageSpeed": "평균 속도",
       "cracks": "크래킹",
-      "cracksFound": "발견된 크래킹"
+      "cracksFound": "발견된 크래킹",
+      "nodeRange": "노드 범위"
     },
     "additionalArgs": "추가 인수",
     "attackModes": {
@@ -228,7 +231,13 @@
     "presetJob": "프리셋 작업",
     "workflow": "워크플로우",
     "createdBy": "작성자",
-    "system": "시스템"
+    "system": "시스템",
+    "engineJohn": "John the Ripper",
+    "engineHashcat": "hashcat",
+    "virtualNodeKeyspace": "가상 노드",
+    "virtualNodeKeyspaceHint": "John은 작업을 배포를 위해 이만큼의 가상 노드로 분할합니다. 후보 수는 아래의 유효 키스페이스입니다",
+    "candidates": "후보",
+    "splittingVirtualNodes": "가상 노드"
   },
   "common": {
     "id": "ID",

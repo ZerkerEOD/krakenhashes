@@ -337,5 +337,6 @@
     "crackedAt": "Tercrack Pada",
     "hashCopied": "Hash disalin ke clipboard",
     "crackedTextCopied": "Teks tercrack disalin ke clipboard"
-  }
+  },
+  "engine": "Engine"
 }

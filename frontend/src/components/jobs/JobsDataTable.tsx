@@ -118,6 +118,15 @@ const JobsDataTable: React.FC<JobsDataTableProps> = ({
                 sx={{ fontWeight: 500, ...(compact ? { minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } : {}) }}
               />
               <StatusChip entity="job" status={job.status} />
+              {/* Engine badge only for non-default engines (GH #162): an
+                  absent/undefined engine means hashcat, so hashcat jobs stay
+                  uncluttered; John jobs get labeled wherever they appear,
+                  including the dashboard widget (same table in compact mode). */}
+              {job.engine === 'john' && (
+                <Tooltip title={t('row.engineJohn', 'John the Ripper')} placement="top">
+                  <Chip size="small" color="info" variant="outlined" label="John" />
+                </Tooltip>
+              )}
               {job.archived_at && <Chip size="small" variant="outlined" icon={<ArchiveIcon />} label={t('archive.archived') as string} />}
             </Box>
           );
@@ -286,7 +295,7 @@ const JobsDataTable: React.FC<JobsDataTableProps> = ({
                 <Tooltip title={t('tooltips.combinedHashRate') as string}>
                   <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5, ml: 0.5 }}>
                     <SpeedIcon fontSize="small" color="action" />
-                    <Typography variant="caption" color="text.secondary">{formatters.formatHashRate(job.total_speed)}</Typography>
+                    <Typography variant="caption" color="text.secondary">{formatters.formatEngineRate(job.total_speed, job.engine)}</Typography>
                   </Box>
                 </Tooltip>
               )}

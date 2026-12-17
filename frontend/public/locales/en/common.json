@@ -349,5 +349,6 @@
     "crackedAt": "Cracked At",
     "hashCopied": "Hash copied to clipboard",
     "crackedTextCopied": "Cracked text copied to clipboard"
-  }
+  },
+  "engine": "Engine"
 }

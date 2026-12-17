@@ -342,5 +342,6 @@
     "crackedAt": "破解时间",
     "hashCopied": "哈希已复制到剪贴板",
     "crackedTextCopied": "破解文本已复制到剪贴板"
-  }
+  },
+  "engine": "引擎"
 }

@@ -2905,7 +2905,8 @@
         "progress": "Postęp",
         "benchmark": "Test wydajności",
         "started": "Rozpoczęty",
-        "completed": "Ukończony"
+        "completed": "Ukończony",
+        "engine": "Silnik"
       }
     }
   },

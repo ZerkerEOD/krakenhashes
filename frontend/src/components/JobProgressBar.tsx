@@ -12,6 +12,8 @@ interface JobProgressBarProps {
   tasks: JobTask[];
   totalKeyspace: number;
   height?: number;
+  // Cracking engine ('hashcat' | 'john'); John rates are labeled c/s (GH #162).
+  engine?: string;
   // For increment-mode jobs only. Each layer's task stores LAYER-LOCAL
   // effective_keyspace_start/end (Step 11c backend change) — the bar
   // composes them into one continuous coordinate space by applying a
@@ -48,6 +50,7 @@ const JobProgressBar: React.FC<JobProgressBarProps> = ({
   tasks,
   totalKeyspace,
   height = 40,
+  engine,
   layers,
 }) => {
   const { t } = useTranslation('jobs');
@@ -118,12 +121,13 @@ const JobProgressBar: React.FC<JobProgressBarProps> = ({
   };
 
   const formatSpeed = (speed?: number): string => {
+    const unit = engine === 'john' ? 'c/s' : 'H/s';
     if (!speed) return t('progressBar.notAvailable') as string;
-    if (speed >= 1e12) return `${(speed / 1e12).toFixed(2)} TH/s`;
-    if (speed >= 1e9) return `${(speed / 1e9).toFixed(2)} GH/s`;
-    if (speed >= 1e6) return `${(speed / 1e6).toFixed(2)} MH/s`;
-    if (speed >= 1e3) return `${(speed / 1e3).toFixed(2)} KH/s`;
-    return `${speed} H/s`;
+    if (speed >= 1e12) return `${(speed / 1e12).toFixed(2)} T${unit}`;
+    if (speed >= 1e9) return `${(speed / 1e9).toFixed(2)} G${unit}`;
+    if (speed >= 1e6) return `${(speed / 1e6).toFixed(2)} M${unit}`;
+    if (speed >= 1e3) return `${(speed / 1e3).toFixed(2)} K${unit}`;
+    return `${speed} ${unit}`;
   };
 
   return (

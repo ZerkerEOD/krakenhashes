@@ -274,4 +274,27 @@ func TestJobExecutionRepository_EngineRoundTrip(t *testing.T) {
 		plain = append(plain, w.JobExecution)
 	}
 	check("GetJobsWithPendingWork", plain)
+
+	// The web-UI list queries must also populate engine (GH #162): both
+	// previously omitted the column, which is how /api/v1 silently reported
+	// "hashcat" for John jobs.
+	filter := JobFilter{}
+	listed, err := repo.ListWithFilters(ctx, 100, 0, filter)
+	require.NoError(t, err)
+	check("ListWithFilters", listed)
+
+	withUser, err := repo.ListWithFiltersAndUser(ctx, 100, 0, filter)
+	require.NoError(t, err)
+	plainWU := make([]models.JobExecution, 0, len(withUser))
+	for _, wu := range withUser {
+		plainWU = append(plainWU, wu.JobExecution)
+	}
+	check("ListWithFiltersAndUser", plainWU)
+
+	enriched, err := repo.GetByIDWithUser(ctx, john.ID)
+	require.NoError(t, err)
+	require.Equal(t, models.BinaryTypeJohn, enriched.Engine, "GetByIDWithUser")
+	enrichedDef, err := repo.GetByIDWithUser(ctx, def.ID)
+	require.NoError(t, err)
+	require.Equal(t, models.BinaryTypeHashcat, enrichedDef.Engine, "GetByIDWithUser default")
 }

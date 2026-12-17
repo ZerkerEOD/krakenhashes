@@ -2811,7 +2811,8 @@
         "progress": "进度",
         "benchmark": "基准",
         "started": "已开始",
-        "completed": "已完成"
+        "completed": "已完成",
+        "engine": "引擎"
       }
     }
   },

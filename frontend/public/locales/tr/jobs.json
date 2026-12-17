@@ -52,7 +52,8 @@
     "unknown": "Bilinmiyor",
     "error": "Hata:",
     "rulesLabel": "(kurallar)",
-    "custom": "Özel saldırı"
+    "custom": "Özel saldırı",
+    "engineJohn": "John the Ripper"
   },
   "tooltips": {
     "combinedHashRate": "Toplam hash hızı",
@@ -177,7 +178,8 @@
       "speed": "Hız",
       "currentSpeed": "Mevcut Hız",
       "cracks": "Kırılan",
-      "startedAt": "Başlandı"
+      "startedAt": "Başlandı",
+      "nodeRange": "Düğüm aralığı"
     },
     "failedTasksTable": {
       "agentId": "Ajan Kimliği",
@@ -200,7 +202,8 @@
       "finalProgress": "Son İlerleme",
       "averageSpeed": "Ortalama Hız",
       "cracks": "Kırılan",
-      "cracksFound": "Bulunan Kırılan"
+      "cracksFound": "Bulunan Kırılan",
+      "nodeRange": "Düğüm aralığı"
     },
     "additionalArgs": "Ek Argümanlar",
     "attackModes": {
@@ -229,7 +232,13 @@
     "presetJob": "Ön Tanımlı İş",
     "workflow": "İş Akışı",
     "createdBy": "Oluşturan",
-    "system": "Sistem"
+    "system": "Sistem",
+    "engineJohn": "John the Ripper",
+    "engineHashcat": "hashcat",
+    "virtualNodeKeyspace": "Sanal düğümler",
+    "virtualNodeKeyspaceHint": "John, işi dağıtım için bu kadar sanal düğüme böler; aday sayısı aşağıdaki Efektif Keyspace'dir",
+    "candidates": "Adaylar",
+    "splittingVirtualNodes": "Sanal düğümler"
   },
   "common": {
     "id": "Kimlik",

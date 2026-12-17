@@ -373,5 +373,6 @@
     "crackedAt": "Data złamania",
     "hashCopied": "Hasz skopiowany do schowka",
     "crackedTextCopied": "Złamany tekst skopiowany do schowka"
-  }
+  },
+  "engine": "Silnik"
 }

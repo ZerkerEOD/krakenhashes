@@ -337,5 +337,6 @@
     "crackedAt": "Thời điểm bẻ khóa",
     "hashCopied": "Hash đã được sao chép vào clipboard",
     "crackedTextCopied": "Văn bản đã bẻ khóa đã được sao chép vào clipboard"
-  }
+  },
+  "engine": "Engine"
 }
