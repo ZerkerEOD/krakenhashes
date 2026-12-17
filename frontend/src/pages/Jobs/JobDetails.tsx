@@ -986,7 +986,7 @@ const JobDetails: React.FC = () => {
     { key: 'hash-type', label: t('common.hashType'), value: jobData.hash_type != null ? jobData.hash_type : t('common.notAvailable') },
     {
       key: 'engine',
-      label: t('common.engine'),
+      label: t('common:engine'),
       value: (
         <Chip
           size="small"
