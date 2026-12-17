@@ -8,10 +8,10 @@ import (
 
 func TestParseMask(t *testing.T) {
 	tests := []struct {
-		name      string
-		mask      string
-		wantLen   int
-		wantErr   bool
+		name    string
+		mask    string
+		wantLen int
+		wantErr bool
 	}{
 		{
 			name:    "simple lowercase mask",
@@ -248,6 +248,16 @@ func TestCalculateEffectiveKeyspace(t *testing.T) {
 			name: "all printable",
 			mask: "?a?a?a",
 			want: 95 * 95 * 95,
+		},
+		{
+			name: "byte charset ?b = 256 per position (issue 158)",
+			mask: "?b?b?b?b",
+			want: 256 * 256 * 256 * 256, // 4,294,967,296
+		},
+		{
+			name: "hex charsets",
+			mask: "?h?H",
+			want: 16 * 16,
 		},
 		{
 			name: "with literal (does not multiply)",

@@ -688,7 +688,7 @@
         "binaryVersion": "Pilih versi binary hashcat untuk digunakan",
         "priority": "Job prioritas lebih tinggi berjalan terlebih dahulu (0-{{maxPriority}})",
         "maskPattern": "Pola mask hashcat (mis., ?u?l?l?l?d?d?d?d)",
-        "maskPatternExamples": "?l=huruf kecil, ?u=huruf besar, ?d=digit, ?s=khusus, ?a=semua",
+        "maskPatternExamples": "?l=huruf kecil, ?u=huruf besar, ?d=digit, ?s=khusus, ?a=semua, ?b=semua byte (0-255), ?h/?H=heksadesimal",
         "incrementMode": "Gunakan mode increment untuk mencoba mask dengan berbagai panjang",
         "incrementMin": "Panjang mask minimum untuk dicoba",
         "incrementMax": "Panjang mask maksimum untuk dicoba",

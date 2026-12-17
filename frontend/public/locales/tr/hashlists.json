@@ -230,7 +230,7 @@
       "clientPotfileName_other": "Müşteri Potfile'ı ({{count, number}} parola)",
       "mask": "Maske",
       "maskPlaceholder": "örneğin, ?u?l?l?l?l?d?d",
-      "maskHelper": "?l = küçük harf, ?u = büyük harf, ?d = rakam, ?s = özel, ?1-?4 = tanımlı",
+      "maskHelper": "?l = küçük harf, ?u = büyük harf, ?d = rakam, ?s = özel, ?a = tümü, ?b = tüm baytlar (0-255), ?h/?H = onaltılık, ?1-?4 = tanımlı",
       "incrementModeLabel": "Artış Modu",
       "incrementModeOff": "Kapalı",
       "incrementModeForward": "Artış (L→R)",

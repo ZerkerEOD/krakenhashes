@@ -372,7 +372,7 @@ Create these preset jobs:
 ### Common Issues
 
 1. **"Wordlist not found"**: Ensure wordlists are uploaded before creating preset jobs
-2. **"Invalid mask pattern"**: Check mask syntax (?d=digit, ?l=lowercase, ?u=uppercase, ?s=special)
+2. **"Invalid mask pattern"**: Check mask syntax (?d=digit, ?l=lowercase, ?u=uppercase, ?s=special, ?a=all printable, ?b=all bytes 0x00-0xff, ?h/?H=hex, ?1-?4=custom). Note: `?1-?4` custom charsets apply to the **hashcat** engine only. John mask jobs do not receive custom charset definitions, so for John use the built-in classes (`?l ?u ?d ?s ?a ?b ?h ?H`); also note John's `?b` is 255 values (NUL excluded) versus hashcat's 256.
 3. **"Priority exceeds maximum"**: Check system settings for max priority value
 
 ### Performance Tips

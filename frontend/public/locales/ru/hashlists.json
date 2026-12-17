@@ -252,7 +252,7 @@
       "clientPotfileName_other": "Potfile клиента ({{count, number}} паролей)",
       "mask": "Маска",
       "maskPlaceholder": "например, ?u?l?l?l?l?d?d",
-      "maskHelper": "?l = строчная, ?u = прописная, ?d = цифра, ?s = спецсимволы, ?1-?4 = пользовательский",
+      "maskHelper": "?l = строчная, ?u = прописная, ?d = цифра, ?s = спецсимволы, ?a = все, ?b = все байты (0-255), ?h/?H = шестнадцатеричные, ?1-?4 = пользовательский",
       "incrementModeLabel": "Режим инкремента",
       "incrementModeOff": "Выключено",
       "incrementModeForward": "Инкремент (Л→П)",

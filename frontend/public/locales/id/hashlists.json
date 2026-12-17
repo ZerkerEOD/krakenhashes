@@ -219,7 +219,7 @@
       "clientPotfileName_other": "Potfile Klien ({{count, number}} kata sandi)",
       "mask": "Mask",
       "maskPlaceholder": "mis., ?u?l?l?l?l?d?d",
-      "maskHelper": "?l = huruf kecil, ?u = huruf besar, ?d = digit, ?s = khusus, ?1-?4 = kustom",
+      "maskHelper": "?l = huruf kecil, ?u = huruf besar, ?d = digit, ?s = khusus, ?a = semua, ?b = semua byte (0-255), ?h/?H = heksadesimal, ?1-?4 = kustom",
       "incrementModeLabel": "Mode Increment",
       "incrementModeOff": "Nonaktif",
       "incrementModeForward": "Increment (L→R)",

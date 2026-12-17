@@ -252,7 +252,7 @@
       "clientPotfileName_other": "Klientský potfile ({{count, number}} hesel)",
       "mask": "Maska",
       "maskPlaceholder": "např. ?u?l?l?l?l?d?d",
-      "maskHelper": "?l = malá písmena, ?u = velká písmena, ?d = číslice, ?s = speciální, ?1-?4 = vlastní",
+      "maskHelper": "?l = malá písmena, ?u = velká písmena, ?d = číslice, ?s = speciální, ?a = vše, ?b = všechny bajty (0-255), ?h/?H = hexadecimální, ?1-?4 = vlastní",
       "incrementModeLabel": "Režim inkrementace",
       "incrementModeOff": "Vypnuto",
       "incrementModeForward": "Inkrementace (L→P)",

@@ -703,7 +703,7 @@
         "binaryVersion": "Kullanılacak hashcat ikili dosya sürümünü seçin",
         "priority": "Daha yüksek öncelikli işler önce çalışır (0-{{maxPriority}})",
         "maskPattern": "Hashcat maske deseni (örneğin, ?u?l?l?l?d?d?d?d)",
-        "maskPatternExamples": "?l=küçük harf, ?u=büyük harf, ?d=rakam, ?s=özel, ?a=tümü",
+        "maskPatternExamples": "?l=küçük harf, ?u=büyük harf, ?d=rakam, ?s=özel, ?a=tümü, ?b=tüm baytlar (0-255), ?h/?H=onaltılık",
         "incrementMode": "Farklı uzunlukta maskeleri denemek için artırma modunu kullanın",
         "incrementMin": "Denenecek minimum maske uzunluğu",
         "incrementMax": "Denenecek maksimum maske uzunluğu",

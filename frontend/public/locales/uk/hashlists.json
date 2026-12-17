@@ -252,7 +252,7 @@
       "clientPotfileName_other": "Potfile клієнта ({{count, number}} пароля)",
       "mask": "Маска",
       "maskPlaceholder": "наприклад, ?u?l?l?l?l?d?d",
-      "maskHelper": "?l = нижній регістр, ?u = верхній регістр, ?d = цифра, ?s = спеціальний, ?1-?4 = власний",
+      "maskHelper": "?l = нижній регістр, ?u = верхній регістр, ?d = цифра, ?s = спеціальний, ?a = усі, ?b = усі байти (0-255), ?h/?H = шістнадцяткові, ?1-?4 = власний",
       "incrementModeLabel": "Режим збільшення",
       "incrementModeOff": "Вимкнено",
       "incrementModeForward": "Збільшення (Л→П)",

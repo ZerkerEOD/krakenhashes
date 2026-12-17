@@ -219,7 +219,7 @@
       "clientPotfileName_other": "Potfile của Khách hàng ({{count, number}} mật khẩu)",
       "mask": "Mask",
       "maskPlaceholder": "ví dụ: ?u?l?l?l?l?d?d",
-      "maskHelper": "?l = chữ thường, ?u = chữ hoa, ?d = chữ số, ?s = ký tự đặc biệt, ?1-?4 = tùy chỉnh",
+      "maskHelper": "?l = chữ thường, ?u = chữ hoa, ?d = chữ số, ?s = ký tự đặc biệt, ?a = tất cả, ?b = tất cả các byte (0-255), ?h/?H = thập lục phân, ?1-?4 = tùy chỉnh",
       "incrementModeLabel": "Chế độ Tăng",
       "incrementModeOff": "Tắt",
       "incrementModeForward": "Tăng (T→P)",

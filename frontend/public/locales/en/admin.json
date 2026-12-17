@@ -716,7 +716,7 @@
         "johnCompute": "Where John runs: auto, CPU, or OpenCL",
         "priority": "Higher priority jobs run first (0-{{maxPriority}})",
         "maskPattern": "Hashcat mask pattern (e.g., ?u?l?l?l?d?d?d?d)",
-        "maskPatternExamples": "?l=lowercase, ?u=uppercase, ?d=digit, ?s=special, ?a=all",
+        "maskPatternExamples": "?l=lowercase, ?u=uppercase, ?d=digit, ?s=special, ?a=all, ?b=all bytes (0-255), ?h/?H=hex",
         "incrementMode": "Use increment mode to try masks of varying lengths",
         "incrementMin": "Minimum mask length to try",
         "incrementMax": "Maximum mask length to try",

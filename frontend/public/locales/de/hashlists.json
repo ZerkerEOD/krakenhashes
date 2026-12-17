@@ -230,7 +230,7 @@
       "clientPotfileName_other": "Kunden-Potfile ({{count, number}} Passwörter)",
       "mask": "Maske",
       "maskPlaceholder": "z.B. ?u?l?l?l?l?d?d",
-      "maskHelper": "?l = Kleinbuchstabe, ?u = Großbuchstabe, ?d = Ziffer, ?s = Sonderzeichen, ?1-?4 = benutzerdefiniert",
+      "maskHelper": "?l = Kleinbuchstabe, ?u = Großbuchstabe, ?d = Ziffer, ?s = Sonderzeichen, ?a = alle, ?b = alle Bytes (0-255), ?h/?H = hexadezimal, ?1-?4 = benutzerdefiniert",
       "incrementModeLabel": "Inkrementmodus",
       "incrementModeOff": "Aus",
       "incrementModeForward": "Inkrementierung (L→R)",

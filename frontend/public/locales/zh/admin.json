@@ -688,7 +688,7 @@
         "binaryVersion": "选择要使用的 Hashcat 二进制版本",
         "priority": "优先级更高的任务先运行（0-{{maxPriority}}）",
         "maskPattern": "Hashcat 掩码模式（例如 ?u?l?l?l?d?d?d?d）",
-        "maskPatternExamples": "?l=小写，?u=大写，?d=数字，?s=特殊字符，?a=全部",
+        "maskPatternExamples": "?l=小写，?u=大写，?d=数字，?s=特殊字符，?a=全部，?b=全部字节（0-255），?h/?H=十六进制",
         "incrementMode": "使用递增模式尝试不同长度的掩码",
         "incrementMin": "尝试的最小掩码长度",
         "incrementMax": "尝试的最大掩码长度",

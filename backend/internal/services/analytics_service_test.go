@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/ZerkerEOD/krakenhashes/backend/internal/models"
+	"github.com/ZerkerEOD/krakenhashes/backend/internal/repository"
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -16,7 +17,7 @@ import (
 func createTestHash(password string, username *string, hashTypeID int) *models.Hash {
 	return &models.Hash{
 		ID:         uuid.New(),
-		Password:   password,
+		Password:   &password,
 		Username:   username,
 		HashTypeID: hashTypeID,
 		IsCracked:  true,
@@ -34,44 +35,48 @@ func TestCalculateOverview(t *testing.T) {
 
 	tests := []struct {
 		name         string
-		passwords    []*models.Hash
 		totalHashes  int
 		totalCracked int
+		hashCounts   map[int]struct{ Total, Cracked int }
+		hashTypes    map[int]string
+		domainStats  []models.DomainStats
 		wantModes    int
 	}{
 		{
-			name: "Single hash type",
-			passwords: []*models.Hash{
-				createTestHash("password1", nil, 5600),
-				createTestHash("password2", nil, 5600),
-			},
+			name:         "Single hash type",
 			totalHashes:  10,
 			totalCracked: 2,
-			wantModes:    1,
+			hashCounts: map[int]struct{ Total, Cracked int }{
+				5600: {Total: 10, Cracked: 2},
+			},
+			hashTypes: map[int]string{5600: "MD5"},
+			wantModes: 1,
 		},
 		{
-			name: "Multiple hash types",
-			passwords: []*models.Hash{
-				createTestHash("password1", nil, 5600),
-				createTestHash("password2", nil, 3200),
-				createTestHash("password3", nil, 1400),
-			},
+			name:         "Multiple hash types",
 			totalHashes:  15,
 			totalCracked: 3,
-			wantModes:    3,
+			hashCounts: map[int]struct{ Total, Cracked int }{
+				5600: {Total: 5, Cracked: 1},
+				3200: {Total: 5, Cracked: 1},
+				1400: {Total: 5, Cracked: 1},
+			},
+			hashTypes: map[int]string{5600: "MD5", 3200: "bcrypt", 1400: "sha1"},
+			wantModes: 3,
 		},
 		{
-			name:         "Empty password list",
-			passwords:    []*models.Hash{},
+			name:         "Empty stats",
 			totalHashes:  0,
 			totalCracked: 0,
+			hashCounts:   map[int]struct{ Total, Cracked int }{},
+			hashTypes:    map[int]string{},
 			wantModes:    0,
 		},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			result := service.calculateOverview(tt.passwords, tt.totalHashes, tt.totalCracked)
+			result := service.calculateOverview(tt.totalHashes, tt.totalCracked, tt.hashCounts, tt.hashTypes, tt.domainStats)
 
 			assert.Equal(t, tt.totalHashes, result.TotalHashes)
 			assert.Equal(t, tt.totalCracked, result.TotalCracked)
@@ -80,6 +85,19 @@ func TestCalculateOverview(t *testing.T) {
 			if tt.totalHashes > 0 {
 				expectedPercentage := float64(tt.totalCracked) / float64(tt.totalHashes) * 100
 				assert.InDelta(t, expectedPercentage, result.CrackPercentage, 0.01)
+			}
+
+			// Per-mode percentage and naming
+			for _, mode := range result.HashModes {
+				counts := tt.hashCounts[mode.ModeID]
+				if counts.Total > 0 {
+					assert.InDelta(t, float64(counts.Cracked)/float64(counts.Total)*100, mode.Percentage, 0.01)
+				}
+				if name, ok := tt.hashTypes[mode.ModeID]; ok {
+					assert.Contains(t, mode.ModeName, name)
+				} else {
+					assert.Contains(t, mode.ModeName, "Mode")
+				}
 			}
 		})
 	}
@@ -90,18 +108,18 @@ func TestCalculateLengthDistribution(t *testing.T) {
 	service := &AnalyticsService{}
 
 	tests := []struct {
-		name          string
-		passwords     []*models.Hash
-		wantLengths   map[string]int
+		name           string
+		passwords      []*models.Hash
+		wantLengths    map[string]int
 		wantAvgUnder15 float64
 	}{
 		{
 			name: "Various lengths",
 			passwords: []*models.Hash{
-				createTestHash("pwd", nil, 0),                    // 3
-				createTestHash("password", nil, 0),               // 8
-				createTestHash("password123", nil, 0),            // 11
-				createTestHash("verylongpassword", nil, 0),       // 16
+				createTestHash("pwd", nil, 0),                       // 3
+				createTestHash("password", nil, 0),                  // 8
+				createTestHash("password123", nil, 0),               // 11
+				createTestHash("verylongpassword", nil, 0),          // 16
 				createTestHash("extremelylongpasswordhere", nil, 0), // 25
 			},
 			wantLengths: map[string]int{
@@ -116,9 +134,9 @@ func TestCalculateLengthDistribution(t *testing.T) {
 		{
 			name: "Length boundaries",
 			passwords: []*models.Hash{
-				createTestHash("x", nil, 0),                                              // 1
-				createTestHash("xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx", nil, 0),               // 32
-				createTestHash("xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx", nil, 0),     // 42 -> 32+
+				createTestHash("x", nil, 0),                                          // 1
+				createTestHash("xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx", nil, 0),           // 32
+				createTestHash("xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx", nil, 0), // 42 -> 32+
 			},
 			wantLengths: map[string]int{
 				"1":   1,
@@ -179,10 +197,10 @@ func TestDetectCharacterTypes(t *testing.T) {
 			name:     "All types",
 			password: "Passw0rd!",
 			want: models.CharacterTypes{
-				HasLowercase:   true,
-				HasUppercase:   true,
+				HasLowercase: true,
+				HasUppercase: true,
 				HasNumbers:   true,
-				HasSpecial: true,
+				HasSpecial:   true,
 			},
 		},
 		{
@@ -190,7 +208,7 @@ func TestDetectCharacterTypes(t *testing.T) {
 			password: "пароль123",
 			want: models.CharacterTypes{
 				HasLowercase: true,
-				HasNumbers: true,
+				HasNumbers:   true,
 			},
 		},
 	}
@@ -209,23 +227,23 @@ func TestCalculateComplexity(t *testing.T) {
 
 	passwords := []*models.Hash{
 		// Single type
-		createTestHash("password", nil, 0),       // lowercase
-		createTestHash("PASSWORD", nil, 0),       // uppercase
-		createTestHash("12345678", nil, 0),       // digits
-		createTestHash("!@#$%^&*", nil, 0),       // special
+		createTestHash("password", nil, 0), // lowercase
+		createTestHash("PASSWORD", nil, 0), // uppercase
+		createTestHash("12345678", nil, 0), // digits
+		createTestHash("!@#$%^&*", nil, 0), // special
 
 		// Two types
-		createTestHash("password123", nil, 0),    // lower+digit
-		createTestHash("PASSWORD!", nil, 0),      // upper+special
+		createTestHash("password123", nil, 0), // lower+digit
+		createTestHash("PASSWORD!", nil, 0),   // upper+special
 
 		// Three types
-		createTestHash("Password123", nil, 0),    // lower+upper+digit
+		createTestHash("Password123", nil, 0), // lower+upper+digit
 
 		// Four types
-		createTestHash("Passw0rd!", nil, 0),      // all types
+		createTestHash("Passw0rd!", nil, 0), // all types
 
 		// Complex short (≤14 chars, 3-4 types)
-		createTestHash("Pass123!", nil, 0),       // 8 chars, 4 types
+		createTestHash("Pass123!", nil, 0), // 8 chars, 4 types
 
 		// Complex long (15+ chars, 3-4 types)
 		createTestHash("MyP@ssw0rd123456", nil, 0), // 16 chars, 4 types
@@ -250,11 +268,11 @@ func TestCalculatePositionalAnalysis(t *testing.T) {
 	service := &AnalyticsService{}
 
 	passwords := []*models.Hash{
-		createTestHash("Password", nil, 0),    // uppercase start
-		createTestHash("password1", nil, 0),   // number end
-		createTestHash("password!", nil, 0),   // special end
-		createTestHash("Password1", nil, 0),   // both uppercase start and number end
-		createTestHash("lowercase", nil, 0),   // none
+		createTestHash("Password", nil, 0),  // uppercase start
+		createTestHash("password1", nil, 0), // number end
+		createTestHash("password!", nil, 0), // special end
+		createTestHash("Password1", nil, 0), // both uppercase start and number end
+		createTestHash("lowercase", nil, 0), // none
 	}
 
 	result := service.calculatePositionalAnalysis(passwords)
@@ -269,13 +287,13 @@ func TestDetectPatterns(t *testing.T) {
 	service := &AnalyticsService{}
 
 	passwords := []*models.Hash{
-		createTestHash("qwerty", nil, 0),      // keyboard walk
-		createTestHash("asdfgh", nil, 0),      // keyboard walk
-		createTestHash("abc123", nil, 0),      // sequence
-		createTestHash("xyz789", nil, 0),      // sequence
-		createTestHash("aaa111", nil, 0),      // repeating
-		createTestHash("!!!@@@", nil, 0),      // repeating
-		createTestHash("normalpass", nil, 0),  // none
+		createTestHash("qwerty", nil, 0),     // keyboard walk
+		createTestHash("asdfgh", nil, 0),     // keyboard walk
+		createTestHash("abc123", nil, 0),     // sequence
+		createTestHash("xyz789", nil, 0),     // sequence
+		createTestHash("aaa111", nil, 0),     // repeating
+		createTestHash("!!!@@@", nil, 0),     // repeating
+		createTestHash("normalpass", nil, 0), // none
 	}
 
 	result := service.detectPatterns(passwords)
@@ -291,20 +309,20 @@ func TestAnalyzeUsernameCorrelation(t *testing.T) {
 	service := &AnalyticsService{}
 
 	passwords := []*models.Hash{
-		createTestHash("john", strPtr("john"), 0),           // equals username
-		createTestHash("john123", strPtr("john"), 0),        // username+suffix (123 matches \d{1,4})
-		createTestHash("john2024", strPtr("john"), 0),       // username+suffix (2024 matches \d{1,4})
-		createTestHash("johnabc", strPtr("john"), 0),        // contains username (abc doesn't match suffix regex)
-		createTestHash("nhoj", strPtr("john"), 0),           // reversed
-		createTestHash("password", strPtr("john"), 0),       // no correlation
-		createTestHash("password", nil, 0),                  // no username
+		createTestHash("john", strPtr("john"), 0),     // equals username
+		createTestHash("john123", strPtr("john"), 0),  // username+suffix (123 matches \d{1,4})
+		createTestHash("john2024", strPtr("john"), 0), // username+suffix (2024 matches \d{1,4})
+		createTestHash("johnabc", strPtr("john"), 0),  // contains username (abc doesn't match suffix regex)
+		createTestHash("nhoj", strPtr("john"), 0),     // reversed
+		createTestHash("password", strPtr("john"), 0), // no correlation
+		createTestHash("password", nil, 0),            // no username
 	}
 
 	result := service.analyzeUsernameCorrelation(passwords)
 
 	assert.Equal(t, 1, result.EqualsUsername.Count)
-	assert.Equal(t, 1, result.ContainsUsername.Count)      // "johnabc"
-	assert.Equal(t, 2, result.UsernamePlusSuffix.Count)    // "john123" and "john2024"
+	assert.Equal(t, 1, result.ContainsUsername.Count)   // "johnabc"
+	assert.Equal(t, 2, result.UsernamePlusSuffix.Count) // "john123" and "john2024"
 	assert.Equal(t, 1, result.ReversedUsername.Count)
 }
 
@@ -364,20 +382,20 @@ func TestDetectTemporalPatterns(t *testing.T) {
 	service := &AnalyticsService{}
 
 	passwords := []*models.Hash{
-		createTestHash("Password2024", nil, 0),    // year
-		createTestHash("Summer2023", nil, 0),      // year + season
-		createTestHash("January", nil, 0),         // month
-		createTestHash("December123", nil, 0),     // month
-		createTestHash("Spring", nil, 0),          // season
-		createTestHash("Winter2024", nil, 0),      // season + year
-		createTestHash("normalpass", nil, 0),      // none
+		createTestHash("Password2024", nil, 0), // year
+		createTestHash("Summer2023", nil, 0),   // year + season
+		createTestHash("January", nil, 0),      // month
+		createTestHash("December123", nil, 0),  // month
+		createTestHash("Spring", nil, 0),       // season
+		createTestHash("Winter2024", nil, 0),   // season + year
+		createTestHash("normalpass", nil, 0),   // none
 	}
 
 	result := service.detectTemporalPatterns(passwords)
 
-	assert.Equal(t, 3, result.ContainsYear.Count)      // 2024, 2023, 2024
-	assert.Equal(t, 2, result.ContainsMonth.Count)     // January, December
-	assert.Equal(t, 3, result.ContainsSeason.Count)    // Summer, Spring, Winter
+	assert.Equal(t, 3, result.ContainsYear.Count)   // 2024, 2023, 2024
+	assert.Equal(t, 2, result.ContainsMonth.Count)  // January, December
+	assert.Equal(t, 3, result.ContainsSeason.Count) // Summer, Spring, Winter
 
 	// Check year breakdown
 	assert.Contains(t, result.YearBreakdown, "2024")
@@ -389,10 +407,10 @@ func TestAnalyzeMasks(t *testing.T) {
 	service := &AnalyticsService{}
 
 	passwords := []*models.Hash{
-		createTestHash("Password", nil, 0),        // ?u?l?l?l?l?l?l?l
-		createTestHash("password", nil, 0),        // ?l?l?l?l?l?l?l?l
-		createTestHash("Password123", nil, 0),     // ?u?l?l?l?l?l?l?l?d?d?d
-		createTestHash("Pass123!", nil, 0),        // ?u?l?l?l?d?d?d?s
+		createTestHash("Password", nil, 0),    // ?u?l?l?l?l?l?l?l
+		createTestHash("password", nil, 0),    // ?l?l?l?l?l?l?l?l
+		createTestHash("Password123", nil, 0), // ?u?l?l?l?l?l?l?l?d?d?d
+		createTestHash("Pass123!", nil, 0),    // ?u?l?l?l?d?d?d?s
 	}
 
 	result := service.analyzeMasks(passwords)
@@ -458,18 +476,18 @@ func TestCheckCustomPatterns(t *testing.T) {
 	clientID := uuid.New().String()
 
 	passwords := []*models.Hash{
-		createTestHash("Acme123", nil, 0),      // matches "acme" (case-insensitive)
-		createTestHash("corp2024", nil, 0),     // matches "corp"
-		createTestHash("ACME!", nil, 0),        // matches "acme"
-		createTestHash("AcmeInc", nil, 0),      // matches "acme"
-		createTestHash("password", nil, 0),     // no match
+		createTestHash("Acme123", nil, 0),  // matches "acme" (case-insensitive)
+		createTestHash("corp2024", nil, 0), // matches "corp"
+		createTestHash("ACME!", nil, 0),    // matches "acme"
+		createTestHash("AcmeInc", nil, 0),  // matches "acme"
+		createTestHash("password", nil, 0), // no match
 	}
 
 	result := service.checkCustomPatterns(passwords, customPatterns, clientID)
 
 	assert.Len(t, result.PatternsDetected, 2)
-	assert.Equal(t, 3, result.PatternsDetected["acme"].Count)  // Acme123, ACME!, AcmeInc
-	assert.Equal(t, 1, result.PatternsDetected["corp"].Count)  // corp2024
+	assert.Equal(t, 3, result.PatternsDetected["acme"].Count) // Acme123, ACME!, AcmeInc
+	assert.Equal(t, 1, result.PatternsDetected["corp"].Count) // corp2024
 }
 
 // TestEstimateKeyspaceBits tests the brute-force keyspace strength estimate
@@ -516,10 +534,10 @@ func TestCalculateStrengthMetrics(t *testing.T) {
 	service := &AnalyticsService{}
 
 	passwords := []*models.Hash{
-		createTestHash("pwd", nil, 0),                          // low entropy (<78)
-		createTestHash("password", nil, 0),                     // low entropy
-		createTestHash("MyP@ssw0rd123", nil, 0),               // moderate (78-127)
-		createTestHash("X7$mK9@pL2&nQ5#vR8^wT3", nil, 0),     // high (128+)
+		createTestHash("pwd", nil, 0),                    // low entropy (<78)
+		createTestHash("password", nil, 0),               // low entropy
+		createTestHash("MyP@ssw0rd123", nil, 0),          // moderate (78-127)
+		createTestHash("X7$mK9@pL2&nQ5#vR8^wT3", nil, 0), // high (128+)
 	}
 
 	speeds := []int64{1000000000} // 1 GH/s
@@ -545,9 +563,9 @@ func TestGetTopPasswords(t *testing.T) {
 	passwords := []*models.Hash{
 		createTestHash("Password123", nil, 0),
 		createTestHash("Password123", nil, 0),
-		createTestHash("Password123", nil, 0),  // 3 uses
+		createTestHash("Password123", nil, 0), // 3 uses
 		createTestHash("Summer2024", nil, 0),
-		createTestHash("Summer2024", nil, 0),   // 2 uses
+		createTestHash("Summer2024", nil, 0),     // 2 uses
 		createTestHash("UniquePassword", nil, 0), // 1 use - should be excluded
 	}
 

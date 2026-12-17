@@ -239,7 +239,7 @@
       "clientPotfileName_other": "Client Potfile ({{count, number}} passwords)",
       "mask": "Mask",
       "maskPlaceholder": "e.g., ?u?l?l?l?l?d?d",
-      "maskHelper": "?l = lowercase, ?u = uppercase, ?d = digit, ?s = special, ?1-?4 = custom",
+      "maskHelper": "?l = lowercase, ?u = uppercase, ?d = digit, ?s = special, ?a = all, ?b = all bytes (0-255), ?h/?H = hex, ?1-?4 = custom",
       "incrementModeLabel": "Increment Mode",
       "incrementModeOff": "Off",
       "incrementModeForward": "Increment (L→R)",

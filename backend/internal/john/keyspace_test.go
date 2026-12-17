@@ -51,14 +51,18 @@ func TestMaskKeyspace(t *testing.T) {
 		{"?l", "26"},
 		{"?u", "26"},
 		{"?d", "10"},
-		{"?s", "32"},
+		{"?s", "33"},
 		{"?a", "95"},
-		{"?l?l?l", "17576"},       // 26^3
-		{"?d?d?d?d", "10000"},     // 10^4
-		{"?u?l?l?d?d", "1757600"}, // 26*26*26*10*10
-		{"abc?d", "10"},           // literal chars contribute nothing
-		{"?1?2", "1"},             // unknown custom-charset metachars contribute nothing
-		{"?", "1"},                // trailing '?' with no following char
+		{"?b", "255"},              // John byte charset excludes NUL (0x01-0xff)
+		{"?h", "16"},               // lowercase hex
+		{"?H", "16"},               // uppercase hex
+		{"?b?b?b?b", "4228250625"}, // 255^4
+		{"?l?l?l", "17576"},        // 26^3
+		{"?d?d?d?d", "10000"},      // 10^4
+		{"?u?l?l?d?d", "1757600"},  // 26*26*26*10*10
+		{"abc?d", "10"},            // literal chars contribute nothing
+		{"?1?2", "1"},              // unknown custom-charset metachars contribute nothing
+		{"?", "1"},                 // trailing '?' with no following char
 	}
 	for _, c := range cases {
 		t.Run(c.mask, func(t *testing.T) {
