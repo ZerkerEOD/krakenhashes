@@ -250,6 +250,16 @@ type BenchmarkRequest struct {
 	// agent logic reads them yet (a later phase adds the John executor).
 	Engine     string `json:"engine,omitempty"`
 	JohnFormat string `json:"john_format,omitempty"`
+	// Client-specific files, routed by the backend exactly as on task
+	// dispatch (GH #135). ClientWordlistPaths entries are
+	// "wordlists/clients/{clientID}/{file}" refs paired index-for-index with
+	// ClientWordlistIDs (client_wordlists row UUIDs used to build the
+	// client-wordlist download URL). Without these the benchmark kept the raw
+	// client ref in WordlistPaths, which the ensure chain deliberately skips —
+	// so the file was never fetched and hashcat failed "file not found".
+	ClientWordlistPaths []string `json:"client_wordlist_paths,omitempty"`
+	ClientWordlistIDs   []string `json:"client_wordlist_ids,omitempty"`
+	ClientPotfilePath   string   `json:"client_potfile_path,omitempty"`
 }
 
 // BenchmarkResult represents the result of a speed test
@@ -1944,6 +1954,9 @@ func (c *Connection) readPump() {
 					ExtraParameters:         benchmarkPayload.ExtraParameters,         // Agent-specific parameters
 					EnabledDevices:          benchmarkPayload.EnabledDevices,          // Device list
 					AssociationWordlistPath: benchmarkPayload.AssociationWordlistPath, // For mode 9
+					ClientWordlistPaths:     benchmarkPayload.ClientWordlistPaths,     // Client-specific wordlists (GH #135)
+					ClientWordlistIDs:       benchmarkPayload.ClientWordlistIDs,       // Download IDs, index-aligned with ClientWordlistPaths
+					ClientPotfilePath:       benchmarkPayload.ClientPotfilePath,       // Client potfile (treated as wordlist)
 					CustomCharsets:          benchmarkPayload.CustomCharsets,          // Custom charset definitions
 					CharsetFiles:            benchmarkPayload.CharsetFiles,            // File-based charset references
 					HexCharset:              benchmarkPayload.HexCharset,              // Hex charset flag

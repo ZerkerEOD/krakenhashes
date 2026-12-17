@@ -182,15 +182,49 @@ func (e *JohnExecutor) johnInputFile(assignment *JobTaskAssignment) string {
 // johnWordlistPath resolves the single wordlist for a John wordlist attack,
 // honoring ImmutableFileBase (the read-only share mount for the network_direct
 // tier) for non-client paths, exactly as the hashcat executor does.
+//
+// Falls back to the client-specific wordlist and then the client potfile when
+// the generic WordlistPaths list is empty (GH #135): the backend routes client
+// refs out of WordlistPaths into the dedicated fields on BOTH the task and
+// benchmark paths, so without this fallback a John -a 0 job on a client
+// wordlist downloaded the file fine (ensureClientWordlists runs in the shared
+// pre-flight) and then failed with "john wordlist attack requires a wordlist"
+// because nothing handed the path to the executor. Mirrors the hashcat
+// executor's selectHybridWordlist: client paths are validated with
+// resolveDataPath (rejects absolute paths and "../" traversal) and
+// existence-guarded.
 func (e *JohnExecutor) johnWordlistPath(assignment *JobTaskAssignment) string {
-	if len(assignment.WordlistPaths) == 0 {
-		return ""
+	if len(assignment.WordlistPaths) > 0 {
+		base := assignment.ImmutableFileBase
+		if base == "" {
+			base = e.dataDirectory
+		}
+		return filepath.Join(base, assignment.WordlistPaths[0])
 	}
-	base := assignment.ImmutableFileBase
-	if base == "" {
-		base = e.dataDirectory
+
+	if len(assignment.ClientWordlistPaths) > 0 {
+		if fullPath, err := resolveDataPath(e.dataDirectory, assignment.ClientWordlistPaths[0]); err != nil {
+			debug.Warning("Refusing non-local client wordlist path %q: %v", assignment.ClientWordlistPaths[0], err)
+		} else if _, statErr := os.Stat(fullPath); statErr == nil {
+			debug.Info("Using client wordlist for john wordlist attack: %s", fullPath)
+			return fullPath
+		} else {
+			debug.Warning("Client wordlist not found, skipping: %s", fullPath)
+		}
 	}
-	return filepath.Join(base, assignment.WordlistPaths[0])
+
+	if assignment.ClientPotfilePath != "" {
+		if fullPath, err := resolveDataPath(e.dataDirectory, assignment.ClientPotfilePath); err != nil {
+			debug.Warning("Refusing non-local client potfile path %q: %v", assignment.ClientPotfilePath, err)
+		} else if _, statErr := os.Stat(fullPath); statErr == nil {
+			debug.Info("Using client potfile as wordlist for john wordlist attack: %s", fullPath)
+			return fullPath
+		} else {
+			debug.Warning("Client potfile not found, skipping: %s", fullPath)
+		}
+	}
+
+	return ""
 }
 
 func (e *JohnExecutor) johnOutfilePath(taskID string) string {
