@@ -27,7 +27,13 @@
     "title": "{{jobName}} 작업의 크래킹된 해시",
     "description": "이 작업 실행에서 성공적으로 크래킹된 모든 암호 해시를 확인합니다.",
     "tableTitle": "크래킹된 해시 - {{jobName}}",
-    "defaultName": "작업 {{id}}"
+    "tableTitleHashlistView": "크래킹된 해시 - {{jobName}} (해시리스트 전체)",
+    "defaultName": "작업 {{id}}",
+    "viewToggle": {
+      "label": "크래킹된 해시 보기",
+      "jobOnly": "이 작업의 크래킹 결과",
+      "allHashlist": "해시리스트 전체 크래킹 결과"
+    }
   },
   "columns": {
     "originalHash": "원본 해시",

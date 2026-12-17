@@ -35,7 +35,7 @@ KrakenHashes stores cracked passwords in a PostgreSQL database rather than tradi
 
 ## Viewing Results at Different Levels
 
-KrakenHashes provides three levels of result viewing, each offering different perspectives on your cracked passwords:
+KrakenHashes provides four levels of result viewing, each offering different perspectives on your cracked passwords:
 
 ### 1. Master POT View
 
@@ -85,9 +85,27 @@ View cracked passwords for a specific hashlist.
 - Comparing crack rates between different hash types
 - Focused analysis on specific user groups
 
-### 4. Job-Level Results (Coming Soon)
+### 4. Job-Level Results
 
-Future releases will add job-specific result viewing to track which attack strategies were most effective.
+View the passwords cracked by a **specific job**, so you can judge how effective a particular attack (wordlist, rules, or mask) was.
+
+**Access**:
+1. Go to **Jobs** and select a job
+2. On the job detail page, click the **Cracks Found** count, which links to this view once the job has at least one crack (a job with zero cracks shows a plain `0` with no link)
+
+By default this view lists **only the hashes that job cracked** (attributed by the task that produced each crack), not every crack on the job's hashlist. A toggle at the top switches between:
+
+- **This job's cracks** (default): only what this job produced
+- **All hashlist cracks**: the full set of cracked hashes for the job's hashlist, for a wider picture
+
+Search, pagination, and the export formats all follow whichever view is selected.
+
+**Use Cases**:
+- Measuring how many cracks a specific wordlist, rule, or mask produced
+- Comparing the effectiveness of different attacks against the same hashlist
+- Exporting a single job's results for targeted reporting
+
+> **Note**: Cracks imported from a potfile, or made before per-crack attribution was recorded, appear in the hashlist view but not in any single job's view, because they are not attributed to a job's task.
 
 ## Filtering and Searching Results
 

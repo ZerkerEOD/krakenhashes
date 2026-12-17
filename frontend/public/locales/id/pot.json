@@ -27,7 +27,13 @@
     "title": "Hash Tercrack untuk Job: {{jobName}}",
     "description": "Lihat semua hash kata sandi yang berhasil tercrack dari eksekusi job ini.",
     "tableTitle": "Hash Tercrack - {{jobName}}",
-    "defaultName": "Job {{id}}"
+    "tableTitleHashlistView": "Hash Tercrack - {{jobName}} (seluruh hashlist)",
+    "defaultName": "Job {{id}}",
+    "viewToggle": {
+      "label": "Tampilan hash tercrack",
+      "jobOnly": "Hash tercrack dari job ini",
+      "allHashlist": "Semua hash dari hashlist"
+    }
   },
   "columns": {
     "originalHash": "Hash Asli",

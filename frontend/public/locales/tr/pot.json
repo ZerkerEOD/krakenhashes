@@ -27,7 +27,13 @@
     "title": "İş için Kırılmış Hashler: {{jobName}}",
     "description": "Bu iş yürütmesinden başarıyla kırılmış tüm parola hashlerini görüntüleyin.",
     "tableTitle": "Kırılmış Hashler - {{jobName}}",
-    "defaultName": "İş {{id}}"
+    "tableTitleHashlistView": "Kırılmış Hashler - {{jobName}} (tüm hashlist)",
+    "defaultName": "İş {{id}}",
+    "viewToggle": {
+      "label": "Kırılmış hash görünümü",
+      "jobOnly": "Bu işin kırdığı hashler",
+      "allHashlist": "Hashlist'teki tüm hashler"
+    }
   },
   "columns": {
     "originalHash": "Orijinal Hash",

@@ -27,7 +27,13 @@
     "title": "Cracked Hashes for Job: {{jobName}}",
     "description": "View all successfully cracked password hashes from this job execution.",
     "tableTitle": "Cracked Hashes - {{jobName}}",
-    "defaultName": "Job {{id}}"
+    "tableTitleHashlistView": "Cracked Hashes - {{jobName}} (entire hashlist)",
+    "defaultName": "Job {{id}}",
+    "viewToggle": {
+      "label": "Cracked hashes view",
+      "jobOnly": "This job's cracks",
+      "allHashlist": "All hashlist cracks"
+    }
   },
   "columns": {
     "originalHash": "Original Hash",

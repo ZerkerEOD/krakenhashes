@@ -27,7 +27,13 @@
     "title": "Hash craccati per job: {{jobName}}",
     "description": "Visualizza tutti gli hash delle password craccati con successo da questa esecuzione del job.",
     "tableTitle": "Hash craccati - {{jobName}}",
-    "defaultName": "Job {{id}}"
+    "tableTitleHashlistView": "Hash craccati - {{jobName}} (intera hashlist)",
+    "defaultName": "Job {{id}}",
+    "viewToggle": {
+      "label": "Vista degli hash craccati",
+      "jobOnly": "Hash craccati da questo job",
+      "allHashlist": "Tutti gli hash della hashlist"
+    }
   },
   "columns": {
     "originalHash": "Hash originale",

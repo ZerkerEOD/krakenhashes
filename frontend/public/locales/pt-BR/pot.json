@@ -27,7 +27,13 @@
     "title": "Hashes Quebrados para Job: {{jobName}}",
     "description": "Visualize todos os hashes de senha quebrados com sucesso desta execução de job.",
     "tableTitle": "Hashes Quebrados - {{jobName}}",
-    "defaultName": "Job {{id}}"
+    "tableTitleHashlistView": "Hashes Quebrados - {{jobName}} (hashlist completo)",
+    "defaultName": "Job {{id}}",
+    "viewToggle": {
+      "label": "Visualização de hashes quebrados",
+      "jobOnly": "Hashes quebrados deste Job",
+      "allHashlist": "Todos os hashes do hashlist"
+    }
   },
   "columns": {
     "originalHash": "Hash Original",

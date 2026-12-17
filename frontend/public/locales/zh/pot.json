@@ -27,7 +27,13 @@
     "title": "任务 {{jobName}} 的已破解哈希",
     "description": "查看此任务执行中成功破解的所有密码哈希。",
     "tableTitle": "已破解哈希 - {{jobName}}",
-    "defaultName": "任务 {{id}}"
+    "tableTitleHashlistView": "已破解哈希 - {{jobName}}（整个哈希列表）",
+    "defaultName": "任务 {{id}}",
+    "viewToggle": {
+      "label": "已破解哈希视图",
+      "jobOnly": "此任务的破解结果",
+      "allHashlist": "哈希列表全部破解结果"
+    }
   },
   "columns": {
     "originalHash": "原始哈希",
