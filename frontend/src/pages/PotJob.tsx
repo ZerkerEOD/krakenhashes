@@ -62,6 +62,12 @@ export default function PotJob() {
     };
   }, [id, t]);
 
+  // Reset to the default (job-only) scope whenever the job changes, in case the page stays
+  // mounted across routes (reduced-motion history nav) and would otherwise keep the prior view.
+  useEffect(() => {
+    setView('job');
+  }, [id]);
+
   const fetchData = async (limit: number, offset: number, search?: string) => {
     if (!id) throw new Error('No job ID provided');
     if (view === 'hashlist') {
