@@ -52,7 +52,8 @@
     "unknown": "Unbekannt",
     "error": "Fehler:",
     "rulesLabel": "(Regeln)",
-    "custom": "Benutzerdefinierter Angriff"
+    "custom": "Benutzerdefinierter Angriff",
+    "engineJohn": "John the Ripper"
   },
   "tooltips": {
     "combinedHashRate": "Kombinierte Hashrate",
@@ -177,7 +178,8 @@
       "speed": "Geschwindigkeit",
       "currentSpeed": "Aktuelle Geschwindigkeit",
       "cracks": "Knackungen",
-      "startedAt": "Gestartet am"
+      "startedAt": "Gestartet am",
+      "nodeRange": "Knotenbereich"
     },
     "failedTasksTable": {
       "agentId": "Agent-ID",
@@ -200,7 +202,8 @@
       "finalProgress": "Endfortschritt",
       "averageSpeed": "Durchschnittsgeschwindigkeit",
       "cracks": "Knackungen",
-      "cracksFound": "Gefundene Knackungen"
+      "cracksFound": "Gefundene Knackungen",
+      "nodeRange": "Knotenbereich"
     },
     "additionalArgs": "Zusätzliche Argumente",
     "attackModes": {
@@ -229,7 +232,13 @@
     "presetJob": "Vorlagen-Auftrag",
     "workflow": "Workflow",
     "createdBy": "Erstellt von",
-    "system": "System"
+    "system": "System",
+    "engineJohn": "John the Ripper",
+    "engineHashcat": "hashcat",
+    "virtualNodeKeyspace": "Virtuelle Knoten",
+    "virtualNodeKeyspaceHint": "John teilt den Job in diese Anzahl virtueller Knoten zur Verteilung auf; die Kandidatenanzahl ist der Effektive Keyspace unten",
+    "candidates": "Kandidaten",
+    "splittingVirtualNodes": "Virtuelle Knoten"
   },
   "common": {
     "id": "ID",

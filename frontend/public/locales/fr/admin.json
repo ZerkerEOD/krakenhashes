@@ -2885,7 +2885,8 @@
         "progress": "Progression",
         "benchmark": "Benchmark",
         "started": "Démarré",
-        "completed": "Terminé"
+        "completed": "Terminé",
+        "engine": "Moteur"
       }
     }
   },

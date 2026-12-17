@@ -2794,7 +2794,8 @@
         "progress": "진행률",
         "benchmark": "벤치마크",
         "started": "시작됨",
-        "completed": "완료됨"
+        "completed": "완료됨",
+        "engine": "엔진"
       }
     }
   },

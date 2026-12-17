@@ -52,7 +52,8 @@
     "unknown": "Tidak Diketahui",
     "error": "Kesalahan:",
     "rulesLabel": "(rule)",
-    "custom": "Serangan kustom"
+    "custom": "Serangan kustom",
+    "engineJohn": "John the Ripper"
   },
   "tooltips": {
     "combinedHashRate": "Hash rate gabungan",
@@ -177,7 +178,8 @@
       "speed": "Kecepatan",
       "currentSpeed": "Kecepatan Saat Ini",
       "cracks": "Crack",
-      "startedAt": "Dimulai Pada"
+      "startedAt": "Dimulai Pada",
+      "nodeRange": "Rentang node"
     },
     "failedTasksTable": {
       "agentId": "ID Agent",
@@ -200,7 +202,8 @@
       "finalProgress": "Progres Akhir",
       "averageSpeed": "Kecepatan Rata-rata",
       "cracks": "Crack",
-      "cracksFound": "Crack Ditemukan"
+      "cracksFound": "Crack Ditemukan",
+      "nodeRange": "Rentang node"
     },
     "additionalArgs": "Argumen Tambahan",
     "attackModes": {
@@ -228,7 +231,13 @@
     "presetJob": "Preset Job",
     "workflow": "Workflow",
     "createdBy": "Dibuat Oleh",
-    "system": "Sistem"
+    "system": "Sistem",
+    "engineJohn": "John the Ripper",
+    "engineHashcat": "hashcat",
+    "virtualNodeKeyspace": "Node virtual",
+    "virtualNodeKeyspaceHint": "John membagi pekerjaan menjadi sejumlah node virtual untuk distribusi; jumlah kandidat adalah Effective Keyspace di bawah",
+    "candidates": "Kandidat",
+    "splittingVirtualNodes": "Node virtual"
   },
   "common": {
     "id": "ID",

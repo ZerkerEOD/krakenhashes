@@ -52,7 +52,8 @@
     "unknown": "Neznámý",
     "error": "Chyba:",
     "rulesLabel": "(pravidla)",
-    "custom": "Vlastní útok"
+    "custom": "Vlastní útok",
+    "engineJohn": "John the Ripper"
   },
   "tooltips": {
     "combinedHashRate": "Kombinovaná rychlost hashování",
@@ -177,7 +178,8 @@
       "speed": "Rychlost",
       "currentSpeed": "Aktuální rychlost",
       "cracks": "Prolomení",
-      "startedAt": "Spuštěno"
+      "startedAt": "Spuštěno",
+      "nodeRange": "Rozsah uzlů"
     },
     "failedTasksTable": {
       "agentId": "ID agenta",
@@ -200,7 +202,8 @@
       "finalProgress": "Konečný pokrok",
       "averageSpeed": "Průměrná rychlost",
       "cracks": "Prolomení",
-      "cracksFound": "Nalezena prolomení"
+      "cracksFound": "Nalezena prolomení",
+      "nodeRange": "Rozsah uzlů"
     },
     "additionalArgs": "Další argumenty",
     "attackModes": {
@@ -231,7 +234,13 @@
     "presetJob": "Přednastavená úloha",
     "workflow": "Pracovní postup",
     "createdBy": "Vytvořil",
-    "system": "Systém"
+    "system": "Systém",
+    "engineJohn": "John the Ripper",
+    "engineHashcat": "hashcat",
+    "virtualNodeKeyspace": "Virtuální uzly",
+    "virtualNodeKeyspaceHint": "John rozděluje úlohu do tohoto počtu virtuálních uzlů pro distribuci; počet kandidátů je Efektivní keyspace níže",
+    "candidates": "Kandidáti",
+    "splittingVirtualNodes": "Virtuální uzly"
   },
   "common": {
     "id": "ID",

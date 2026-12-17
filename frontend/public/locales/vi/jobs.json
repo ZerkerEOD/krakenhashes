@@ -52,7 +52,8 @@
     "unknown": "Không xác định",
     "error": "Lỗi:",
     "rulesLabel": "(quy tắc)",
-    "custom": "Tấn công tùy chỉnh"
+    "custom": "Tấn công tùy chỉnh",
+    "engineJohn": "John the Ripper"
   },
   "tooltips": {
     "combinedHashRate": "Tốc độ hash kết hợp",
@@ -177,7 +178,8 @@
       "speed": "Tốc độ",
       "currentSpeed": "Tốc độ hiện tại",
       "cracks": "Bẻ khóa",
-      "startedAt": "Bắt đầu lúc"
+      "startedAt": "Bắt đầu lúc",
+      "nodeRange": "Phạm vi node"
     },
     "failedTasksTable": {
       "agentId": "ID Agent",
@@ -200,7 +202,8 @@
       "finalProgress": "Tiến độ cuối cùng",
       "averageSpeed": "Tốc độ trung bình",
       "cracks": "Bẻ khóa",
-      "cracksFound": "Bẻ khóa tìm thấy"
+      "cracksFound": "Bẻ khóa tìm thấy",
+      "nodeRange": "Phạm vi node"
     },
     "additionalArgs": "Đối số bổ sung",
     "attackModes": {
@@ -228,7 +231,13 @@
     "presetJob": "Công việc cài sẵn",
     "workflow": "Quy trình làm việc",
     "createdBy": "Được tạo bởi",
-    "system": "Hệ thống"
+    "system": "Hệ thống",
+    "engineJohn": "John the Ripper",
+    "engineHashcat": "hashcat",
+    "virtualNodeKeyspace": "Node ảo",
+    "virtualNodeKeyspaceHint": "John chia công việc thành số node ảo này để phân phối; số ứng viên là Effective Keyspace bên dưới",
+    "candidates": "Ứng viên",
+    "splittingVirtualNodes": "Node ảo"
   },
   "common": {
     "id": "ID",

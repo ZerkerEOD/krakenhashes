@@ -363,5 +363,6 @@
     "crackedAt": "Cassé le",
     "hashCopied": "Hash copié dans le presse-papiers",
     "crackedTextCopied": "Mot de passe copié dans le presse-papiers"
-  }
+  },
+  "engine": "Moteur"
 }

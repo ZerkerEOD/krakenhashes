@@ -2831,7 +2831,8 @@
         "progress": "İlerleme",
         "benchmark": "Benchmark",
         "started": "Başlatıldı",
-        "completed": "Tamamlandı"
+        "completed": "Tamamlandı",
+        "engine": "Motor"
       }
     }
   },

@@ -36,6 +36,7 @@ export interface JobAnalyticsEntry {
   hashlist_id: number;
   hashlist_name: string;
   overall_progress_percent: number;
+  engine?: 'hashcat' | 'john'; // cracking engine; an empty/undefined value means hashcat
 }
 
 export interface TimelinePoint {

@@ -52,7 +52,8 @@
     "unknown": "Sconosciuto",
     "error": "Errore:",
     "rulesLabel": "(regole)",
-    "custom": "Attacco personalizzato"
+    "custom": "Attacco personalizzato",
+    "engineJohn": "John the Ripper"
   },
   "tooltips": {
     "combinedHashRate": "Hash rate combinato",
@@ -177,7 +178,8 @@
       "speed": "Velocità",
       "currentSpeed": "Velocità attuale",
       "cracks": "Craccati",
-      "startedAt": "Avviato il"
+      "startedAt": "Avviato il",
+      "nodeRange": "Intervallo nodi"
     },
     "failedTasksTable": {
       "agentId": "ID Agent",
@@ -200,7 +202,8 @@
       "finalProgress": "Avanzamento finale",
       "averageSpeed": "Velocità media",
       "cracks": "Craccati",
-      "cracksFound": "Craccati trovati"
+      "cracksFound": "Craccati trovati",
+      "nodeRange": "Intervallo nodi"
     },
     "additionalArgs": "Argomenti aggiuntivi",
     "attackModes": {
@@ -230,7 +233,13 @@
     "presetJob": "Job predefinito",
     "workflow": "Workflow",
     "createdBy": "Creato da",
-    "system": "Sistema"
+    "system": "Sistema",
+    "engineJohn": "John the Ripper",
+    "engineHashcat": "hashcat",
+    "virtualNodeKeyspace": "Nodi virtuali",
+    "virtualNodeKeyspaceHint": "John suddivide il job in questo numero di nodi virtuali per la distribuzione; il numero di candidati è il Keyspace Effettivo sotto",
+    "candidates": "Candidati",
+    "splittingVirtualNodes": "Nodi virtuali"
   },
   "common": {
     "id": "ID",

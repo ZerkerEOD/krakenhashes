@@ -2885,7 +2885,8 @@
         "progress": "Progreso",
         "benchmark": "Prueba de velocidad",
         "started": "Iniciado",
-        "completed": "Completado"
+        "completed": "Completado",
+        "engine": "Motor"
       }
     }
   },

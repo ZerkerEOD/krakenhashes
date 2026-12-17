@@ -345,12 +345,13 @@ const JobDetails: React.FC = () => {
   };
 
   const formatSpeed = (speed?: number): string => {
+    const unit = jobData.engine === 'john' ? 'c/s' : 'H/s';
     if (!speed) return t('common.notAvailable');
-    if (speed >= 1e12) return `${(speed / 1e12).toFixed(2)} TH/s`;
-    if (speed >= 1e9) return `${(speed / 1e9).toFixed(2)} GH/s`;
-    if (speed >= 1e6) return `${(speed / 1e6).toFixed(2)} MH/s`;
-    if (speed >= 1e3) return `${(speed / 1e3).toFixed(2)} KH/s`;
-    return `${speed} H/s`;
+    if (speed >= 1e12) return `${(speed / 1e12).toFixed(2)} T${unit}`;
+    if (speed >= 1e9) return `${(speed / 1e9).toFixed(2)} G${unit}`;
+    if (speed >= 1e6) return `${(speed / 1e6).toFixed(2)} M${unit}`;
+    if (speed >= 1e3) return `${(speed / 1e3).toFixed(2)} K${unit}`;
+    return `${speed} ${unit}`;
   };
 
   const formatChunkSize = (seconds?: number): string => {
@@ -631,14 +632,15 @@ const JobDetails: React.FC = () => {
             { key: 'rules', label: t('details.rules'), value: jobData.rule_names.join(', ') }
           );
         }
-        // Splitting mode for dictionary attacks
+        // Splitting mode for dictionary attacks. John splits work by virtual
+        // node ranges (--node a-b/TOTAL), not keyspace skip/limit (GH #162).
         rows.push(
           { key: 'splitting-mode', label: t('details.splittingMode'), value: (
               <>
                 <Chip
-                label={t('common.keyspace')}
+                label={jobData.engine === 'john' ? t('details.splittingVirtualNodes', 'Virtual Nodes') : t('common.keyspace')}
                 size="small"
-                color="default"
+                color={jobData.engine === 'john' ? 'secondary' : 'default'}
                 variant="outlined"
               />
               </>
@@ -659,14 +661,14 @@ const JobDetails: React.FC = () => {
             { key: 'wordlist', label: t('details.wordlist'), value: jobData.wordlist_names[0] }
           );
         }
-        // Splitting mode for combination attacks
+        // Splitting mode for combination attacks (John: virtual nodes, GH #162)
         rows.push(
           { key: 'splitting-mode', label: t('details.splittingMode'), value: (
               <>
                 <Chip
-                label={t('common.keyspace')}
+                label={jobData.engine === 'john' ? t('details.splittingVirtualNodes', 'Virtual Nodes') : t('common.keyspace')}
                 size="small"
-                color="default"
+                color={jobData.engine === 'john' ? 'secondary' : 'default'}
                 variant="outlined"
               />
               </>
@@ -816,10 +818,17 @@ const JobDetails: React.FC = () => {
   const renderCracks = (count: number) =>
     count > 0 ? <EntityLink type="pot_job" id={jobData.id} label={String(count)} /> : count;
 
-  const renderKeyspaceRange = (task: TaskRow) =>
-    `${formatKeyspace(task.effective_keyspace_start || task.keyspace_start)} - ${formatKeyspace(
-      task.effective_keyspace_end || task.keyspace_end
-    )}`;
+  const renderKeyspaceRange = (task: TaskRow) => {
+    const start = task.effective_keyspace_start || task.keyspace_start;
+    const end = task.effective_keyspace_end || task.keyspace_end;
+    if (jobData.engine === 'john') {
+      // John chunks are VIRTUAL-NODE ranges: the agent receives
+      // --node=a-b/TOTAL, so surface the node identity and the TOTAL
+      // (base_keyspace) instead of a bare keyspace-looking pair (GH #162).
+      return `${formatKeyspace(start)} - ${formatKeyspace(end)} / ${formatKeyspace(jobData.base_keyspace ?? 0)}`;
+    }
+    return `${formatKeyspace(start)} - ${formatKeyspace(end)}`;
+  };
 
   const editableValue = (
     editing: boolean,
@@ -975,14 +984,34 @@ const JobDetails: React.FC = () => {
       ),
     },
     { key: 'hash-type', label: t('common.hashType'), value: jobData.hash_type != null ? jobData.hash_type : t('common.notAvailable') },
+    {
+      key: 'engine',
+      label: t('common.engine'),
+      value: (
+        <Chip
+          size="small"
+          color="info"
+          variant="outlined"
+          label={jobData.engine === 'john' ? t('jobs:details.engineJohn', 'John the Ripper') : t('jobs:details.engineHashcat', 'hashcat')}
+        />
+      ),
+    },
     { key: 'attack-mode', label: t('common.attackMode'), value: getAttackModeName(jobData.attack_mode) },
     // Attack configuration rows based on attack mode
     ...renderAttackConfigRows(),
     ...(jobData.additional_args
       ? [{ key: 'additional-args', label: t('jobs:details.additionalArgs', 'Additional Arguments'), value: jobData.additional_args, mono: true }]
       : []),
-    { key: 'keyspace', label: t('common.keyspace'), value: formatKeyspace(jobData.base_keyspace) },
-    { key: 'effective-keyspace', label: t('common.effectiveKeyspace'), value: formatKeyspace(jobData.effective_keyspace) },
+    // John's base_keyspace is a clamped VIRTUAL-NODE count used only for
+    // chunking (--node a-b/TOTAL), not the candidate count — relabel it so it
+    // is not read as a keyspace; effective_keyspace is the real candidate
+    // count (GH #162). Hashcat rows keep the standard labels.
+    { key: 'keyspace', label: jobData.engine === 'john' ? t('details.virtualNodeKeyspace', 'Virtual Nodes') : t('common.keyspace'), value: (
+        <Tooltip title={jobData.engine === 'john' ? t('details.virtualNodeKeyspaceHint', 'John splits the job into this many virtual nodes for distribution; the candidate count is the Effective Keyspace below') : undefined}>
+          <span>{formatKeyspace(jobData.base_keyspace)}</span>
+        </Tooltip>
+      ) },
+    { key: 'effective-keyspace', label: jobData.engine === 'john' ? t('details.candidates', 'Candidates') : t('common.effectiveKeyspace'), value: formatKeyspace(jobData.effective_keyspace) },
     { key: 'processed-keyspace', label: t('common.processedKeyspace'), value: formatKeyspace(jobData.processed_keyspace) },
     { key: 'dispatched-keyspace', label: t('common.dispatchedKeyspace'), value: formatKeyspace(jobData.dispatched_keyspace) },
     { key: 'progress', label: t('common.progress'), value: `${jobData.overall_progress_percent?.toFixed(2) || 0}%` },
@@ -1124,7 +1153,7 @@ const JobDetails: React.FC = () => {
     },
     {
       field: 'keyspace_range',
-      headerName: t('details.activeTasksTable.keyspaceRange') as string,
+      headerName: jobData.engine === 'john' ? t('details.activeTasksTable.nodeRange', 'Node Range') as string : t('details.activeTasksTable.keyspaceRange') as string,
       flex: 1,
       minWidth: 160,
       sortable: false,
@@ -1199,7 +1228,7 @@ const JobDetails: React.FC = () => {
     },
     {
       field: 'keyspace_range',
-      headerName: t('details.activeTasksTable.keyspaceRange') as string,
+      headerName: jobData.engine === 'john' ? t('details.completedTasksTable.nodeRange', 'Node Range') as string : t('details.activeTasksTable.keyspaceRange') as string,
       flex: 1,
       minWidth: 160,
       sortable: false,
@@ -1404,6 +1433,7 @@ const JobDetails: React.FC = () => {
           tasks={allTasks}
           totalKeyspace={totalKeyspace}
           height={50}
+          engine={jobData.engine}
           layers={layers}
         />
       </Paper>

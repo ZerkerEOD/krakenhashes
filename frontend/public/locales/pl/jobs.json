@@ -52,7 +52,8 @@
     "unknown": "Nieznane",
     "error": "Błąd:",
     "rulesLabel": "(reguły)",
-    "custom": "Atak niestandardowy"
+    "custom": "Atak niestandardowy",
+    "engineJohn": "John the Ripper"
   },
   "tooltips": {
     "combinedHashRate": "Łączny hashrate",
@@ -177,7 +178,8 @@
       "speed": "Szybkość",
       "currentSpeed": "Bieżąca szybkość",
       "cracks": "Złamane",
-      "startedAt": "Rozpoczęte o"
+      "startedAt": "Rozpoczęte o",
+      "nodeRange": "Zakres węzłów"
     },
     "failedTasksTable": {
       "agentId": "ID agenta",
@@ -200,7 +202,8 @@
       "finalProgress": "Ostateczny postęp",
       "averageSpeed": "Średnia szybkość",
       "cracks": "Złamane",
-      "cracksFound": "Znalezione złamania"
+      "cracksFound": "Znalezione złamania",
+      "nodeRange": "Zakres węzłów"
     },
     "additionalArgs": "Dodatkowe argumenty",
     "attackModes": {
@@ -231,7 +234,13 @@
     "presetJob": "Szablon zadania",
     "workflow": "Przepływ pracy",
     "createdBy": "Utworzono przez",
-    "system": "System"
+    "system": "System",
+    "engineJohn": "John the Ripper",
+    "engineHashcat": "hashcat",
+    "virtualNodeKeyspace": "Węzły wirtualne",
+    "virtualNodeKeyspaceHint": "John dzieli zadanie na tę liczbę węzłów wirtualnych w celu dystrybucji; liczba kandydatów to Efektywna przestrzeń kluczy poniżej",
+    "candidates": "Kandydaci",
+    "splittingVirtualNodes": "Węzły wirtualne"
   },
   "common": {
     "id": "ID",

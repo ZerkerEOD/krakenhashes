@@ -52,7 +52,8 @@
     "unknown": "Unknown",
     "error": "Error:",
     "rulesLabel": "(rules)",
-    "custom": "Custom attack"
+    "custom": "Custom attack",
+    "engineJohn": "John the Ripper"
   },
   "tooltips": {
     "combinedHashRate": "Combined hash rate",
@@ -181,7 +182,8 @@
       "speed": "Speed",
       "currentSpeed": "Current Speed",
       "cracks": "Cracks",
-      "startedAt": "Started At"
+      "startedAt": "Started At",
+      "nodeRange": "Node Range"
     },
     "failedTasksTable": {
       "agentId": "Agent ID",
@@ -204,7 +206,8 @@
       "finalProgress": "Final Progress",
       "averageSpeed": "Average Speed",
       "cracks": "Cracks",
-      "cracksFound": "Cracks Found"
+      "cracksFound": "Cracks Found",
+      "nodeRange": "Node Range"
     },
     "additionalArgs": "Additional Arguments",
     "attackModes": {
@@ -233,7 +236,13 @@
     "presetJob": "Preset Job",
     "workflow": "Workflow",
     "createdBy": "Created By",
-    "system": "System"
+    "system": "System",
+    "engineJohn": "John the Ripper",
+    "engineHashcat": "hashcat",
+    "virtualNodeKeyspace": "Virtual Nodes",
+    "virtualNodeKeyspaceHint": "John splits the job into this many virtual nodes for distribution; the candidate count is the Effective Keyspace below",
+    "candidates": "Candidates",
+    "splittingVirtualNodes": "Virtual Nodes"
   },
   "common": {
     "id": "ID",

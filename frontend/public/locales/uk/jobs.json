@@ -52,7 +52,8 @@
     "unknown": "Невідомо",
     "error": "Помилка:",
     "rulesLabel": "(правила)",
-    "custom": "Користувацька атака"
+    "custom": "Користувацька атака",
+    "engineJohn": "John the Ripper"
   },
   "tooltips": {
     "combinedHashRate": "Комбінована швидкість хешування",
@@ -177,7 +178,8 @@
       "speed": "Швидкість",
       "currentSpeed": "Поточна швидкість",
       "cracks": "Зламання",
-      "startedAt": "Почато"
+      "startedAt": "Почато",
+      "nodeRange": "Діапазон вузлів"
     },
     "failedTasksTable": {
       "agentId": "ID агента",
@@ -200,7 +202,8 @@
       "finalProgress": "Фінальний прогрес",
       "averageSpeed": "Середня швидкість",
       "cracks": "Зламання",
-      "cracksFound": "Знайдено зламань"
+      "cracksFound": "Знайдено зламань",
+      "nodeRange": "Діапазон вузлів"
     },
     "additionalArgs": "Додаткові аргументи",
     "attackModes": {
@@ -231,7 +234,13 @@
     "presetJob": "Шаблон завдання",
     "workflow": "Робочий процес",
     "createdBy": "Автор",
-    "system": "Система"
+    "system": "Система",
+    "engineJohn": "John the Ripper",
+    "engineHashcat": "hashcat",
+    "virtualNodeKeyspace": "Віртуальні вузли",
+    "virtualNodeKeyspaceHint": "John поділяє завдання на цю кількість віртуальних вузлів для розподілу; кількість кандидатів — це ефективний keyspace нижче",
+    "candidates": "Кандидати",
+    "splittingVirtualNodes": "Віртуальні вузли"
   },
   "common": {
     "id": "ID",

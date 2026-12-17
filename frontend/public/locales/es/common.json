@@ -363,5 +363,6 @@
     "crackedAt": "Descifrado en",
     "hashCopied": "Hash copiado al portapapeles",
     "crackedTextCopied": "Contraseña descifrada copiada al portapapeles"
-  }
+  },
+  "engine": "Motor"
 }

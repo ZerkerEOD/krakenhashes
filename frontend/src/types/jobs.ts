@@ -1,6 +1,8 @@
 /**
  * Type definitions for job-related data structures
  */
+import type { EngineId } from './adminJobs';
+export type { EngineId };
 
 // Job status enum
 export type JobStatus = 'preparing' | 'pending' | 'running' | 'processing' | 'completed' | 'failed' | 'cancelled';
@@ -48,6 +50,7 @@ export interface JobSummary {
   processed_keyspace?: string;
   dispatched_keyspace?: string;
   overall_progress_percent: number;
+  engine?: EngineId; // cracking engine; an empty/undefined value means hashcat
 }
 
 // Pagination information
@@ -236,6 +239,7 @@ export interface JobDetailsResponse {
   allow_high_priority_override?: boolean;
   additional_args?: string;
   hash_type?: string;
+  engine?: EngineId; // cracking engine; an empty/undefined value means hashcat
   increment_mode?: string;
   increment_min?: number;
   increment_max?: number;

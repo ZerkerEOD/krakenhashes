@@ -52,7 +52,8 @@
     "unknown": "Onbekend",
     "error": "Fout:",
     "rulesLabel": "(regels)",
-    "custom": "Aangepaste aanval"
+    "custom": "Aangepaste aanval",
+    "engineJohn": "John the Ripper"
   },
   "tooltips": {
     "combinedHashRate": "Gecombineerde hashsnelheid",
@@ -177,7 +178,8 @@
       "speed": "Snelheid",
       "currentSpeed": "Huidige snelheid",
       "cracks": "Kraken",
-      "startedAt": "Gestart op"
+      "startedAt": "Gestart op",
+      "nodeRange": "Knooppuntbereik"
     },
     "failedTasksTable": {
       "agentId": "Agent-ID",
@@ -200,7 +202,8 @@
       "finalProgress": "Eindvoortgang",
       "averageSpeed": "Gemiddelde snelheid",
       "cracks": "Kraken",
-      "cracksFound": "Kraken gevonden"
+      "cracksFound": "Kraken gevonden",
+      "nodeRange": "Knooppuntbereik"
     },
     "additionalArgs": "Aanvullende argumenten",
     "attackModes": {
@@ -229,7 +232,13 @@
     "presetJob": "Vooringestelde taak",
     "workflow": "Workflow",
     "createdBy": "Aangemaakt door",
-    "system": "Systeem"
+    "system": "Systeem",
+    "engineJohn": "John the Ripper",
+    "engineHashcat": "hashcat",
+    "virtualNodeKeyspace": "Virtuele knooppunten",
+    "virtualNodeKeyspaceHint": "John splitst de taak in dit aantal virtuele knooppunten voor distributie; het aantal kandidaten is de Effectieve Keyspace hieronder",
+    "candidates": "Kandidaten",
+    "splittingVirtualNodes": "Virtuele knooppunten"
   },
   "common": {
     "id": "ID",

@@ -2905,7 +2905,8 @@
         "progress": "Pokrok",
         "benchmark": "Benchmark",
         "started": "Spuštěno",
-        "completed": "Dokončeno"
+        "completed": "Dokončeno",
+        "engine": "Motor"
       }
     }
   },

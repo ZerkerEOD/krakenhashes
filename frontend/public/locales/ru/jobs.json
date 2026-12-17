@@ -52,7 +52,8 @@
     "unknown": "Неизвестно",
     "error": "Ошибка:",
     "rulesLabel": "(правила)",
-    "custom": "Пользовательская атака"
+    "custom": "Пользовательская атака",
+    "engineJohn": "John the Ripper"
   },
   "tooltips": {
     "combinedHashRate": "Общая скорость хеширования",
@@ -177,7 +178,8 @@
       "speed": "Скорость",
       "currentSpeed": "Текущая скорость",
       "cracks": "Взломы",
-      "startedAt": "Начато"
+      "startedAt": "Начато",
+      "nodeRange": "Диапазон узлов"
     },
     "failedTasksTable": {
       "agentId": "ID агента",
@@ -200,7 +202,8 @@
       "finalProgress": "Итоговый прогресс",
       "averageSpeed": "Средняя скорость",
       "cracks": "Взломы",
-      "cracksFound": "Найдено взломов"
+      "cracksFound": "Найдено взломов",
+      "nodeRange": "Диапазон узлов"
     },
     "additionalArgs": "Дополнительные аргументы",
     "attackModes": {
@@ -231,7 +234,13 @@
     "presetJob": "Шаблон задания",
     "workflow": "Рабочий процесс",
     "createdBy": "Автор",
-    "system": "Система"
+    "system": "Система",
+    "engineJohn": "John the Ripper",
+    "engineHashcat": "hashcat",
+    "virtualNodeKeyspace": "Виртуальные узлы",
+    "virtualNodeKeyspaceHint": "John разделяет задание на указанное количество виртуальных узлов для распределения; количество кандидатов — это эффективный keyspace ниже",
+    "candidates": "Кандидаты",
+    "splittingVirtualNodes": "Виртуальные узлы"
   },
   "common": {
     "id": "ID",

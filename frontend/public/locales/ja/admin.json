@@ -2794,7 +2794,8 @@
         "progress": "進捗",
         "benchmark": "ベンチマーク",
         "started": "開始",
-        "completed": "完了"
+        "completed": "完了",
+        "engine": "エンジン"
       }
     }
   },

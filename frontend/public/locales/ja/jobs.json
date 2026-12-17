@@ -52,7 +52,8 @@
     "unknown": "不明",
     "error": "エラー：",
     "rulesLabel": "（ルール）",
-    "custom": "カスタム攻撃"
+    "custom": "カスタム攻撃",
+    "engineJohn": "John the Ripper"
   },
   "tooltips": {
     "combinedHashRate": "合計ハッシュレート",
@@ -177,7 +178,8 @@
       "speed": "速度",
       "currentSpeed": "現在の速度",
       "cracks": "クラック",
-      "startedAt": "開始日時"
+      "startedAt": "開始日時",
+      "nodeRange": "ノード範囲"
     },
     "failedTasksTable": {
       "agentId": "エージェントID",
@@ -200,7 +202,8 @@
       "finalProgress": "最終進捗",
       "averageSpeed": "平均速度",
       "cracks": "クラック",
-      "cracksFound": "クラック数"
+      "cracksFound": "クラック数",
+      "nodeRange": "ノード範囲"
     },
     "additionalArgs": "追加引数",
     "attackModes": {
@@ -228,7 +231,13 @@
     "presetJob": "プリセットジョブ",
     "workflow": "ワークフロー",
     "createdBy": "作成者",
-    "system": "システム"
+    "system": "システム",
+    "engineJohn": "John the Ripper",
+    "engineHashcat": "hashcat",
+    "virtualNodeKeyspace": "仮想ノード",
+    "virtualNodeKeyspaceHint": "Johnは配布のためにジョブをこの数の仮想ノードに分割します。候補数は下の実効キースペースです",
+    "candidates": "候補",
+    "splittingVirtualNodes": "仮想ノード"
   },
   "common": {
     "id": "ID",

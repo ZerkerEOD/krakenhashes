@@ -351,5 +351,6 @@
     "crackedAt": "Geknackt am",
     "hashCopied": "Hash in die Zwischenablage kopiert",
     "crackedTextCopied": "Geknackter Text in die Zwischenablage kopiert"
-  }
+  },
+  "engine": "Engine"
 }

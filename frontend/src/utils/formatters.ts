@@ -42,6 +42,26 @@ export const formatHashRate = (hashesPerSecond: number, decimals: number = 1): s
 };
 
 /**
+ * Format a candidate rate (hashcat H/s or John c/s) with the engine-appropriate
+ * unit. John's speed metric counts candidates per second, so its rates are
+ * labeled c/s rather than H/s (GH #162).
+ * @param ratePerSecond Rate in base units per second
+ * @param engine The job's engine ('hashcat' | 'john'); undefined means hashcat
+ * @param decimals Number of decimal places to show
+ */
+export const formatEngineRate = (ratePerSecond: number, engine?: string, decimals: number = 1): string => {
+  const baseUnit = engine === 'john' ? 'c/s' : 'H/s';
+  if (ratePerSecond === 0) return `0 ${baseUnit}`;
+
+  const k = 1000;
+  const prefixes = ['', 'K', 'M', 'G', 'T'];
+
+  const i = Math.min(Math.floor(Math.log(ratePerSecond) / Math.log(k)), prefixes.length - 1);
+
+  return `${parseFloat((ratePerSecond / Math.pow(k, i)).toFixed(decimals))} ${prefixes[i]}${baseUnit}`;
+};
+
+/**
  * Format a duration in seconds to a human-readable string
  * @param seconds Duration in seconds
  * @returns Formatted string (e.g., "2h 30m", "45s", "1d 3h")
@@ -130,7 +150,8 @@ export const formatRelativeTime = (value?: string | number | Date | null): strin
 export const formatters = {
   formatFileSize,
   formatHashRate,
+  formatEngineRate,
   formatDuration,
   formatPercentage,
   formatAttackMode,
-}; 
+};
