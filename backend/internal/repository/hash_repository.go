@@ -1364,7 +1364,9 @@ func (r *HashRepository) GetCrackedHashesByClientIDs(ctx context.Context, client
 	return hashes, totalCount, nil
 }
 
-// GetCrackedHashesByJob retrieves cracked hashes for a specific job execution with optional search
+// GetCrackedHashesByJob retrieves cracked hashes for a specific job execution with optional search.
+// Only hashes cracked by this job's tasks are returned (via hashes.cracked_by_task_id attribution).
+// Hashes cracked before attribution tracking was introduced, or via potfile import, are excluded.
 func (r *HashRepository) GetCrackedHashesByJob(ctx context.Context, jobID uuid.UUID, params CrackedHashParams) ([]*models.Hash, int64, error) {
 	// Build query with optional search
 	var countQuery, query string
@@ -1377,9 +1379,8 @@ func (r *HashRepository) GetCrackedHashesByJob(ctx context.Context, jobID uuid.U
 		countQuery = `
 			SELECT COUNT(*)
 			FROM hashes h
-			JOIN hashlist_hashes hh ON h.id = hh.hash_id
-			JOIN job_executions j ON j.hashlist_id = hh.hashlist_id
-			WHERE j.id = $1 AND h.is_cracked = true AND (
+			JOIN job_tasks jt ON jt.id = h.cracked_by_task_id
+			WHERE jt.job_execution_id = $1 AND h.is_cracked = true AND (
 				h.original_hash ILIKE $2 OR
 				h.password ILIKE $2 OR
 				h.username ILIKE $2 OR
@@ -1391,9 +1392,8 @@ func (r *HashRepository) GetCrackedHashesByJob(ctx context.Context, jobID uuid.U
 		query = `
 			SELECT h.id, h.hash_value, h.original_hash, h.username, h.domain, h.hash_type_id, h.is_cracked, h.password, h.last_updated, h.cracked_at
 			FROM hashes h
-			JOIN hashlist_hashes hh ON h.id = hh.hash_id
-			JOIN job_executions j ON j.hashlist_id = hh.hashlist_id
-			WHERE j.id = $1 AND h.is_cracked = true AND (
+			JOIN job_tasks jt ON jt.id = h.cracked_by_task_id
+			WHERE jt.job_execution_id = $1 AND h.is_cracked = true AND (
 				h.original_hash ILIKE $2 OR
 				h.password ILIKE $2 OR
 				h.username ILIKE $2 OR
@@ -1407,18 +1407,16 @@ func (r *HashRepository) GetCrackedHashesByJob(ctx context.Context, jobID uuid.U
 		countQuery = `
 			SELECT COUNT(*)
 			FROM hashes h
-			JOIN hashlist_hashes hh ON h.id = hh.hash_id
-			JOIN job_executions j ON j.hashlist_id = hh.hashlist_id
-			WHERE j.id = $1 AND h.is_cracked = true
+			JOIN job_tasks jt ON jt.id = h.cracked_by_task_id
+			WHERE jt.job_execution_id = $1 AND h.is_cracked = true
 		`
 		countArgs = []interface{}{jobID}
 
 		query = `
 			SELECT h.id, h.hash_value, h.original_hash, h.username, h.domain, h.hash_type_id, h.is_cracked, h.password, h.last_updated, h.cracked_at
 			FROM hashes h
-			JOIN hashlist_hashes hh ON h.id = hh.hash_id
-			JOIN job_executions j ON j.hashlist_id = hh.hashlist_id
-			WHERE j.id = $1 AND h.is_cracked = true
+			JOIN job_tasks jt ON jt.id = h.cracked_by_task_id
+			WHERE jt.job_execution_id = $1 AND h.is_cracked = true
 			ORDER BY COALESCE(h.cracked_at, h.last_updated) DESC, h.id DESC
 			LIMIT $2 OFFSET $3
 		`
