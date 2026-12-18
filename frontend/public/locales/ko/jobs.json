@@ -60,7 +60,8 @@
     "retry": "작업 재시도",
     "delete": "작업 삭제",
     "save": "저장",
-    "cancel": "취소"
+    "cancel": "취소",
+    "clone": "작업 복제"
   },
   "validation": {
     "priorityRange": "우선순위는 0에서 {{max}} 사이여야 합니다",
@@ -237,7 +238,8 @@
     "virtualNodeKeyspace": "가상 노드",
     "virtualNodeKeyspaceHint": "John은 작업을 배포를 위해 이만큼의 가상 노드로 분할합니다. 후보 수는 아래의 유효 키스페이스입니다",
     "candidates": "후보",
-    "splittingVirtualNodes": "가상 노드"
+    "splittingVirtualNodes": "가상 노드",
+    "clone": "복제"
   },
   "common": {
     "id": "ID",

@@ -235,7 +235,9 @@
       "maxAgentsHelper": "最大代理数（0 = 无限制）",
       "allowHighPriorityOverride": "允许高优先级覆盖",
       "additionalArgsPlaceholder": "例如 -w 4 -O --force"
-    }
+    },
+    "cloneTitle": "为“{{name}}”克隆任务“{{source}}”",
+    "cloneNotice": "已从任务“{{source}}”预填。请检查下方设置并提交以创建新任务。"
   },
   "confirmDelete": {
     "title": "确认删除",

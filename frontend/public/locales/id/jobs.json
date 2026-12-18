@@ -60,7 +60,8 @@
     "retry": "Coba ulang job",
     "delete": "Hapus job",
     "save": "Simpan",
-    "cancel": "Batal"
+    "cancel": "Batal",
+    "clone": "Kloning job"
   },
   "validation": {
     "priorityRange": "Prioritas harus antara 0 dan {{max}}",
@@ -237,7 +238,8 @@
     "virtualNodeKeyspace": "Node virtual",
     "virtualNodeKeyspaceHint": "John membagi pekerjaan menjadi sejumlah node virtual untuk distribusi; jumlah kandidat adalah Effective Keyspace di bawah",
     "candidates": "Kandidat",
-    "splittingVirtualNodes": "Node virtual"
+    "splittingVirtualNodes": "Node virtual",
+    "clone": "Kloning"
   },
   "common": {
     "id": "ID",

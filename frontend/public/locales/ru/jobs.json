@@ -60,7 +60,8 @@
     "retry": "Повторить задание",
     "delete": "Удалить задание",
     "save": "Сохранить",
-    "cancel": "Отмена"
+    "cancel": "Отмена",
+    "clone": "Клонировать задание"
   },
   "validation": {
     "priorityRange": "Приоритет должен быть от 0 до {{max}}",
@@ -240,7 +241,8 @@
     "virtualNodeKeyspace": "Виртуальные узлы",
     "virtualNodeKeyspaceHint": "John разделяет задание на указанное количество виртуальных узлов для распределения; количество кандидатов — это эффективный keyspace ниже",
     "candidates": "Кандидаты",
-    "splittingVirtualNodes": "Виртуальные узлы"
+    "splittingVirtualNodes": "Виртуальные узлы",
+    "clone": "Клонировать"
   },
   "common": {
     "id": "ID",

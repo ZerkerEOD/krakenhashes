@@ -181,6 +181,10 @@ func SetupUserRoutes(router *mux.Router, database *db.DB, dataDir string, binary
 	router.HandleFunc("/jobs/{id}/archive", jobsHandler.ArchiveJob).Methods("POST", "OPTIONS")
 	router.HandleFunc("/jobs/{id}/unarchive", jobsHandler.UnarchiveJob).Methods("POST", "OPTIONS")
 
+	// Clone-source (GH #156): a job's attack config in create-form custom_job
+	// shape, for prefilling the create dialog. Before the generic {id} pattern.
+	router.HandleFunc("/jobs/{id}/clone-source", jobsHandler.GetJobCloneSource).Methods("GET", "OPTIONS")
+
 	// Generic job routes (MUST come after specific routes)
 	router.HandleFunc("/jobs", jobsHandler.ListJobs).Methods("GET", "OPTIONS")
 	router.HandleFunc("/jobs/{id}", jobsHandler.GetJobDetail).Methods("GET", "OPTIONS")

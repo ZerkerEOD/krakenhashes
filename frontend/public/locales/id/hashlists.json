@@ -235,7 +235,9 @@
       "maxAgentsHelper": "Jumlah maksimal agent (0 = tidak terbatas)",
       "allowHighPriorityOverride": "Izinkan Override Prioritas Tinggi",
       "additionalArgsPlaceholder": "mis., -w 4 -O --force"
-    }
+    },
+    "cloneTitle": "Kloning job \"{{source}}\" untuk \"{{name}}\"",
+    "cloneNotice": "Diisi otomatis dari job \"{{source}}\". Tinjau pengaturan di bawah, lalu kirim untuk membuat job baru."
   },
   "confirmDelete": {
     "title": "Konfirmasi Penghapusan",

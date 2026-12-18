@@ -60,7 +60,8 @@
     "retry": "Auftrag wiederholen",
     "delete": "Auftrag löschen",
     "save": "Speichern",
-    "cancel": "Abbrechen"
+    "cancel": "Abbrechen",
+    "clone": "Auftrag klonen"
   },
   "validation": {
     "priorityRange": "Priorität muss zwischen 0 und {{max}} liegen",
@@ -238,7 +239,8 @@
     "virtualNodeKeyspace": "Virtuelle Knoten",
     "virtualNodeKeyspaceHint": "John teilt den Job in diese Anzahl virtueller Knoten zur Verteilung auf; die Kandidatenanzahl ist der Effektive Keyspace unten",
     "candidates": "Kandidaten",
-    "splittingVirtualNodes": "Virtuelle Knoten"
+    "splittingVirtualNodes": "Virtuelle Knoten",
+    "clone": "Klonen"
   },
   "common": {
     "id": "ID",

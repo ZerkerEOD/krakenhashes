@@ -60,7 +60,8 @@
     "retry": "Riprova Job",
     "delete": "Elimina Job",
     "save": "Salva",
-    "cancel": "Annulla"
+    "cancel": "Annulla",
+    "clone": "Clona Job"
   },
   "validation": {
     "priorityRange": "La priorità deve essere compresa tra 0 e {{max}}",
@@ -239,7 +240,8 @@
     "virtualNodeKeyspace": "Nodi virtuali",
     "virtualNodeKeyspaceHint": "John suddivide il job in questo numero di nodi virtuali per la distribuzione; il numero di candidati è il Keyspace Effettivo sotto",
     "candidates": "Candidati",
-    "splittingVirtualNodes": "Nodi virtuali"
+    "splittingVirtualNodes": "Nodi virtuali",
+    "clone": "Clona"
   },
   "common": {
     "id": "ID",

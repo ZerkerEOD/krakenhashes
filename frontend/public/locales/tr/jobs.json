@@ -60,7 +60,8 @@
     "retry": "İşi yeniden dene",
     "delete": "İşi sil",
     "save": "Kaydet",
-    "cancel": "İptal et"
+    "cancel": "İptal et",
+    "clone": "İşi klonla"
   },
   "validation": {
     "priorityRange": "Öncelik 0 ile {{max}} arasında olmalıdır",
@@ -238,7 +239,8 @@
     "virtualNodeKeyspace": "Sanal düğümler",
     "virtualNodeKeyspaceHint": "John, işi dağıtım için bu kadar sanal düğüme böler; aday sayısı aşağıdaki Efektif Keyspace'dir",
     "candidates": "Adaylar",
-    "splittingVirtualNodes": "Sanal düğümler"
+    "splittingVirtualNodes": "Sanal düğümler",
+    "clone": "Klonla"
   },
   "common": {
     "id": "Kimlik",

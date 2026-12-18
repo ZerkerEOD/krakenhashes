@@ -235,7 +235,9 @@
       "maxAgentsHelper": "最大エージェント数（0 = 無制限）",
       "allowHighPriorityOverride": "高優先度のオーバーライドを許可",
       "additionalArgsPlaceholder": "例：-w 4 -O --force"
-    }
+    },
+    "cloneTitle": "ジョブ「{{source}}」を「{{name}}」へ複製",
+    "cloneNotice": "ジョブ「{{source}}」から事前入力しました。設定を確認し、送信して新しいジョブを作成してください。"
   },
   "confirmDelete": {
     "title": "削除を確認",
