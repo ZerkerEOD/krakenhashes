@@ -493,6 +493,7 @@ type BenchmarkRequestPayload struct {
 	ClientWordlistPaths []string `json:"client_wordlist_paths,omitempty"` // Paths to client-specific wordlists
 	ClientWordlistIDs   []string `json:"client_wordlist_ids,omitempty"`   // client_wordlists row UUIDs, index-aligned with ClientWordlistPaths
 	ClientPotfilePath   string   `json:"client_potfile_path,omitempty"`   // Path to the client potfile (treated as a wordlist)
+	ClientID            string   `json:"client_id,omitempty"`             // Owning client UUID; the agent downloads the client potfile by this value (empty => backend rejects the download, benchmark fails preflight)
 	// Engine is the cracking engine for this benchmark ("hashcat" or "john"),
 	// normalized from the unit's engine; empty is treated as hashcat. JohnFormat
 	// carries the resolved John --format for a John benchmark; a later phase

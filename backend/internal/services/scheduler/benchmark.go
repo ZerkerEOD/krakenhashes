@@ -569,19 +569,30 @@ func buildBenchmarkRequest(
 	// missing/unknown hash type can't break a benchmark; only read onto the
 	// request for a John-scope benchmark below.
 	var johnFormat sql.NullString
+	// Owning client of the hashlist (hashlists.client_id). Carried onto the
+	// benchmark so the agent can download a client potfile: ensureClientPotfile
+	// routes that download by ClientID. routeClientLists above sets
+	// ClientPotfilePath but NOT ClientID (that is populated on the dispatch
+	// path, not here), so without this an empty download category makes the
+	// backend reject the potfile and the benchmark fails preflight (GH #135
+	// follow-up).
+	var hashlistClientID uuid.NullUUID
 	err = database.QueryRowContext(ctx, `
 		SELECT je.hashlist_id, h.hash_type_id, COALESCE(h.original_file_path, ''),
 		       COALESCE(je.additional_args, ''),
 		       je.custom_charsets, je.custom_charset_files, je.hex_charset,
-		       ht.john_format
+		       ht.john_format, h.client_id
 		FROM job_executions je
 		JOIN hashlists h ON h.id = je.hashlist_id
 		LEFT JOIN hash_types ht ON ht.id = h.hash_type_id
 		WHERE je.id = $1
 	`, unit.ParentJobID).Scan(&hashlistID, &hashType, &originalFilePath, &jobAdditionalArgs,
-		&customCharsets, &charsetFiles, &hexCharset, &johnFormat)
+		&customCharsets, &charsetFiles, &hexCharset, &johnFormat, &hashlistClientID)
 	if err != nil {
 		return nil, fmt.Errorf("lookup parent + hashlist: %w", err)
+	}
+	if hashlistClientID.Valid {
+		taskPayload.ClientID = hashlistClientID.UUID.String()
 	}
 
 	// Agent-level extra_parameters (e.g. "-w 4 -O"). Non-fatal on error —
@@ -630,8 +641,16 @@ func buildBenchmarkRequest(
 	// uses. Previously these were hardcoded to 10s/30s/2 here, which is far too
 	// short for a "cold" agent to compile kernels and emit status updates,
 	// causing spurious BENCHMARK_TIMEOUT failures and 24h blocklists.
+	//
+	// Include the routed client wordlists: routeClientLists moved client refs
+	// OUT of WordlistPaths into ClientWordlistPaths, so a client-only compressed
+	// (.gz) wordlist would otherwise be invisible to the compression check and
+	// select the short uncompressed window — risking a BENCHMARK_TIMEOUT and a
+	// 24h blocklist (GH #135 follow-up). Combinator keeps the ref in
+	// WordlistPaths too, so this does not double its effect on the choice.
+	speedTestPaths := append(append([]string{}, taskPayload.WordlistPaths...), taskPayload.ClientWordlistPaths...)
 	testDuration, timeoutDuration, minStatusUpdates := ResolveSpeedTestParameters(
-		dbIntSettingReader(ctx, database), taskPayload.WordlistPaths, agentStorageTier)
+		dbIntSettingReader(ctx, database), speedTestPaths, agentStorageTier)
 
 	req := &wsservice.BenchmarkRequestPayload{
 		RequestID:               uuid.New().String(),
@@ -649,6 +668,7 @@ func buildBenchmarkRequest(
 		ClientWordlistPaths:     taskPayload.ClientWordlistPaths,
 		ClientWordlistIDs:       taskPayload.ClientWordlistIDs,
 		ClientPotfilePath:       taskPayload.ClientPotfilePath,
+		ClientID:                taskPayload.ClientID,
 		CustomCharsets:          map[string]string(customCharsets),
 		CharsetFiles:            convertCharsetFiles(charsetFiles),
 		HexCharset:              hexCharset,
