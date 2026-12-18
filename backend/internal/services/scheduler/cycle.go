@@ -2010,8 +2010,13 @@ func (c *Cycle) sendAssignment(ctx context.Context, dt DispatchedTask, unit *mod
 	// can download them from the client-keyed endpoints. This MUST run before
 	// attachFileMD5s so the MD5 lookup below only sees the remaining global
 	// wordlist paths (client files live in a separate table with their own
-	// verification/serving path).
-	c.routeClientLists(ctx, payload)
+	// verification/serving path). An unresolvable client ref is a hard error:
+	// the agent skips "wordlists/clients/…" refs in ensureWordlists, so
+	// dispatching anyway would guarantee a hashcat "file not found" (GH #135).
+	if err := routeClientLists(ctx, c.db, payload); err != nil {
+		return fmt.Errorf("route client lists for task %s (agent %d, job %s): %w",
+			dt.TaskID, dt.AgentID, unit.ParentJobID, err)
+	}
 
 	// Attach the current on-server MD5 for every wordlist/rule/binary this
 	// task references so the agent can verify each file and re-download any
@@ -2179,14 +2184,18 @@ func classifyClientWordlistPath(p string) (isClient bool, clientID uuid.UUID, fi
 // in ensureWordlists, so no double-download results. Ordering is preserved
 // because we iterate WordlistPaths in order and append to remaining in order.
 //
-// Best-effort by design (mirrors attachFileMD5s): a client wordlist whose UUID
-// can't be recovered — or any query/scan error — is logged and left in the
-// remaining WordlistPaths rather than dropped, and nothing here ever returns an
-// error or panics. That degrades gracefully (the agent's existence check kicks
-// in) instead of blocking dispatch.
-func (c *Cycle) routeClientLists(ctx context.Context, payload *wsservice.TaskAssignmentPayload) {
+// A client wordlist ref that cannot be resolved is a HARD error, not a
+// best-effort fallback. Leaving the ref in the generic WordlistPaths does not
+// degrade gracefully: the agent's ensureWordlists deliberately skips
+// "wordlists/clients/…" paths (the generic wordlist endpoint 404s on that
+// subpath), so the file would never be downloaded and hashcat would fail with
+// "file not found" (GH #135). Failing the dispatch instead leaves the task
+// unsent; the stale-task sweep retries the next cycle, where either the
+// client_wordlists row is visible again or the job can be failed with a clear
+// backend-side error instead of an agent-side hashcat crash.
+func routeClientLists(ctx context.Context, database *db.DB, payload *wsservice.TaskAssignmentPayload) error {
 	if len(payload.WordlistPaths) == 0 {
-		return
+		return nil
 	}
 
 	remaining := make([]string, 0, len(payload.WordlistPaths))
@@ -2218,12 +2227,14 @@ func (c *Cycle) routeClientLists(ctx context.Context, payload *wsservice.TaskAss
 		}
 
 		// Recover the wordlist UUID by matching the sanitized on-disk basename.
-		wordlistID, found := c.lookupClientWordlistID(ctx, clientID, filename)
+		// A miss here means the agent could never download this file, so fail
+		// the dispatch (see the function comment) rather than shipping a
+		// guaranteed hashcat "file not found".
+		wordlistID, found := lookupClientWordlistID(ctx, database, clientID, filename)
 		if !found {
-			debug.Warning("scheduler-v2: could not resolve client wordlist %q (client %s); leaving in generic wordlist paths",
+			debug.Error("scheduler-v2: could not resolve client wordlist %q (client %s); failing dispatch so it is retried",
 				p, clientID)
-			remaining = append(remaining, p)
-			continue
+			return fmt.Errorf("unresolvable client wordlist ref %q (client %s): no matching client_wordlists row", p, clientID)
 		}
 
 		// Append path + ID together so indices stay aligned (the agent pairs
@@ -2241,6 +2252,7 @@ func (c *Cycle) routeClientLists(ctx context.Context, payload *wsservice.TaskAss
 	}
 
 	payload.WordlistPaths = remaining
+	return nil
 }
 
 // lookupClientWordlistID finds the client_wordlists row for the given client
@@ -2248,9 +2260,10 @@ func (c *Cycle) routeClientLists(ctx context.Context, payload *wsservice.TaskAss
 // match on filepath.Base(file_path) rather than file_name because file_path is
 // the sanitized on-disk path the wire name derives from, whereas file_name is
 // the raw original upload name (they can differ). Returns found=false on no
-// match or any query/scan error — the caller treats that as a best-effort miss.
-func (c *Cycle) lookupClientWordlistID(ctx context.Context, clientID uuid.UUID, filename string) (string, bool) {
-	rows, err := c.db.QueryContext(ctx,
+// match or any query/scan error — the caller treats that as an unresolvable
+// ref and fails the dispatch (see routeClientLists).
+func lookupClientWordlistID(ctx context.Context, database *db.DB, clientID uuid.UUID, filename string) (string, bool) {
+	rows, err := database.QueryContext(ctx,
 		`SELECT id, file_path FROM client_wordlists WHERE client_id = $1`, clientID)
 	if err != nil {
 		debug.Warning("scheduler-v2: query client_wordlists for client %s failed: %v", clientID, err)

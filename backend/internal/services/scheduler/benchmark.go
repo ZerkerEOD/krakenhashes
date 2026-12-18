@@ -530,6 +530,21 @@ func buildBenchmarkRequest(
 		return nil, fmt.Errorf("build task layout: %w", err)
 	}
 
+	// Route client-specific wordlists and the client potfile out of the
+	// generic WordlistPaths into the dedicated fields, exactly as task
+	// dispatch does in cycle.sendAssignment (GH #135). Without this the
+	// benchmark payload kept the raw "wordlists/clients/{clientID}/…" ref,
+	// which the agent's ensure chain deliberately skips (the generic wordlist
+	// endpoint 404s on that subpath) — so the file was never downloaded and
+	// the benchmark's hashcat run failed with "file not found". Must run
+	// BEFORE the WordlistPaths copy below so the benchmark payload mirrors a
+	// real task assignment. An unresolvable ref fails the benchmark request
+	// (transient — retried next cycle) rather than shipping a guaranteed
+	// hashcat failure.
+	if err := routeClientLists(ctx, database, taskPayload); err != nil {
+		return nil, fmt.Errorf("route client lists: %w", err)
+	}
+
 	// Enrich with hashlist + binary + the job's additional_args. The
 	// additional_args (and the agent's extra_parameters fetched below) MUST
 	// be passed so the benchmark runs the SAME flags as a real chunk —
@@ -631,6 +646,9 @@ func buildBenchmarkRequest(
 		WordlistPaths:           taskPayload.WordlistPaths,
 		RulePaths:               taskPayload.RulePaths,
 		Mask:                    taskPayload.Mask,
+		ClientWordlistPaths:     taskPayload.ClientWordlistPaths,
+		ClientWordlistIDs:       taskPayload.ClientWordlistIDs,
+		ClientPotfilePath:       taskPayload.ClientPotfilePath,
 		CustomCharsets:          map[string]string(customCharsets),
 		CharsetFiles:            convertCharsetFiles(charsetFiles),
 		HexCharset:              hexCharset,

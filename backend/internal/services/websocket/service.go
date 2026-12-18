@@ -484,6 +484,15 @@ type BenchmarkRequestPayload struct {
 	JobAdditionalArgs       string                     `json:"job_additional_args,omitempty"`       // Job-level hashcat parameters
 	EnabledDevices          []int                      `json:"enabled_devices,omitempty"`           // List of enabled device IDs
 	AssociationWordlistPath string                     `json:"association_wordlist_path,omitempty"` // For mode 9 association attacks
+	// Client-specific files, routed out of WordlistPaths by routeClientLists
+	// exactly as on the task-dispatch path (GH #135). Without them the
+	// benchmark payload still carries the raw "wordlists/clients/{clientID}/…"
+	// ref, which the agent's ensure chain deliberately skips (the generic
+	// wordlist endpoint can't serve it) — so the file was never downloaded and
+	// the benchmark's hashcat run failed with "file not found".
+	ClientWordlistPaths []string `json:"client_wordlist_paths,omitempty"` // Paths to client-specific wordlists
+	ClientWordlistIDs   []string `json:"client_wordlist_ids,omitempty"`   // client_wordlists row UUIDs, index-aligned with ClientWordlistPaths
+	ClientPotfilePath   string   `json:"client_potfile_path,omitempty"`   // Path to the client potfile (treated as a wordlist)
 	// Engine is the cracking engine for this benchmark ("hashcat" or "john"),
 	// normalized from the unit's engine; empty is treated as hashcat. JohnFormat
 	// carries the resolved John --format for a John benchmark; a later phase

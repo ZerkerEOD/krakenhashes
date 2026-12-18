@@ -280,18 +280,28 @@ func (r *FileSetResolver) resolveWordlistRef(ctx context.Context, ref string, ow
 			}, nil
 		}
 
+		var wlID string
 		var size int64
 		var md5 string
 		if err := r.db.QueryRowContext(ctx, `
-			SELECT COALESCE(file_size,0), COALESCE(md5_hash,'')
+			SELECT id, COALESCE(file_size,0), COALESCE(md5_hash,'')
 			FROM client_wordlists
 			WHERE client_id = $1 AND split_part(file_path, '/', -1) = $2 LIMIT 1`,
-			clientID, filename).Scan(&size, &md5); err != nil {
+			clientID, filename).Scan(&wlID, &size, &md5); err != nil {
 			return nil, nil
 		}
+		// Category MUST be the client_wordlists ROW UUID (not the client's
+		// UUID): the agent builds the download URL as
+		// /api/agent/client-wordlists/{Category} and the backend resolves that
+		// id via client_wordlists.GetFilePath. Name is the bare filename — the
+		// agent saves to wordlists/clients/{Category}/{Name}, so a nested
+		// "clients/{clientID}/{file}" name would create a bogus extra directory
+		// level. The task-time ensureClientWordlists chain re-downloads by row
+		// UUID and moves the file into wordlists/clients/{clientID}/ either
+		// way (GH #135).
 		return &wsservice.FileInfo{
-			Name: trimmed, MD5Hash: md5, Size: size,
-			FileType: "client_wordlist", Category: clientID,
+			Name: filename, MD5Hash: md5, Size: size,
+			FileType: "client_wordlist", Category: wlID,
 		}, nil
 	}
 
