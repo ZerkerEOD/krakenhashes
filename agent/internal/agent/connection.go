@@ -260,6 +260,11 @@ type BenchmarkRequest struct {
 	ClientWordlistPaths []string `json:"client_wordlist_paths,omitempty"`
 	ClientWordlistIDs   []string `json:"client_wordlist_ids,omitempty"`
 	ClientPotfilePath   string   `json:"client_potfile_path,omitempty"`
+	// ClientID is the owning client UUID. ensureClientPotfile downloads the
+	// client potfile using this as the request Category; an empty value makes
+	// the backend reject the download and the benchmark fails preflight. The
+	// backend only set the paths before, not ClientID (GH #135 follow-up).
+	ClientID string `json:"client_id,omitempty"`
 }
 
 // BenchmarkResult represents the result of a speed test
@@ -1957,6 +1962,7 @@ func (c *Connection) readPump() {
 					ClientWordlistPaths:     benchmarkPayload.ClientWordlistPaths,     // Client-specific wordlists (GH #135)
 					ClientWordlistIDs:       benchmarkPayload.ClientWordlistIDs,       // Download IDs, index-aligned with ClientWordlistPaths
 					ClientPotfilePath:       benchmarkPayload.ClientPotfilePath,       // Client potfile (treated as wordlist)
+					ClientID:                benchmarkPayload.ClientID,                // Owning client UUID; download category for the client potfile (GH #135 follow-up)
 					CustomCharsets:          benchmarkPayload.CustomCharsets,          // Custom charset definitions
 					CharsetFiles:            benchmarkPayload.CharsetFiles,            // File-based charset references
 					HexCharset:              benchmarkPayload.HexCharset,              // Hex charset flag
