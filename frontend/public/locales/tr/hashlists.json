@@ -246,7 +246,9 @@
       "maxAgentsHelper": "Maksimum ajan sayısı (0 = sınırsız)",
       "allowHighPriorityOverride": "Yüksek Öncelik Geçersiz Kılmaya İzin Ver",
       "additionalArgsPlaceholder": "örneğin, -w 4 -O --force"
-    }
+    },
+    "cloneTitle": "\"{{name}}\" için \"{{source}}\" işini klonla",
+    "cloneNotice": "\"{{source}}\" işinden önceden dolduruldu. Yeni işi oluşturmak için aşağıdaki ayarları gözden geçirin ve gönderin."
   },
   "confirmDelete": {
     "title": "Silme İşlemini Onayla",

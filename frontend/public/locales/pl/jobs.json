@@ -60,7 +60,8 @@
     "retry": "Ponów zadanie",
     "delete": "Usuń zadanie",
     "save": "Zapisz",
-    "cancel": "Anuluj"
+    "cancel": "Anuluj",
+    "clone": "Klonuj zadanie"
   },
   "validation": {
     "priorityRange": "Priorytet musi być między 0 a {{max}}",
@@ -240,7 +241,8 @@
     "virtualNodeKeyspace": "Węzły wirtualne",
     "virtualNodeKeyspaceHint": "John dzieli zadanie na tę liczbę węzłów wirtualnych w celu dystrybucji; liczba kandydatów to Efektywna przestrzeń kluczy poniżej",
     "candidates": "Kandydaci",
-    "splittingVirtualNodes": "Węzły wirtualne"
+    "splittingVirtualNodes": "Węzły wirtualne",
+    "clone": "Klonuj"
   },
   "common": {
     "id": "ID",

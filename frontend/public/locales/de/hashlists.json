@@ -246,7 +246,9 @@
       "maxAgentsHelper": "Maximale Anzahl von Agenten (0 = unbegrenzt)",
       "allowHighPriorityOverride": "Hohe Priorität Override erlauben",
       "additionalArgsPlaceholder": "z.B. -w 4 -O --force"
-    }
+    },
+    "cloneTitle": "Auftrag „{{source}}\" für „{{name}}\" klonen",
+    "cloneNotice": "Aus Auftrag „{{source}}\" übernommen. Einstellungen unten prüfen und zum Erstellen des neuen Auftrags absenden."
   },
   "confirmDelete": {
     "title": "Löschen bestätigen",

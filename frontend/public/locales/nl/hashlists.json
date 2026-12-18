@@ -246,7 +246,9 @@
       "maxAgentsHelper": "Maximaal aantal agents (0 = onbeperkt)",
       "allowHighPriorityOverride": "Overschrijving door hogere prioriteit toestaan",
       "additionalArgsPlaceholder": "bijv. -w 4 -O --force"
-    }
+    },
+    "cloneTitle": "Taak \"{{source}}\" klonen voor \"{{name}}\"",
+    "cloneNotice": "Vooringevuld vanuit taak \"{{source}}\". Controleer de instellingen hieronder en verzend om de nieuwe taak aan te maken."
   },
   "confirmDelete": {
     "title": "Verwijdering bevestigen",

@@ -51,6 +51,7 @@ import { WordlistFilter } from '../../types/wordlists';
 import { formatKeyspace } from '../../utils/jobProgress';
 import { useEngines } from '../../hooks/useEngines';
 import { EngineId, EngineOptions, JohnCompute } from '../../types/adminJobs';
+import type { JobCloneSource } from '../../types/jobs';
 
 interface PresetJob {
   id: string;
@@ -148,6 +149,12 @@ interface CreateJobDialogProps {
   hashTypeId: number;
   hasMixedWorkFactors?: boolean;
   totalHashes?: number;
+  /**
+   * When set (GH #156), the Custom tab is prefilled from this source job's
+   * attack config and the dialog lands on that tab. The user reviews/edits and
+   * submits through the normal path — nothing is created automatically.
+   */
+  cloneSource?: JobCloneSource | null;
 }
 
 export default function CreateJobDialog({
@@ -157,7 +164,8 @@ export default function CreateJobDialog({
   hashlistName,
   hashTypeId,
   hasMixedWorkFactors = false,
-  totalHashes = 0
+  totalHashes = 0,
+  cloneSource = null
 }: CreateJobDialogProps) {
   const navigate = useNavigate();
   const { t } = useTranslation('hashlists');
@@ -329,6 +337,60 @@ export default function CreateJobDialog({
         chunk_duration: systemDefaultChunkDuration,
         max_agents: defaultMaxAgents,
       }));
+
+      // Clone prefill (GH #156): overlay the source job's attack config onto
+      // the fetched defaults, then land the user on the Custom tab to review
+      // it. The wordlist/rule IDs arrive in the exact form this dialog
+      // submits ("client:<uuid>", "potfile:<id>", global numeric IDs), so they
+      // are used as-is. Filter/loopback are not persisted on job_executions
+      // and stay at their defaults.
+      if (cloneSource) {
+        const cj = cloneSource.custom_job;
+        setCustomJob(prev => ({
+          ...prev,
+          name: cj.name || '',
+          attack_mode: cj.attack_mode,
+          wordlist_ids: [...(cj.wordlist_ids || [])],
+          rule_ids: [...(cj.rule_ids || [])],
+          mask: cj.mask || '',
+          priority: cj.priority ?? prev.priority,
+          max_agents: cj.max_agents ?? prev.max_agents,
+          binary_version: cj.binary_version || 'default',
+          allow_high_priority_override: !!cj.allow_high_priority_override,
+          chunk_duration: cj.chunk_size_seconds || prev.chunk_duration,
+          increment_mode: cj.increment_mode || 'off',
+          increment_min: cj.increment_min,
+          increment_max: cj.increment_max,
+          custom_charsets: cj.custom_charsets ?? null,
+          custom_charset_file_ids: cj.custom_charset_file_ids ?? null,
+          hex_charset: !!cj.hex_charset,
+          additional_args: cj.additional_args ?? '',
+          cloud_burst_enabled: !!cj.cloud_burst_enabled,
+          cloud_allow_community_hosts: !!cj.cloud_allow_community_hosts,
+          cloud_max_instances: cj.cloud_max_instances ?? undefined
+        }));
+        // Combination (-a 1) keeps its two picks in separate selects.
+        if (cj.attack_mode === 1) {
+          const ids = cj.wordlist_ids || [];
+          setCombWordlist1(ids[0] || '');
+          setCombWordlist2(ids[1] || '');
+        }
+        // Association (-a 9) keeps its pick in a dedicated select.
+        if (cj.attack_mode === 9 && cj.association_wordlist_id) {
+          setSelectedAssociationWordlist(cj.association_wordlist_id);
+        }
+        // Engine selection lives outside customJob (see its declaration). Only
+        // restore John when the gate is on — with the gate off, a John engine
+        // value would render no selector yet silently hashcat-ify the job.
+        if (johnEnabled && cj.engine === 'john') {
+          setEngine('john');
+          const compute = cj.engine_options?.john_compute;
+          if (compute === 'auto' || compute === 'cpu' || compute === 'opencl') {
+            setJohnCompute(compute);
+          }
+        }
+        setTabValue(2);
+      }
     } catch (err: any) {
       console.error('Failed to fetch available jobs:', err);
       setError(t('createJob.errors.loadFailed') as string);
@@ -584,10 +646,17 @@ export default function CreateJobDialog({
   return (
     <Dialog open={open} onClose={handleClose} maxWidth="md" fullWidth>
       <DialogTitle>
-        {t('createJob.title', { name: hashlistName })}
+        {cloneSource
+          ? (t('createJob.cloneTitle', { source: cloneSource.job_name, name: hashlistName }) as string)
+          : (t('createJob.title', { name: hashlistName }) as string)}
       </DialogTitle>
 
       <DialogContent>
+        {cloneSource && !success && (
+          <Alert severity="info" sx={{ mb: 2 }}>
+            {t('createJob.cloneNotice', { source: cloneSource.job_name }) as string}
+          </Alert>
+        )}
         {error && (
           <Alert severity="error" sx={{ mb: 2 }} onClose={() => setError(null)}>
             {error}

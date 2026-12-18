@@ -268,7 +268,9 @@
       "maxAgentsHelper": "Maximální počet agentů (0 = neomezeno)",
       "allowHighPriorityOverride": "Povolit přepsání vysokou prioritou",
       "additionalArgsPlaceholder": "např. -w 4 -O --force"
-    }
+    },
+    "cloneTitle": "Klonovat úlohu „{{source}}\" pro „{{name}}\"",
+    "cloneNotice": "Předvyplněno z úlohy „{{source}}\". Zkontrolujte nastavení níže a odešlete pro vytvoření nové úlohy."
   },
   "confirmDelete": {
     "title": "Potvrzení smazání",

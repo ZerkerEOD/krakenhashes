@@ -256,7 +256,9 @@
       "allowHighPriorityOverride": "Allow High Priority Override",
       "additionalArgsPlaceholder": "e.g., -w 4 -O --force",
       "maxAgentsHelperLimited": "Maximum number of agents (0 = max allowed; admin limit: {{limit}})"
-    }
+    },
+    "cloneTitle": "Clone Job \"{{source}}\" for \"{{name}}\"",
+    "cloneNotice": "Prefilled from job \"{{source}}\". Review the settings below, then submit to create the new job."
   },
   "confirmDelete": {
     "title": "Confirm Deletion",

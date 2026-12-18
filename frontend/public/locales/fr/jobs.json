@@ -60,7 +60,8 @@
     "retry": "Relancer le job",
     "delete": "Supprimer le job",
     "save": "Enregistrer",
-    "cancel": "Annuler"
+    "cancel": "Annuler",
+    "clone": "Cloner le job"
   },
   "validation": {
     "priorityRange": "La priorité doit être comprise entre 0 et {{max}}",
@@ -239,7 +240,8 @@
     "virtualNodeKeyspace": "Nœuds virtuels",
     "virtualNodeKeyspaceHint": "John découpe le job en ce nombre de nœuds virtuels pour la distribution ; le nombre de candidats est l'espace de clés effectif ci-dessous",
     "candidates": "Candidats",
-    "splittingVirtualNodes": "Nœuds virtuels"
+    "splittingVirtualNodes": "Nœuds virtuels",
+    "clone": "Cloner"
   },
   "common": {
     "id": "ID",

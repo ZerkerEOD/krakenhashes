@@ -257,7 +257,9 @@
       "maxAgentsHelper": "Número máximo de agentes (0 = ilimitado)",
       "allowHighPriorityOverride": "Permitir anulación de alta prioridad",
       "additionalArgsPlaceholder": "p. ej., -w 4 -O --force"
-    }
+    },
+    "cloneTitle": "Clonar el trabajo \"{{source}}\" para \"{{name}}\"",
+    "cloneNotice": "Rellenado a partir del trabajo \"{{source}}\". Revise la configuración de abajo y envíela para crear el nuevo trabajo."
   },
   "confirmDelete": {
     "title": "Confirmar eliminación",

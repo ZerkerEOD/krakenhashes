@@ -268,7 +268,9 @@
       "maxAgentsHelper": "Maksymalna liczba agentów (0 = nieograniczona)",
       "allowHighPriorityOverride": "Zezwól na przejęcie agentów przez zadania o wyższym priorytecie",
       "additionalArgsPlaceholder": "np. -w 4 -O --force"
-    }
+    },
+    "cloneTitle": "Klonuj zadanie „{{source}}\" dla „{{name}}\"",
+    "cloneNotice": "Wypełniono na podstawie zadania „{{source}}\". Sprawdź ustawienia poniżej i wyślij, aby utworzyć nowe zadanie."
   },
   "confirmDelete": {
     "title": "Potwierdź usunięcie",

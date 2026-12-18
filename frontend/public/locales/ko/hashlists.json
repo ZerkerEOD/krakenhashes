@@ -235,7 +235,9 @@
       "maxAgentsHelper": "최대 에이전트 수 (0 = 무제한)",
       "allowHighPriorityOverride": "높은 우선순위 재정의 허용",
       "additionalArgsPlaceholder": "예: -w 4 -O --force"
-    }
+    },
+    "cloneTitle": "\"{{name}}\"에 대한 작업 \"{{source}}\" 복제",
+    "cloneNotice": "작업 \"{{source}}\"에서 미리 채워졌습니다. 설정을 검토한 후 제출하여 새 작업을 만드세요."
   },
   "confirmDelete": {
     "title": "삭제 확인",

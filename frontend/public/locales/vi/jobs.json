@@ -60,7 +60,8 @@
     "retry": "Thử lại công việc",
     "delete": "Xóa công việc",
     "save": "Lưu",
-    "cancel": "Hủy"
+    "cancel": "Hủy",
+    "clone": "Nhân bản công việc"
   },
   "validation": {
     "priorityRange": "Ưu tiên phải nằm trong khoảng từ 0 đến {{max}}",
@@ -237,7 +238,8 @@
     "virtualNodeKeyspace": "Node ảo",
     "virtualNodeKeyspaceHint": "John chia công việc thành số node ảo này để phân phối; số ứng viên là Effective Keyspace bên dưới",
     "candidates": "Ứng viên",
-    "splittingVirtualNodes": "Node ảo"
+    "splittingVirtualNodes": "Node ảo",
+    "clone": "Nhân bản"
   },
   "common": {
     "id": "ID",

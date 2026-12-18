@@ -235,7 +235,9 @@
       "maxAgentsHelper": "Số lượng agent tối đa (0 = không giới hạn)",
       "allowHighPriorityOverride": "Cho phép Ghi đè Ưu tiên Cao",
       "additionalArgsPlaceholder": "ví dụ: -w 4 -O --force"
-    }
+    },
+    "cloneTitle": "Nhân bản công việc \"{{source}}\" cho \"{{name}}\"",
+    "cloneNotice": "Được điền sẵn từ công việc \"{{source}}\". Xem lại cài đặt bên dưới rồi gửi để tạo công việc mới."
   },
   "confirmDelete": {
     "title": "Xác nhận xóa",

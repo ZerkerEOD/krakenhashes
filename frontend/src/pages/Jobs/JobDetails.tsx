@@ -28,10 +28,11 @@ import {
   Cancel as CancelIcon,
   Refresh as RefreshIcon,
   CheckCircle as CheckCircleIcon,
+  ContentCopy as ContentCopyIcon,
   InfoOutlined as InfoOutlinedIcon
 } from '@mui/icons-material';
-import { getJobDetails, getJobLayers, api } from '../../services/api';
-import { JobDetailsResponse, JobTask, JobIncrementLayerWithStats, EntityRef, UserRef } from '../../types/jobs';
+import { getJobDetails, getJobLayers, getJobCloneSource, api } from '../../services/api';
+import { JobDetailsResponse, JobTask, JobIncrementLayerWithStats, EntityRef, UserRef, JobCloneSource } from '../../types/jobs';
 import { DataTable, EntityLink, PageHeader, SimpleTable, StatusChip, useToast, useConfirm } from '../../components/ui';
 import { useLiveQuery } from '../../hooks/useLiveQuery';
 import { qk } from '../../services/queryKeys';
@@ -41,6 +42,7 @@ import CloudProjectionDialog from '../../components/jobs/CloudProjectionDialog';
 import { getMaxPriorityForUsers } from '../../services/systemSettings';
 import { getJobDefaultsForUsers } from '../../services/jobSettings';
 import { provisionInstanceForJob } from '../../services/cloud';
+import CreateJobDialog from '../../components/hashlist/CreateJobDialog';
 
 /** Task as returned on the job detail payload (agent_name joined server-side). */
 type TaskRow = JobTask & { agent_name?: string };
@@ -116,6 +118,30 @@ const JobDetails: React.FC = () => {
   // Force complete dialog state
   const [forceCompleteDialogOpen, setForceCompleteDialogOpen] = useState(false);
   const [forceCompleting, setForceCompleting] = useState(false);
+
+  // Clone state (GH #156): fetch the source job's attack config, then open the
+  // create dialog prefilled on the Custom tab. The user confirms there —
+  // nothing is created here.
+  const [cloneSource, setCloneSource] = useState<JobCloneSource | null>(null);
+  const [cloneDialogOpen, setCloneDialogOpen] = useState(false);
+  const [cloning, setCloning] = useState(false);
+  const handleCloneJob = async () => {
+    if (!id) return;
+    setCloning(true);
+    try {
+      const source = await getJobCloneSource(id);
+      setCloneSource(source);
+      setCloneDialogOpen(true);
+    } catch (err: any) {
+      toast.error(err?.response?.data?.error || (t('details.cloneFailed') as string));
+    } finally {
+      setCloning(false);
+    }
+  };
+  const closeCloneDialog = () => {
+    setCloneDialogOpen(false);
+    setCloneSource(null);
+  };
 
   const isEditing = editingPriority || editingMaxAgents || editingChunkSize;
 
@@ -1303,6 +1329,15 @@ const JobDetails: React.FC = () => {
         }
         actions={
           <Box sx={{ display: 'flex', gap: 1 }}>
+            <Button
+              variant="outlined"
+              startIcon={<ContentCopyIcon />}
+              onClick={() => void handleCloneJob()}
+              disabled={cloning}
+              size="small"
+            >
+              {t('details.clone')}
+            </Button>
             {(jobData.status === 'running' || jobData.status === 'pending') && (
               <Button
                 variant="contained"
@@ -1320,6 +1355,20 @@ const JobDetails: React.FC = () => {
           </Box>
         }
       />
+
+      {/* Clone dialog (GH #156): create dialog prefilled from this job's config. */}
+      {cloneDialogOpen && cloneSource && (
+        <CreateJobDialog
+          open={cloneDialogOpen}
+          onClose={closeCloneDialog}
+          hashlistId={cloneSource.hashlist.id}
+          hashlistName={cloneSource.hashlist.name}
+          hashTypeId={cloneSource.hashlist.hash_type_id}
+          hasMixedWorkFactors={cloneSource.hashlist.has_mixed_work_factors}
+          totalHashes={cloneSource.hashlist.total_hashes}
+          cloneSource={cloneSource}
+        />
+      )}
 
       {/* Error Alert */}
       {displayedError && (

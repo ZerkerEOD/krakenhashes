@@ -257,7 +257,9 @@
       "maxAgentsHelper": "Número máximo de agentes (0 = ilimitado)",
       "allowHighPriorityOverride": "Permitir Override de Alta Prioridade",
       "additionalArgsPlaceholder": "ex: -w 4 -O --force"
-    }
+    },
+    "cloneTitle": "Clonar o job \"{{source}}\" para \"{{name}}\"",
+    "cloneNotice": "Pré-preenchido a partir do job \"{{source}}\". Revise as configurações abaixo e envie para criar o novo job."
   },
   "confirmDelete": {
     "title": "Confirmar Exclusão",

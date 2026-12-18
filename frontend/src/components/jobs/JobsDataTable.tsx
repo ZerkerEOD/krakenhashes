@@ -4,6 +4,7 @@ import DeleteIcon from '@mui/icons-material/Delete';
 import RefreshIcon from '@mui/icons-material/Refresh';
 import ArchiveIcon from '@mui/icons-material/Archive';
 import UnarchiveIcon from '@mui/icons-material/Unarchive';
+import ContentCopyIcon from '@mui/icons-material/ContentCopy';
 import SpeedIcon from '@mui/icons-material/Speed';
 import PeopleIcon from '@mui/icons-material/People';
 import { useQuery } from '@tanstack/react-query';
@@ -52,6 +53,12 @@ export interface JobsDataTableProps {
   flat?: boolean;
   emptyState?: React.ComponentProps<typeof DataTable>['emptyState'];
   tableKey?: string;
+  /**
+   * When set, rows get a "Clone" action that opens the create dialog prefilled
+   * from the job's config (GH #156). Omit on surfaces (e.g. the dashboard
+   * widget) where the dialog has no home.
+   */
+  onCloneJob?: (job: JobSummary) => void;
 }
 
 /**
@@ -75,6 +82,7 @@ const JobsDataTable: React.FC<JobsDataTableProps> = ({
   flat,
   emptyState,
   tableKey,
+  onCloneJob,
 }) => {
   const { t } = useTranslation('jobs');
   const { t: tDash } = useTranslation('dashboard');
@@ -394,6 +402,14 @@ const JobsDataTable: React.FC<JobsDataTableProps> = ({
         ),
       }}
       rowActions={(job) => [
+        {
+          key: 'clone',
+          label: t('tooltips.clone') as string,
+          icon: <ContentCopyIcon fontSize="small" />,
+          hidden: !onCloneJob,
+          placement: 'menu',
+          onClick: (r) => onCloneJob?.(r),
+        },
         {
           key: 'retry',
           label: t('tooltips.retry') as string,
