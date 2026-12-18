@@ -237,7 +237,22 @@
       "additionalArgsPlaceholder": "例如 -w 4 -O --force"
     },
     "cloneTitle": "为“{{name}}”克隆任务“{{source}}”",
-    "cloneNotice": "已从任务“{{source}}”预填。请检查下方设置并提交以创建新任务。"
+    "cloneNotice": "已从任务“{{source}}”预填。请检查下方设置并提交以创建新任务。",
+    "cloneTabs": {
+      "newJob": "新建任务",
+      "preset": "预设"
+    },
+    "preset": {
+      "nameLabel": "预设名称",
+      "nameHelper": "保存为可复用的预设，可用于任何哈希列表",
+      "nameRequired": "预设名称为必填项",
+      "associationBlocked": "关联攻击无法保存为预设：关联词表与特定哈希列表一一对应。",
+      "clientRefsDropped": "客户端专属词表和 potfile 无法保存到预设中，保存时将被移除。",
+      "submit": "保存预设",
+      "loadingSaving": "正在保存预设...",
+      "successSaved": "预设保存成功",
+      "droppedLead": "以下任务资源无法保存到预设中："
+    }
   },
   "confirmDelete": {
     "title": "确认删除",

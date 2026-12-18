@@ -270,7 +270,22 @@
       "additionalArgsPlaceholder": "np. -w 4 -O --force"
     },
     "cloneTitle": "Klonuj zadanie „{{source}}\" dla „{{name}}\"",
-    "cloneNotice": "Wypełniono na podstawie zadania „{{source}}\". Sprawdź ustawienia poniżej i wyślij, aby utworzyć nowe zadanie."
+    "cloneNotice": "Wypełniono na podstawie zadania „{{source}}\". Sprawdź ustawienia poniżej i wyślij, aby utworzyć nowe zadanie.",
+    "cloneTabs": {
+      "newJob": "Nowe zadanie",
+      "preset": "Szablon"
+    },
+    "preset": {
+      "nameLabel": "Nazwa szablonu",
+      "nameHelper": "Zapisany jako wielokrotnego użytku szablon, dostępny dla każdej listy hashów",
+      "nameRequired": "Nazwa szablonu jest wymagana",
+      "associationBlocked": "Ataki asocjacyjne nie mogą być zapisywane jako szablon: lista słów asocjacji jest powiązana z konkretną listą hashów.",
+      "clientRefsDropped": "Listy słów i pliki pot klienta nie mogą być zapisane w szablonie i zostaną pominięte przy zapisie.",
+      "submit": "Zapisz szablon",
+      "loadingSaving": "Zapisywanie szablonu...",
+      "successSaved": "Szablon został pomyślnie zapisany",
+      "droppedLead": "Następujących zasobów zadania nie można zapisać w szablonie:"
+    }
   },
   "confirmDelete": {
     "title": "Potwierdź usunięcie",

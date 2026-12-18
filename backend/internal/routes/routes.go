@@ -218,7 +218,10 @@ func SetupRoutes(r *mux.Router, sqlDB *sql.DB, tlsProvider tls.Provider, agentSe
 
 	// Initialize Handler for new admin job routes
 	adminCharsetRepo := repository.NewCustomCharsetRepository(sqlDB)
-	adminJobsHandler := NewAdminJobsHandler(presetJobService, workflowService, adminCharsetRepo)
+	// Wordlist store for the from-clone preset path (GH #169): resolves global
+	// wordlist rows to prune ephemeral/filtered refs a preset cannot carry.
+	adminWordlistStore := wordlist.NewStore(sqlDB)
+	adminJobsHandler := NewAdminJobsHandler(presetJobService, workflowService, adminCharsetRepo, adminWordlistStore)
 	debug.Info("Initialized AdminJobsHandler")
 
 	// Initialize binary service for agent downloads

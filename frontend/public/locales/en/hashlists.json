@@ -258,7 +258,22 @@
       "maxAgentsHelperLimited": "Maximum number of agents (0 = max allowed; admin limit: {{limit}})"
     },
     "cloneTitle": "Clone Job \"{{source}}\" for \"{{name}}\"",
-    "cloneNotice": "Prefilled from job \"{{source}}\". Review the settings below, then submit to create the new job."
+    "cloneNotice": "Prefilled from job \"{{source}}\". Review the settings below, then submit to create the new job.",
+    "cloneTabs": {
+      "newJob": "New Job",
+      "preset": "Preset"
+    },
+    "preset": {
+      "nameLabel": "Preset Name",
+      "nameHelper": "Saved as a reusable preset, usable on any hashlist",
+      "nameRequired": "Preset name is required",
+      "associationBlocked": "Association attacks cannot be saved as a preset: the association wordlist is specific to a single hashlist.",
+      "clientRefsDropped": "Client-specific wordlists and potfiles cannot be saved in a preset and will be dropped when saving.",
+      "submit": "Save Preset",
+      "loadingSaving": "Saving preset...",
+      "successSaved": "Preset saved successfully",
+      "droppedLead": "These job resources could not be saved in the preset:"
+    }
   },
   "confirmDelete": {
     "title": "Confirm Deletion",

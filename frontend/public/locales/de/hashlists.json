@@ -248,7 +248,22 @@
       "additionalArgsPlaceholder": "z.B. -w 4 -O --force"
     },
     "cloneTitle": "Auftrag „{{source}}\" für „{{name}}\" klonen",
-    "cloneNotice": "Aus Auftrag „{{source}}\" übernommen. Einstellungen unten prüfen und zum Erstellen des neuen Auftrags absenden."
+    "cloneNotice": "Aus Auftrag „{{source}}\" übernommen. Einstellungen unten prüfen und zum Erstellen des neuen Auftrags absenden.",
+    "cloneTabs": {
+      "newJob": "Neuer Auftrag",
+      "preset": "Vorlage"
+    },
+    "preset": {
+      "nameLabel": "Name der Vorlage",
+      "nameHelper": "Als wiederverwendbare Vorlage gespeichert, auf jeder Hashlist nutzbar",
+      "nameRequired": "Name der Vorlage ist erforderlich",
+      "associationBlocked": "Assoziationsangriffe können nicht als Vorlage gespeichert werden: Die Assoziations-Wortliste ist an eine bestimmte Hashlist gebunden.",
+      "clientRefsDropped": "Kundenspezifische Wortlisten und Potfiles können nicht in einer Vorlage gespeichert werden und werden beim Speichern verworfen.",
+      "submit": "Vorlage speichern",
+      "loadingSaving": "Vorlage wird gespeichert...",
+      "successSaved": "Vorlage erfolgreich gespeichert",
+      "droppedLead": "Diese Auftragsressourcen konnten nicht in der Vorlage gespeichert werden:"
+    }
   },
   "confirmDelete": {
     "title": "Löschen bestätigen",

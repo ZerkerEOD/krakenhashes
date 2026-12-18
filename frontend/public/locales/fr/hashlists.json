@@ -259,7 +259,22 @@
       "additionalArgsPlaceholder": "ex. : -w 4 -O --force"
     },
     "cloneTitle": "Cloner le job « {{source}} » pour « {{name}} »",
-    "cloneNotice": "Prérempli à partir du job « {{source}} ». Vérifiez les paramètres ci-dessous, puis validez pour créer le nouveau job."
+    "cloneNotice": "Prérempli à partir du job « {{source}} ». Vérifiez les paramètres ci-dessous, puis validez pour créer le nouveau job.",
+    "cloneTabs": {
+      "newJob": "Nouveau job",
+      "preset": "Prédéfini"
+    },
+    "preset": {
+      "nameLabel": "Nom du prédéfini",
+      "nameHelper": "Enregistré comme prédéfini réutilisable, utilisable sur toute hashlist",
+      "nameRequired": "Le nom du prédéfini est requis",
+      "associationBlocked": "Les attaques d'association ne peuvent pas être enregistrées comme prédéfini : la liste de mots d'association est propre à une seule hashlist.",
+      "clientRefsDropped": "Les listes de mots et potfiles spécifiques au client ne peuvent pas être enregistrés dans un prédéfini et seront abandonnés lors de la sauvegarde.",
+      "submit": "Enregistrer le prédéfini",
+      "loadingSaving": "Enregistrement du prédéfini...",
+      "successSaved": "Prédéfini enregistré avec succès",
+      "droppedLead": "Ces ressources du job n'ont pas pu être enregistrées dans le prédéfini :"
+    }
   },
   "confirmDelete": {
     "title": "Confirmer la suppression",

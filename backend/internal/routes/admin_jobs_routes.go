@@ -18,6 +18,9 @@ func SetupAdminJobRoutes(adminRouter *mux.Router, jobHandler *AdminJobsHandler) 
 	presetRouter.HandleFunc("", jobHandler.CreatePresetJob).Methods("POST", "OPTIONS")
 	presetRouter.HandleFunc("", jobHandler.ListPresetJobs).Methods("GET", "HEAD", "OPTIONS")
 	presetRouter.HandleFunc("/form-data", jobHandler.GetPresetJobFormData).Methods("GET", "HEAD", "OPTIONS")
+	// from-clone (GH #169): save a cloned job's attack config as a preset.
+	// Before the generic {preset_job_id} pattern.
+	presetRouter.HandleFunc("/from-clone", jobHandler.CreatePresetJobFromClone).Methods("POST", "OPTIONS")
 	presetRouter.HandleFunc("/{preset_job_id:[0-9a-fA-F-]+}", jobHandler.GetPresetJob).Methods("GET", "HEAD", "OPTIONS")
 	presetRouter.HandleFunc("/{preset_job_id:[0-9a-fA-F-]+}", jobHandler.UpdatePresetJob).Methods("PUT", "OPTIONS")
 	presetRouter.HandleFunc("/{preset_job_id:[0-9a-fA-F-]+}", jobHandler.DeletePresetJob).Methods("DELETE", "OPTIONS")

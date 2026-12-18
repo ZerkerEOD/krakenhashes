@@ -248,7 +248,22 @@
       "additionalArgsPlaceholder": "bijv. -w 4 -O --force"
     },
     "cloneTitle": "Taak \"{{source}}\" klonen voor \"{{name}}\"",
-    "cloneNotice": "Vooringevuld vanuit taak \"{{source}}\". Controleer de instellingen hieronder en verzend om de nieuwe taak aan te maken."
+    "cloneNotice": "Vooringevuld vanuit taak \"{{source}}\". Controleer de instellingen hieronder en verzend om de nieuwe taak aan te maken.",
+    "cloneTabs": {
+      "newJob": "Nieuwe taak",
+      "preset": "Vooringesteld"
+    },
+    "preset": {
+      "nameLabel": "Naam vooringestelde taak",
+      "nameHelper": "Opgeslagen als herbruikbare vooringestelde taak, bruikbaar op elke hashlist",
+      "nameRequired": "Naam van de vooringestelde taak is verplicht",
+      "associationBlocked": "Associatieaanvallen kunnen niet als vooringestelde taak worden opgeslagen: de associatiewoordlijst is gebonden aan één specifieke hashlist.",
+      "clientRefsDropped": "Klantspecifieke woordlijsten en potfiles kunnen niet in een vooringestelde taak worden opgeslagen en worden bij het opslaan verwijderd.",
+      "submit": "Vooringestelde taak opslaan",
+      "loadingSaving": "Vooringestelde taak opslaan...",
+      "successSaved": "Vooringestelde taak succesvol opgeslagen",
+      "droppedLead": "Deze taakbronnen konden niet in de vooringestelde taak worden opgeslagen:"
+    }
   },
   "confirmDelete": {
     "title": "Verwijdering bevestigen",

@@ -259,7 +259,22 @@
       "additionalArgsPlaceholder": "es., -w 4 -O --force"
     },
     "cloneTitle": "Clona il Job \"{{source}}\" per \"{{name}}\"",
-    "cloneNotice": "Precompilato dal Job \"{{source}}\". Rivedi le impostazioni qui sotto e invia per creare il nuovo Job."
+    "cloneNotice": "Precompilato dal Job \"{{source}}\". Rivedi le impostazioni qui sotto e invia per creare il nuovo Job.",
+    "cloneTabs": {
+      "newJob": "Nuovo Job",
+      "preset": "Predefinito"
+    },
+    "preset": {
+      "nameLabel": "Nome del predefinito",
+      "nameHelper": "Salvato come predefinito riutilizzabile, utilizzabile su qualsiasi hashlist",
+      "nameRequired": "Il nome del predefinito è obbligatorio",
+      "associationBlocked": "Gli attacchi di associazione non possono essere salvati come predefiniti: la wordlist di associazione è legata a una singola hashlist.",
+      "clientRefsDropped": "Le wordlist e i potfile specifici del cliente non possono essere salvati in un predefinito e verranno scartati al salvataggio.",
+      "submit": "Salva predefinito",
+      "loadingSaving": "Salvataggio del predefinito...",
+      "successSaved": "Predefinito salvato correttamente",
+      "droppedLead": "Queste risorse del job non possono essere salvate nel predefinito:"
+    }
   },
   "confirmDelete": {
     "title": "Conferma eliminazione",

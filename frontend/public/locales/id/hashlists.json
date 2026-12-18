@@ -237,7 +237,22 @@
       "additionalArgsPlaceholder": "mis., -w 4 -O --force"
     },
     "cloneTitle": "Kloning job \"{{source}}\" untuk \"{{name}}\"",
-    "cloneNotice": "Diisi otomatis dari job \"{{source}}\". Tinjau pengaturan di bawah, lalu kirim untuk membuat job baru."
+    "cloneNotice": "Diisi otomatis dari job \"{{source}}\". Tinjau pengaturan di bawah, lalu kirim untuk membuat job baru.",
+    "cloneTabs": {
+      "newJob": "Job Baru",
+      "preset": "Preset"
+    },
+    "preset": {
+      "nameLabel": "Nama Preset",
+      "nameHelper": "Disimpan sebagai preset yang dapat digunakan kembali, dapat dipakai di hashlist mana pun",
+      "nameRequired": "Nama preset wajib diisi",
+      "associationBlocked": "Serangkaian asosiasi tidak dapat disimpan sebagai preset: wordlist asosiasi terikat pada satu hashlist tertentu.",
+      "clientRefsDropped": "Wordlist dan potfile khusus klien tidak dapat disimpan dalam preset dan akan dibuang saat menyimpan.",
+      "submit": "Simpan Preset",
+      "loadingSaving": "Menyimpan preset...",
+      "successSaved": "Preset berhasil disimpan",
+      "droppedLead": "Resource job ini tidak dapat disimpan dalam preset:"
+    }
   },
   "confirmDelete": {
     "title": "Konfirmasi Penghapusan",
