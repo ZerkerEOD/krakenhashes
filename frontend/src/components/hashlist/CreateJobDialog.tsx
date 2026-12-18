@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import {
   Dialog,
   DialogTitle,
@@ -303,6 +303,31 @@ export default function CreateJobDialog({
     }
   }, [open, hashlistId]);
 
+  // Clone prefill for the John engine (GH #156). Engine selection lives
+  // outside customJob, and johnEnabled comes from the engines query, which has
+  // NOT resolved yet on a cold first open of the dialog (it reads
+  // fail-closed). Restoring inside the data-load effect therefore skipped on
+  // first open and never re-applied, silently cloning a John job as hashcat.
+  // This effect re-runs when the gate resolves (false -> true) and applies the
+  // restore exactly once per dialog open, so a deliberate later engine change
+  // by the user is never overridden. With the gate off it never fires: the
+  // fail-closed intent stands and the clone stays on the default engine.
+  const johnCloneAppliedRef = useRef(false);
+  useEffect(() => {
+    if (!open) {
+      johnCloneAppliedRef.current = false;
+      return;
+    }
+    if (!cloneSource || cloneSource.custom_job.engine !== 'john') return;
+    if (!johnEnabled || johnCloneAppliedRef.current) return;
+    johnCloneAppliedRef.current = true;
+    setEngine('john');
+    const compute = cloneSource.custom_job.engine_options?.john_compute;
+    if (compute === 'auto' || compute === 'cpu' || compute === 'opencl') {
+      setJohnCompute(compute);
+    }
+  }, [open, cloneSource, johnEnabled]);
+
   const fetchAvailableJobs = async () => {
     setLoadingJobs(true);
     try {
@@ -379,16 +404,10 @@ export default function CreateJobDialog({
         if (cj.attack_mode === 9 && cj.association_wordlist_id) {
           setSelectedAssociationWordlist(cj.association_wordlist_id);
         }
-        // Engine selection lives outside customJob (see its declaration). Only
-        // restore John when the gate is on — with the gate off, a John engine
-        // value would render no selector yet silently hashcat-ify the job.
-        if (johnEnabled && cj.engine === 'john') {
-          setEngine('john');
-          const compute = cj.engine_options?.john_compute;
-          if (compute === 'auto' || compute === 'cpu' || compute === 'opencl') {
-            setJohnCompute(compute);
-          }
-        }
+        // The John engine restore lives in its own effect below: johnEnabled
+        // comes from the engines query, which has not resolved yet on a cold
+        // first open, so restoring here would silently downgrade a John clone
+        // to hashcat.
         setTabValue(2);
       }
     } catch (err: any) {
