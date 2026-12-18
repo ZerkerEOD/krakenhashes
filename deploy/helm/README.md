@@ -1,0 +1,251 @@
+# KrakenHashes on Kubernetes (Helm)
+
+Two charts deploy KrakenHashes on Kubernetes:
+
+| Chart | What it runs |
+|-------|--------------|
+| [`krakenhashes-server`](./krakenhashes-server) | The combined backend + nginx + frontend (one active pod) and the database wiring (bring-your-own or CloudNativePG). |
+| [`krakenhashes-agent`](./krakenhashes-agent) | GPU cracking agents: a DaemonSet on tagged nodes (stable identity) and/or an autoscalable ephemeral Deployment. |
+
+> **Design note — single active backend.** The KrakenHashes backend is a deliberate
+> singleton: a Postgres advisory lock refuses a second instance, and the scheduler
+> dispatches to an in-memory agent hub. This chart runs **one** backend with fast
+> Kubernetes failover (active/passive). It does **not** attempt active/active backend
+> HA. The database tier **can** be made HA independently (CloudNativePG). Scaling and
+> autoscaling apply to **agents**, not the backend.
+
+---
+
+## Prerequisites
+
+- Kubernetes 1.27+ and Helm 3.12+ (tested with Helm 4).
+- A storage class for the server's data/config PVCs (`ReadWriteOnce` is fine).
+- **GPU nodes** with a device plugin:
+  - NVIDIA: the [NVIDIA device plugin](https://github.com/NVIDIA/k8s-device-plugin) (`nvidia.com/gpu`).
+  - AMD: the [AMD GPU device plugin](https://github.com/ROCm/k8s-device-plugin) (`amd.com/gpu`), or direct `/dev/kfd`+`/dev/dri` mounts.
+- Optional, only if you enable the matching feature:
+  - [CloudNativePG operator](https://cloudnative-pg.io) — for `postgresql.mode=cloudnativepg`.
+  - [KEDA](https://keda.sh) — for ephemeral-agent autoscaling.
+  - [cert-manager](https://cert-manager.io) — for a real browser cert on the UI Ingress.
+
+---
+
+## 1. Install the server
+
+### Option A — bring-your-own Postgres (default, migration-safe)
+
+```bash
+helm install kh ./krakenhashes-server \
+  --namespace krakenhashes --create-namespace \
+  --set postgresql.mode=external \
+  --set postgresql.external.host=my-postgres.db.svc.cluster.local \
+  --set postgresql.external.database=krakenhashes \
+  --set postgresql.external.user=krakenhashes \
+  --set postgresql.external.password='CHANGE_ME' \
+  --set secrets.jwtSecret="$(openssl rand -base64 48)" \
+  --set secrets.encryptionKey="$(openssl rand -base64 32)"
+```
+
+### Option B — CloudNativePG (HA Postgres)
+
+Install the operator first, then:
+
+```bash
+helm install kh ./krakenhashes-server \
+  --namespace krakenhashes --create-namespace \
+  --set postgresql.mode=cloudnativepg \
+  --set postgresql.cloudnativepg.instances=3 \
+  --set secrets.jwtSecret="$(openssl rand -base64 48)" \
+  --set secrets.encryptionKey="$(openssl rand -base64 32)"
+```
+
+The chart creates a `Cluster` (and optional `ScheduledBackup`); the backend reads
+`DB_*` from the operator-managed `<release>-db-app` Secret and the `<release>-db-rw`
+Service automatically.
+
+### After first start (self-signed mode): fix the certificate SANs
+
+In self-signed mode (the default, which **keeps per-agent mTLS**) the server seeds its
+first certificate's SANs from the pod's own hostname/IP. Agents dial the Service name,
+which is not yet in the cert, so the TLS handshake fails until you add it:
+
+1. Open the UI → **Admin → Settings → Server Certificate**.
+2. Add the agent-facing name(s):
+   - in-cluster: `kh-krakenhashes-server-agent.krakenhashes.svc.cluster.local`
+   - off-cluster: the **private/VPN** address agents dial (public IPs are rejected).
+3. Reissue the leaf (the CA is never regenerated, so agents keep trusting it).
+
+### Browser TLS for the UI
+
+Keep the backend in self-signed mode and terminate the **browser** cert at an Ingress
+with cert-manager:
+
+```bash
+helm upgrade kh ./krakenhashes-server --namespace krakenhashes --reuse-values \
+  --set ingress.enabled=true \
+  --set ingress.host=krakenhashes.example.local \
+  --set ingress.className=nginx \
+  --set ingress.tls.certManagerClusterIssuer=letsencrypt-internal
+```
+
+The Ingress terminates browser TLS; the hop to the pod's nginx stays self-signed
+(`backend-protocol: HTTPS`). **Never** route the agent port (31337) through the Ingress —
+mTLS client certs must reach the backend directly (that is why it is a separate Service).
+
+---
+
+## 2. Install agents
+
+Create one **continuous** (reusable) voucher in **Admin → Agents → Vouchers** — this is
+the "persistent key" the whole fleet enrolls with.
+
+### Tagged nodes (stable identity, no row churn)
+
+```bash
+# Label the GPU nodes you want to run agents on:
+kubectl label node gpu-node-1 krakenhashes.io/agent=true
+
+helm install agents ./krakenhashes-agent \
+  --namespace krakenhashes \
+  --set backend.host=kh-krakenhashes-server-agent.krakenhashes.svc.cluster.local \
+  --set enrollment.claimCode='YOUR-CONTINUOUS-VOUCHER' \
+  --set gpu.vendor=nvidia
+```
+
+Each labelled node runs one agent whose identity persists on a node-local `hostPath`, so
+pod restarts/image rolls reuse the same agent (no accumulating agent rows).
+Remove a node from the pool: `kubectl label node gpu-node-1 krakenhashes.io/agent-`.
+
+### Ephemeral / autoscaled pool (burst, scale-to-zero)
+
+```bash
+helm upgrade agents ./krakenhashes-agent --namespace krakenhashes --reuse-values \
+  --set ephemeral.enabled=true \
+  --set ephemeral.autoscaling.enabled=true \
+  --set ephemeral.autoscaling.maxReplicas=20 \
+  --set ephemeral.autoscaling.prometheus.serverAddress=http://prometheus.monitoring.svc:9090
+```
+
+Requires KEDA. Scales on the backend demand signal (see **Autoscaling** below). Ephemeral
+pods each register a fresh agent row — run the backend stale-agent reaper to clean them up.
+
+### AMD GPUs
+
+```bash
+--set gpu.vendor=amd --set image.repository=zerkereod/krakenhashes-agent-amd
+# With the AMD device plugin:  --set gpu.resourceName=amd.com/gpu --set gpu.amdMountDevices=false
+# Without it (direct devices): leave gpu.amdMountDevices=true (runs the pod privileged)
+```
+
+### Off-cluster / VPN agents (hybrid)
+
+In-cluster agents reach the backend on the cluster network (no VPN; isolate with
+`networkPolicy.enabled=true`). **Off-cluster** agents must honor the mandatory-VPN design:
+
+```bash
+--set vpn.enabled=true --set vpn.provider=tailscale \
+--set vpn.sidecarImage=tailscale/tailscale:latest \
+--set vpn.authKeySecret=tailscale-authkey
+```
+
+A sidecar joins the VPN and exposes a local SOCKS5 proxy; the agent routes through it.
+Point `backend.host` at the backend's VPN address (and expose the server `-agent` Service
+as a `LoadBalancer` on a private/VPN address).
+
+---
+
+## 3. Migrating from docker-compose (non-disruptive)
+
+Goal: move to Kubernetes **without re-enrolling agents or losing stored secrets**. Preserve
+these four things and existing agents reconnect automatically (the CA is pinned; mTLS certs
+stay valid) and encrypted secrets stay decryptable.
+
+### 3.1 Export from the running compose host
+
+```bash
+# Database
+pg_dump -Fc -h <db> -U krakenhashes krakenhashes > kh.dump
+
+# App secrets + CA/server/client certs from the config dir (/etc/krakenhashes on the host,
+# e.g. ./config). Grab JWT_SECRET + KH_ENCRYPTION_KEY from the .env, and all six cert files.
+ls config/certs   # ca.crt ca.key server.crt server.key client.crt client.key
+
+# Data dir (wordlists, rules, binaries, hashlists, potfile, branding)
+tar czf kh-data.tgz -C ./data .
+```
+
+### 3.2 Create the Kubernetes secrets
+
+```bash
+kubectl create namespace krakenhashes
+
+# App secrets — REUSE the existing values (keeps sessions + decrypts stored secrets)
+kubectl -n krakenhashes create secret generic kh-app \
+  --from-literal=JWT_SECRET="$OLD_JWT_SECRET" \
+  --from-literal=KH_ENCRYPTION_KEY="$OLD_ENCRYPTION_KEY"
+
+# TLS carry-over — all six files so the server ADOPTS the existing CA (no re-enrollment)
+kubectl -n krakenhashes create secret generic kh-tls \
+  --from-file=ca.crt=config/certs/ca.crt \
+  --from-file=ca.key=config/certs/ca.key \
+  --from-file=server.crt=config/certs/server.crt \
+  --from-file=server.key=config/certs/server.key \
+  --from-file=client.crt=config/certs/client.crt \
+  --from-file=client.key=config/certs/client.key
+
+# DB password
+kubectl -n krakenhashes create secret generic kh-db \
+  --from-literal=DB_PASSWORD="$OLD_DB_PASSWORD"
+```
+
+### 3.3 Restore the database
+
+Point `postgresql.mode=external` at your existing/managed Postgres, **or** `pg_restore`
+`kh.dump` into a fresh DB (including a CloudNativePG cluster) before the app starts.
+
+### 3.4 Install, reusing the carried-over material
+
+```bash
+helm install kh ./krakenhashes-server --namespace krakenhashes \
+  --set secrets.existingSecret=kh-app \
+  --set tls.existingSecret=kh-tls \
+  --set postgresql.mode=external \
+  --set postgresql.external.host=<db-host> \
+  --set postgresql.external.existingSecret=kh-db
+```
+
+Then load the data dir into the data PVC (`kubectl cp kh-data.tgz` into the pod and extract,
+or restore onto the PV out-of-band). Existing agents keep connecting; new SANs (the Service
+name) are added via the admin UI as in step 1.
+
+---
+
+## 4. Autoscaling (agents)
+
+KEDA scales the ephemeral agent Deployment on a backend **demand** signal:
+
+- **Prometheus trigger (recommended):** enable the backend metrics endpoint on the server
+  chart (`--set metrics.enabled=true`) and scrape the `krakenhashes_agents_desired` gauge
+  (= `max(0, jobs_starving − idle_onprem)`). KEDA scales the burst pool to it, and to zero
+  when it reaches 0. Companion gauges: `krakenhashes_agents_connected`,
+  `krakenhashes_jobs_starving`, `krakenhashes_agents_idle_onprem`.
+- **PostgreSQL trigger (fallback, no metrics endpoint):** a read-only query that approximates
+  pending work. Lower fidelity and coupled to the schema.
+
+Ephemeral pods each register a fresh agent row; the backend's **stale-agent reaper** deletes
+them once their heartbeat lapses (`KH_EPHEMERAL_REAP_AFTER`, default 15m). Stable DaemonSet
+agents are never reaped.
+
+Pair KEDA (pods) with Cluster Autoscaler / Karpenter (GPU nodes) so unschedulable agent
+pods bring up new GPU nodes and release them when idle.
+
+---
+
+## Validating changes to these charts
+
+```bash
+helm lint ./krakenhashes-server ./krakenhashes-agent
+helm template kh ./krakenhashes-server --set postgresql.external.host=pg \
+  --set postgresql.external.password=x --set secrets.jwtSecret=y | kubeconform -ignore-missing-schemas -strict -summary
+helm template a ./krakenhashes-agent --set backend.host=h --set enrollment.claimCode=c | kubeconform -ignore-missing-schemas -strict -summary
+```

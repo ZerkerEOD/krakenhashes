@@ -1,0 +1,43 @@
+KrakenHashes agents "{{ .Release.Name }}" are deploying (namespace: {{ .Release.Namespace }}).
+
+Backend: {{ .Values.backend.host }}:{{ .Values.backend.port }} (WSS) / :{{ .Values.backend.httpPort }} (bootstrap)
+
+{{- if not .Values.backend.host }}
+
+!! backend.host is not set. Set it to the krakenhashes-server "-agent" Service, e.g.
+   krakenhashes-server-agent.krakenhashes.svc.cluster.local
+{{- end }}
+
+Pools enabled:
+{{- if .Values.daemonset.enabled }}
+  - STABLE (DaemonSet): one agent per node labelled {{ range $k, $v := .Values.daemonset.nodeSelector }}{{ $k }}={{ $v }} {{ end }}
+      Add a node:    kubectl label node <node> {{ range $k, $v := .Values.daemonset.nodeSelector }}{{ $k }}={{ $v }}{{ end }}
+      Remove a node: kubectl label node <node> {{ range $k, $v := .Values.daemonset.nodeSelector }}{{ $k }}-{{ end }}
+      Identity persists on the node ({{ .Values.daemonset.hostPath.configDir }}/{{ .Release.Name }}), so restarts reuse the agent (no row churn).
+{{- end }}
+{{- if .Values.ephemeral.enabled }}
+  - EPHEMERAL (Deployment): disposable agents (KH_EPHEMERAL=true)
+  {{- if .Values.ephemeral.autoscaling.enabled }}
+      Autoscaled by KEDA ({{ .Values.ephemeral.autoscaling.trigger }}): {{ .Values.ephemeral.autoscaling.minReplicas }}..{{ .Values.ephemeral.autoscaling.maxReplicas }} replicas.
+      Requires KEDA installed. Each pod registers a NEW agent row - run the backend stale-agent reaper.
+  {{- else }}
+      Fixed at {{ .Values.ephemeral.replicas }} replicas (scale with: kubectl scale deploy/{{ include "krakenhashes-agent.fullname" . }}-ephemeral --replicas=N).
+  {{- end }}
+{{- end }}
+
+Enrollment: {{ if .Values.enrollment.existingSecret }}existing Secret {{ .Values.enrollment.existingSecret }}{{ else }}chart-managed Secret (from enrollment.claimCode){{ end }}
+  Use a CONTINUOUS (reusable) voucher so many agents / restarts can enroll with one code.
+
+{{- if .Values.vpn.enabled }}
+
+VPN: enabled ({{ .Values.vpn.provider }}) - agents route out through {{ .Values.vpn.socksProxy }}.
+{{- else }}
+
+VPN: disabled (in-cluster agents reach the backend on the cluster network; rely on
+  NetworkPolicy + mTLS). Enable vpn.* for OFF-CLUSTER / burst agents.
+{{- end }}
+
+Watch agents register in the UI (Agents page), or:
+  kubectl -n {{ .Release.Namespace }} get pods -l app.kubernetes.io/instance={{ .Release.Name }}
+
+Full guide: docs/agent-guide/kubernetes-deployment.md

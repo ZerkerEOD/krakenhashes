@@ -117,6 +117,8 @@ nav:
       - getting-started/deployment/index.md
       - Docker: getting-started/deployment/docker.md
       - Docker Compose: getting-started/deployment/docker-compose.md
+      - Kubernetes (Helm): getting-started/deployment/kubernetes.md
+      - Migrating to Helm: getting-started/deployment/helm-migration.md
       - Production Best Practices: getting-started/deployment/production.md
       - Update Procedures: getting-started/deployment/updates.md
   - User Guide:
@@ -188,6 +190,7 @@ nav:
     - Installation: agent-guide/installation.md
     - Auto-Update: agent-guide/auto-update.md
     - Docker Deployment: agent-guide/docker-deployment.md
+    - Kubernetes Deployment: agent-guide/kubernetes-deployment.md
     - Cloud Deployment: agent-guide/cloud-deployment.md
     - Configuration: agent-guide/configuration.md
     - Systemd Setup: agent-guide/systemd-setup.md

@@ -12,9 +12,9 @@ const (
 			name, status, last_heartbeat, version, hardware,
 			os_info, created_by_id, created_at, updated_at, api_key,
 			api_key_created_at, api_key_last_used, last_error, metadata, owner_id,
-			cloud_instance_id, storage_tier, network_share_mount_path
+			cloud_instance_id, storage_tier, network_share_mount_path, ephemeral
 		) VALUES (
-			$1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18
+			$1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19
 		) RETURNING id`
 
 	GetAgentByID = `

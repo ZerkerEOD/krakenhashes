@@ -1,0 +1,42 @@
+{{- if .Values.networkPolicy.enabled }}
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "krakenhashes-agent.fullname" . }}-egress
+  labels:
+    {{- include "krakenhashes-agent.labels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "krakenhashes-agent.selectorLabels" . | nindent 6 }}
+  policyTypes:
+    - Egress
+  egress:
+    # DNS
+    - to: []
+      ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+    # Backend agent + bootstrap ports (narrowed by port; to all destinations
+    # unless extraEgressCidrs restricts them).
+    {{- if .Values.networkPolicy.extraEgressCidrs }}
+    - to:
+        {{- range .Values.networkPolicy.extraEgressCidrs }}
+        - ipBlock:
+            cidr: {{ . | quote }}
+        {{- end }}
+      ports:
+        - protocol: TCP
+          port: {{ .Values.backend.port }}
+        - protocol: TCP
+          port: {{ .Values.backend.httpPort }}
+    {{- else }}
+    - ports:
+        - protocol: TCP
+          port: {{ .Values.backend.port }}
+        - protocol: TCP
+          port: {{ .Values.backend.httpPort }}
+    {{- end }}
+{{- end }}

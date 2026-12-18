@@ -811,7 +811,7 @@ func main() {
 			console.Status("Registering agent with claim code...")
 
 			// Attempt registration
-			if err := agent.RegisterAgent(cfg.claimCode, urlConfig, cfg.storageTier, cfg.networkShareMountPath); err != nil {
+			if err := agent.RegisterAgent(cfg.claimCode, urlConfig, cfg.storageTier, cfg.networkShareMountPath, cfg.ephemeral); err != nil {
 				debug.Error("Failed to register agent: %v", err)
 				console.Error("Failed to register agent: %v", err)
 				os.Exit(1)
@@ -843,7 +843,7 @@ func main() {
 		console.Status("Re-registering agent with claim code...")
 
 		// Attempt registration
-		if err := agent.RegisterAgent(cfg.claimCode, urlConfig, cfg.storageTier, cfg.networkShareMountPath); err != nil {
+		if err := agent.RegisterAgent(cfg.claimCode, urlConfig, cfg.storageTier, cfg.networkShareMountPath, cfg.ephemeral); err != nil {
 			debug.Error("Failed to register agent: %v", err)
 			console.Error("Failed to register agent: %v", err)
 			os.Exit(1)

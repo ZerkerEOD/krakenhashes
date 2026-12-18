@@ -1,0 +1,58 @@
+{{- if eq .Values.postgresql.mode "cloudnativepg" }}
+# Requires the CloudNativePG operator to be installed in the cluster
+# (https://cloudnative-pg.io). The operator creates the "<name>-app" Secret
+# (keys: username/password/dbname) and the "<name>-rw" Service that the
+# Deployment wires DB_* from.
+apiVersion: postgresql.cnpg.io/v1
+kind: Cluster
+metadata:
+  name: {{ include "krakenhashes-server.cnpgClusterName" . }}
+  labels:
+    {{- include "krakenhashes-server.labels" . | nindent 4 }}
+spec:
+  instances: {{ .Values.postgresql.cloudnativepg.instances }}
+  {{- with .Values.postgresql.cloudnativepg.imageName }}
+  imageName: {{ . | quote }}
+  {{- end }}
+  primaryUpdateStrategy: unsupervised
+  storage:
+    size: {{ .Values.postgresql.cloudnativepg.storage.size | quote }}
+    {{- with .Values.postgresql.cloudnativepg.storage.storageClass }}
+    storageClass: {{ . | quote }}
+    {{- end }}
+  bootstrap:
+    initdb:
+      database: {{ .Values.postgresql.cloudnativepg.database | quote }}
+      owner: {{ .Values.postgresql.cloudnativepg.owner | quote }}
+  {{- with .Values.postgresql.cloudnativepg.parameters }}
+  postgresql:
+    parameters:
+      {{- range $k, $v := . }}
+      {{ $k }}: {{ $v | quote }}
+      {{- end }}
+  {{- end }}
+  {{- with .Values.postgresql.cloudnativepg.resources }}
+  resources:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+  {{- if .Values.postgresql.cloudnativepg.backup.enabled }}
+  backup:
+    retentionPolicy: {{ .Values.postgresql.cloudnativepg.backup.retentionPolicy | quote }}
+    barmanObjectStore:
+      {{- toYaml .Values.postgresql.cloudnativepg.backup.barmanObjectStore | nindent 6 }}
+  {{- end }}
+{{- if .Values.postgresql.cloudnativepg.backup.enabled }}
+---
+apiVersion: postgresql.cnpg.io/v1
+kind: ScheduledBackup
+metadata:
+  name: {{ include "krakenhashes-server.cnpgClusterName" . }}-scheduled
+  labels:
+    {{- include "krakenhashes-server.labels" . | nindent 4 }}
+spec:
+  schedule: {{ .Values.postgresql.cloudnativepg.backup.schedule | quote }}
+  backupOwnerReference: self
+  cluster:
+    name: {{ include "krakenhashes-server.cnpgClusterName" . }}
+{{- end }}
+{{- end }}

@@ -1,0 +1,239 @@
+{{- if gt (int .Values.replicaCount) 1 }}
+{{- if not .Values.allowMultipleInstances }}
+{{- fail "replicaCount > 1 is unsafe: the KrakenHashes backend is single-active (double-dispatches jobs and may launch duplicate paid GPUs). Keep replicaCount: 1. Only set allowMultipleInstances: true if you fully understand the consequences." }}
+{{- end }}
+{{- end }}
+{{- if not (has .Values.postgresql.mode (list "external" "cloudnativepg")) }}
+{{- fail "postgresql.mode must be 'external' or 'cloudnativepg'" }}
+{{- end }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "krakenhashes-server.fullname" . }}
+  labels:
+    {{- include "krakenhashes-server.labels" . | nindent 4 }}
+spec:
+  # Single-active backend. Do not increase.
+  replicas: {{ .Values.replicaCount }}
+  # Recreate so two backend pods never overlap during a rollout.
+  strategy:
+    type: {{ .Values.updateStrategy.type }}
+  selector:
+    matchLabels:
+      {{- include "krakenhashes-server.selectorLabels" . | nindent 6 }}
+  template:
+    metadata:
+      annotations:
+        checksum/config: {{ include (print $.Template.BasePath "/configmap.yaml") . | sha256sum }}
+        checksum/secret: {{ include (print $.Template.BasePath "/secret.yaml") . | sha256sum }}
+        {{- with .Values.podAnnotations }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+      labels:
+        {{- include "krakenhashes-server.selectorLabels" . | nindent 8 }}
+        {{- with .Values.podLabels }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+    spec:
+      serviceAccountName: {{ include "krakenhashes-server.serviceAccountName" . }}
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.podSecurityContext }}
+      securityContext:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.priorityClassName }}
+      priorityClassName: {{ . }}
+      {{- end }}
+      {{- if .Values.tls.existingSecret }}
+      initContainers:
+        # Seed the carried-over CA + server + client certs into the config PVC so
+        # the self-signed provider ADOPTS them (all six files) instead of minting a
+        # fresh CA. Non-destructive: never overwrites files already present.
+        - name: seed-certs
+          image: {{ include "krakenhashes-server.image" . }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          command:
+            - /bin/sh
+            - -c
+            - |
+              set -e
+              mkdir -p {{ .Values.config.configDir }}/certs
+              for f in ca.crt ca.key server.crt server.key client.crt client.key; do
+                if [ -f "/tls-seed/$f" ] && [ ! -f "{{ .Values.config.configDir }}/certs/$f" ]; then
+                  echo "seeding certs/$f"
+                  cp "/tls-seed/$f" "{{ .Values.config.configDir }}/certs/$f"
+                fi
+              done
+          volumeMounts:
+            - name: config
+              mountPath: {{ .Values.config.configDir }}
+            - name: tls-seed
+              mountPath: /tls-seed
+              readOnly: true
+      {{- end }}
+      containers:
+        - name: krakenhashes
+          image: {{ include "krakenhashes-server.image" . }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          {{- with .Values.securityContext }}
+          securityContext:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          ports:
+            - name: ui
+              containerPort: {{ .Values.config.frontendPort }}
+              protocol: TCP
+            - name: agent
+              containerPort: {{ .Values.config.httpsPort }}
+              protocol: TCP
+            - name: bootstrap
+              containerPort: {{ .Values.config.httpPort }}
+              protocol: TCP
+            {{- if eq .Values.config.tlsMode "certbot" }}
+            - name: acme
+              containerPort: 80
+              protocol: TCP
+            {{- end }}
+            {{- if .Values.metrics.enabled }}
+            - name: metrics
+              containerPort: {{ .Values.metrics.port }}
+              protocol: TCP
+            {{- end }}
+          envFrom:
+            - configMapRef:
+                name: {{ include "krakenhashes-server.fullname" . }}-env
+          env:
+            - name: JWT_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "krakenhashes-server.appSecretName" . }}
+                  key: JWT_SECRET
+            - name: KH_ENCRYPTION_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "krakenhashes-server.appSecretName" . }}
+                  key: KH_ENCRYPTION_KEY
+                  optional: true
+            {{- if eq .Values.postgresql.mode "external" }}
+            - name: DB_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "krakenhashes-server.dbSecretName" . }}
+                  key: {{ .Values.postgresql.external.passwordKey }}
+            {{- else if eq .Values.postgresql.mode "cloudnativepg" }}
+            - name: DB_HOST
+              value: {{ include "krakenhashes-server.cnpgClusterName" . }}-rw
+            - name: DB_NAME
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "krakenhashes-server.cnpgClusterName" . }}-app
+                  key: dbname
+            - name: DB_USER
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "krakenhashes-server.cnpgClusterName" . }}-app
+                  key: username
+            - name: DB_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "krakenhashes-server.cnpgClusterName" . }}-app
+                  key: password
+            {{- end }}
+            {{- if eq .Values.config.tlsMode "certbot" }}
+            {{- with .Values.config.certbot.cloudflareApiToken }}
+            - name: CLOUDFLARE_API_TOKEN
+              value: {{ . | quote }}
+            {{- end }}
+            {{- end }}
+            {{- with .Values.config.extraEnv }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+          volumeMounts:
+            - name: data
+              mountPath: {{ .Values.config.dataDir }}
+            - name: config
+              mountPath: {{ .Values.config.configDir }}
+            {{- if .Values.persistence.share.enabled }}
+            - name: share
+              mountPath: {{ .Values.config.shareDir }}
+            {{- end }}
+            {{- with .Values.extraVolumeMounts }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+          {{- if .Values.probes.startup.enabled }}
+          startupProbe:
+            httpGet:
+              path: {{ .Values.probes.startup.path }}
+              port: {{ .Values.probes.startup.port }}
+              scheme: {{ .Values.probes.startup.scheme }}
+            periodSeconds: {{ .Values.probes.startup.periodSeconds }}
+            failureThreshold: {{ .Values.probes.startup.failureThreshold }}
+            timeoutSeconds: {{ .Values.probes.startup.timeoutSeconds }}
+          {{- end }}
+          {{- if .Values.probes.liveness.enabled }}
+          livenessProbe:
+            httpGet:
+              path: {{ .Values.probes.liveness.path }}
+              port: {{ .Values.probes.liveness.port }}
+              scheme: {{ .Values.probes.liveness.scheme }}
+            periodSeconds: {{ .Values.probes.liveness.periodSeconds }}
+            failureThreshold: {{ .Values.probes.liveness.failureThreshold }}
+            timeoutSeconds: {{ .Values.probes.liveness.timeoutSeconds }}
+          {{- end }}
+          {{- if .Values.probes.readiness.enabled }}
+          readinessProbe:
+            httpGet:
+              path: {{ .Values.probes.readiness.path }}
+              port: {{ .Values.probes.readiness.port }}
+              scheme: {{ .Values.probes.readiness.scheme }}
+            periodSeconds: {{ .Values.probes.readiness.periodSeconds }}
+            failureThreshold: {{ .Values.probes.readiness.failureThreshold }}
+            timeoutSeconds: {{ .Values.probes.readiness.timeoutSeconds }}
+          {{- end }}
+          {{- with .Values.resources }}
+          resources:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+      volumes:
+        - name: data
+          {{- if .Values.persistence.data.enabled }}
+          persistentVolumeClaim:
+            claimName: {{ .Values.persistence.data.existingClaim | default (printf "%s-data" (include "krakenhashes-server.fullname" .)) }}
+          {{- else }}
+          emptyDir: {}
+          {{- end }}
+        - name: config
+          {{- if .Values.persistence.config.enabled }}
+          persistentVolumeClaim:
+            claimName: {{ .Values.persistence.config.existingClaim | default (printf "%s-config" (include "krakenhashes-server.fullname" .)) }}
+          {{- else }}
+          emptyDir: {}
+          {{- end }}
+        {{- if .Values.persistence.share.enabled }}
+        - name: share
+          persistentVolumeClaim:
+            claimName: {{ required "persistence.share.existingClaim is required when share is enabled" .Values.persistence.share.existingClaim }}
+        {{- end }}
+        {{- if .Values.tls.existingSecret }}
+        - name: tls-seed
+          secret:
+            secretName: {{ .Values.tls.existingSecret }}
+        {{- end }}
+        {{- with .Values.extraVolumes }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+      {{- with .Values.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.affinity }}
+      affinity:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}

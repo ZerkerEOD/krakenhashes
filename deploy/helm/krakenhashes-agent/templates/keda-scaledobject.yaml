@@ -1,0 +1,51 @@
+{{- if and .Values.ephemeral.enabled .Values.ephemeral.autoscaling.enabled }}
+{{- $a := .Values.ephemeral.autoscaling }}
+# Requires KEDA (https://keda.sh) installed in the cluster. Scales the ephemeral
+# agent Deployment on a backend "demand" signal, with scale-to-zero.
+apiVersion: keda.sh/v1alpha1
+kind: ScaledObject
+metadata:
+  name: {{ include "krakenhashes-agent.fullname" . }}-ephemeral
+  labels:
+    {{- include "krakenhashes-agent.labels" . | nindent 4 }}
+spec:
+  scaleTargetRef:
+    name: {{ include "krakenhashes-agent.fullname" . }}-ephemeral
+  minReplicaCount: {{ $a.minReplicas }}
+  maxReplicaCount: {{ $a.maxReplicas }}
+  pollingInterval: {{ $a.pollingInterval }}
+  cooldownPeriod: {{ $a.cooldownPeriod }}
+  triggers:
+    {{- if eq $a.trigger "prometheus" }}
+    - type: prometheus
+      metadata:
+        serverAddress: {{ required "ephemeral.autoscaling.prometheus.serverAddress is required" $a.prometheus.serverAddress | quote }}
+        metricName: {{ $a.prometheus.metricName | quote }}
+        query: {{ $a.prometheus.query | quote }}
+        threshold: {{ $a.prometheus.threshold | quote }}
+    {{- else if eq $a.trigger "postgresql" }}
+    - type: postgresql
+      metadataFromEnv: {}
+      metadata:
+        query: {{ required "ephemeral.autoscaling.postgresql.query is required" $a.postgresql.query | quote }}
+        targetQueryValue: {{ $a.postgresql.targetQueryValue | quote }}
+      authenticationRef:
+        name: {{ include "krakenhashes-agent.fullname" . }}-pg-auth
+    {{- else }}
+    {{- fail "ephemeral.autoscaling.trigger must be 'prometheus' or 'postgresql'" }}
+    {{- end }}
+{{- if eq $a.trigger "postgresql" }}
+---
+apiVersion: keda.sh/v1alpha1
+kind: TriggerAuthentication
+metadata:
+  name: {{ include "krakenhashes-agent.fullname" . }}-pg-auth
+  labels:
+    {{- include "krakenhashes-agent.labels" . | nindent 4 }}
+spec:
+  secretTargetRef:
+    - parameter: connection
+      name: {{ required "ephemeral.autoscaling.postgresql.connectionStringSecret is required" $a.postgresql.connectionStringSecret }}
+      key: {{ $a.postgresql.connectionStringKey }}
+{{- end }}
+{{- end }}

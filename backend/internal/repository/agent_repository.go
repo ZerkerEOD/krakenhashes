@@ -70,6 +70,7 @@ func (r *AgentRepository) Create(ctx context.Context, agent *models.Agent) error
 		agent.CloudInstanceID,
 		agent.StorageTier,
 		agent.NetworkShareMountPath,
+		agent.Ephemeral,
 	}
 
 	// On-prem registration keeps its single unwrapped INSERT.
@@ -332,6 +333,37 @@ func (r *AgentRepository) Update(ctx context.Context, agent *models.Agent) error
 	}
 
 	return nil
+}
+
+// GetStaleEphemeralAgentIDs returns the IDs of ephemeral agents whose last
+// heartbeat is older than olderThan. Cloud agents are excluded: they carry a
+// cost ledger and are soft-retired by the cloud reaper, not deleted here. The
+// result feeds the stale-ephemeral reaper, which deletes each via Delete.
+func (r *AgentRepository) GetStaleEphemeralAgentIDs(ctx context.Context, olderThan time.Time) ([]int, error) {
+	const q = `
+		SELECT id
+		FROM agents
+		WHERE ephemeral = true
+		  AND cloud_instance_id IS NULL
+		  AND last_heartbeat < $1`
+	rows, err := r.db.QueryContext(ctx, q, olderThan)
+	if err != nil {
+		return nil, fmt.Errorf("failed to query stale ephemeral agents: %w", err)
+	}
+	defer rows.Close()
+
+	var ids []int
+	for rows.Next() {
+		var id int
+		if err := rows.Scan(&id); err != nil {
+			return nil, fmt.Errorf("failed to scan stale ephemeral agent id: %w", err)
+		}
+		ids = append(ids, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("error iterating stale ephemeral agents: %w", err)
+	}
+	return ids, nil
 }
 
 // Delete deletes an agent and its related records

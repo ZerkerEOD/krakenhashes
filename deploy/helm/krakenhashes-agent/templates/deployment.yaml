@@ -1,0 +1,65 @@
+{{- if .Values.ephemeral.enabled }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "krakenhashes-agent.fullname" . }}-ephemeral
+  labels:
+    {{- include "krakenhashes-agent.labels" . | nindent 4 }}
+    krakenhashes.io/pool: ephemeral
+spec:
+  {{- if not .Values.ephemeral.autoscaling.enabled }}
+  replicas: {{ .Values.ephemeral.replicas }}
+  {{- end }}
+  selector:
+    matchLabels:
+      {{- include "krakenhashes-agent.selectorLabels" . | nindent 6 }}
+      krakenhashes.io/pool: ephemeral
+  template:
+    metadata:
+      annotations:
+        checksum/enrollment: {{ include (print $.Template.BasePath "/secret-enrollment.yaml") . | sha256sum }}
+        {{- with .Values.podAnnotations }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+      labels:
+        {{- include "krakenhashes-agent.selectorLabels" . | nindent 8 }}
+        krakenhashes.io/pool: ephemeral
+        {{- with .Values.podLabels }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+    spec:
+      serviceAccountName: {{ include "krakenhashes-agent.serviceAccountName" . }}
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.podSecurityContext }}
+      securityContext:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      # Ephemeral agents should drain promptly when scaled in.
+      terminationGracePeriodSeconds: 30
+      {{- with .Values.ephemeral.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.ephemeral.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.ephemeral.affinity }}
+      affinity:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      containers:
+        {{- include "krakenhashes-agent.agentContainer" (dict "root" . "ephemeral" true) | nindent 8 }}
+        {{- if .Values.vpn.enabled }}
+        {{- include "krakenhashes-agent.vpnSidecar" . | nindent 8 }}
+        {{- end }}
+      volumes:
+        - name: config
+          emptyDir: {}
+        - name: data
+          emptyDir: {}
+        {{- include "krakenhashes-agent.extraVolumes" . | nindent 8 }}
+{{- end }}

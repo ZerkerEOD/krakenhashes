@@ -1,0 +1,25 @@
+apiVersion: v2
+name: krakenhashes-agent
+description: >-
+  KrakenHashes GPU cracking agents for Kubernetes. Deploy as a DaemonSet on
+  tagged nodes (stable identity) and/or as an autoscalable ephemeral Deployment
+  (burst / scale-to-zero). Installable standalone against any reachable
+  KrakenHashes backend (same or a different cluster).
+type: application
+version: 0.1.0
+appVersion: "3.3.0"
+keywords:
+  - krakenhashes
+  - hashcat
+  - gpu
+  - agent
+  - security
+home: https://github.com/ZerkerEOD/krakenhashes
+sources:
+  - https://github.com/ZerkerEOD/krakenhashes
+maintainers:
+  - name: KrakenHashes
+annotations:
+  krakenhashes.io/optional-prereqs: >-
+    GPU device plugin (nvidia.com/gpu or amd.com/gpu); KEDA (only when
+    ephemeral.autoscaling.enabled=true); a VPN provider (only when vpn.enabled=true)

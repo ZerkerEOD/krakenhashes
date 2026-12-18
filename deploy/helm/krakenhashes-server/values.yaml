@@ -1,0 +1,281 @@
+# Default values for krakenhashes-server.
+# This chart deploys ONE active backend (the KrakenHashes backend is a deliberate
+# singleton: a Postgres advisory lock refuses a second instance, and the scheduler
+# dispatches only to its own in-memory agent hub). Do not raise replicaCount.
+
+# -- Combined application image (nginx + Go backend + frontend, supervisord).
+image:
+  repository: zerkereod/krakenhashes
+  # Defaults to .Chart.AppVersion when empty.
+  tag: ""
+  pullPolicy: IfNotPresent
+imagePullSecrets: []
+
+nameOverride: ""
+fullnameOverride: ""
+
+# -- MUST stay 1. The backend is single-active; two replicas double-dispatch jobs.
+replicaCount: 1
+
+# -- Recreate guarantees the old pod stops before the new one starts, so two
+# backends never run at once during a rollout (the advisory lock is the backstop).
+updateStrategy:
+  type: Recreate
+
+# -- Keep false. Sets KH_ALLOW_MULTIPLE_INSTANCES; true accepts double-dispatch.
+allowMultipleInstances: false
+
+serviceAccount:
+  create: true
+  name: ""
+  annotations: {}
+
+podAnnotations: {}
+podLabels: {}
+
+# The image entrypoint runs as root (usermod/chown of the data/config dirs), then
+# supervisord drops the backend to the 'krakenhashes' user. Do NOT force
+# runAsNonRoot at the pod level or the entrypoint cannot fix ownership.
+podSecurityContext: {}
+securityContext: {}
+
+# File-ownership IDs applied by the entrypoint (PUID/PGID).
+puid: 1000
+pgid: 1000
+timezone: UTC
+
+resources:
+  requests:
+    cpu: 500m
+    memory: 1Gi
+  limits: {}
+
+nodeSelector: {}
+tolerations: []
+affinity: {}
+priorityClassName: ""
+
+config:
+  # TLS mode for the backend's own listeners:
+  #   self-signed -> REQUIRED for per-agent mTLS (recommended). Server uses a
+  #                  self-signed CA that agents pin; browser UI should be fronted
+  #                  by an Ingress with cert-manager (see ingress.*).
+  #   provided    -> operator supplies server cert/key. AGENT mTLS IS DISABLED
+  #                  (agents fall back to API-key auth).
+  #   certbot     -> in-pod ACME. Not recommended on k8s; mTLS also disabled.
+  tlsMode: self-signed
+
+  httpsPort: 31337   # backend HTTPS API + agent WSS/mTLS
+  httpPort: 1337     # plain HTTP: /ca.crt bootstrap + cert renewal
+  frontendPort: 443  # nginx UI (HTTPS)
+
+  # Set when users reach the UI via the Ingress on a nonstandard URL (no trailing
+  # slash). Needed for correct SSO redirect URLs. Example: https://kh.example.local
+  externalUrl: ""
+
+  dataDir: /var/lib/krakenhashes
+  configDir: /etc/krakenhashes
+  shareDir: /var/lib/krakenhashes-share
+
+  debug: false
+  logLevel: INFO          # DEBUG | INFO | WARNING | ERROR
+  jwtExpiration: 24h
+  instanceLockWait: 30    # KH_INSTANCE_LOCK_WAIT seconds
+  hashlistBatchSize: 3000
+
+  websocket:
+    writeWait: 45s
+    pongWait: 60s
+    pingPeriod: 54s
+
+  # Certbot-only settings (config.tlsMode=certbot). Ignored otherwise.
+  certbot:
+    domain: ""
+    email: ""
+    challengeType: ""     # dns-01 | http-01 | "" (auto)
+    staging: false
+    cloudflareApiToken: ""
+
+  # Arbitrary extra env vars for the container. Items are standard core/v1 EnvVar
+  # objects, e.g. {name: KH_FOO, value: "bar"} or {name: X, valueFrom: {...}}.
+  extraEnv: []
+
+# Application secrets (JWT + encryption key). For MIGRATION, carry the existing
+# values over so sessions stay valid and stored secrets remain decryptable.
+secrets:
+  # Reuse a pre-created Secret instead of letting the chart create one. It must
+  # contain keys: JWT_SECRET and (optionally) KH_ENCRYPTION_KEY.
+  existingSecret: ""
+  # Used only when existingSecret is empty (chart creates the Secret).
+  jwtSecret: ""        # REQUIRED in production. Generate: openssl rand -base64 48
+  # Encrypts DB-stored SSO/cloud/VPN secrets. Strongly recommended to set this
+  # explicitly on k8s. If left empty, the server generates one and persists it to
+  # the config PVC (requires persistence.config.enabled=true, writable).
+  # Generate: openssl rand -base64 32
+  encryptionKey: ""
+
+# Internal CA + server cert (self-signed mode). Carry these over from an existing
+# install to AVOID agent re-enrollment (agents pin the CA). If left unset, the
+# server generates a fresh CA on first boot -> every existing agent must re-enroll.
+tls:
+  # Secret containing the full certs dir: ca.crt, ca.key, server.crt, server.key,
+  # client.crt, client.key (all six are required for the server to adopt them
+  # instead of regenerating). Seeded into the config PVC by an initContainer.
+  existingSecret: ""
+  # NOTE: after first boot the cert SANs become DB-authoritative (Admin -> Settings
+  # -> Server Certificate). On first boot the image seeds the SANs from the POD's
+  # own hostname/IP, so you MUST add the agent-facing address (the agent Service
+  # DNS name, and/or the private/VPN address off-cluster agents dial) to the cert
+  # SANs in the admin UI after first start. Public IPs are rejected by design.
+
+persistence:
+  data:
+    enabled: true
+    existingClaim: ""
+    storageClass: ""
+    accessMode: ReadWriteOnce
+    size: 50Gi
+  config:
+    enabled: true
+    existingClaim: ""
+    storageClass: ""
+    accessMode: ReadWriteOnce
+    size: 1Gi
+  # Optional RWX share (NFS/SMB) for the bulk wordlist/rule corpus. Enable the
+  # 'share' storage backend in Admin -> Settings -> Storage to use it.
+  share:
+    enabled: false
+    existingClaim: ""
+
+services:
+  ui:
+    type: ClusterIP
+    port: 443
+    annotations: {}
+  # Agents connect to this Service DIRECTLY over TLS (mTLS passthrough). Never
+  # place it behind an L7 Ingress that terminates TLS, or client certs are lost.
+  agent:
+    type: ClusterIP
+    port: 31337
+    annotations: {}
+    # For off-cluster agents, set type: LoadBalancer and ensure the advertised
+    # address is private/VPN (public IPs are rejected by the app).
+    loadBalancerIP: ""
+  bootstrap:
+    type: ClusterIP
+    port: 1337
+    annotations: {}
+
+# Browser UI ingress ONLY. cert-manager terminates browser TLS; the hop to the
+# pod's nginx stays self-signed (backend-protocol HTTPS, verify off).
+ingress:
+  enabled: false
+  className: ""
+  annotations:
+    nginx.ingress.kubernetes.io/backend-protocol: "HTTPS"
+    nginx.ingress.kubernetes.io/proxy-body-size: "0"
+    nginx.ingress.kubernetes.io/proxy-read-timeout: "14400"
+    nginx.ingress.kubernetes.io/proxy-send-timeout: "14400"
+  host: krakenhashes.local
+  path: /
+  pathType: Prefix
+  tls:
+    enabled: true
+    secretName: krakenhashes-ui-tls
+    # cert-manager issuer (optional convenience annotation).
+    certManagerClusterIssuer: ""
+
+# Restrict who can reach the agent/bootstrap ports. Recommended on shared clusters.
+networkPolicy:
+  enabled: false
+  # Pods matching these selectors may reach the agent (31337) + bootstrap (1337)
+  # ports. Leave empty to allow the whole namespace.
+  agentNamespaceSelector: {}
+  agentPodSelector: {}
+  # Extra CIDRs allowed to the agent/bootstrap ports (e.g. a VPN subnet).
+  allowedCidrs: []
+
+postgresql:
+  # external -> bring-your-own DB (default, migration-safe).
+  # cloudnativepg -> chart renders a CNPG Cluster CR (operator must be installed).
+  mode: external
+
+  external:
+    host: ""
+    port: 5432
+    database: krakenhashes
+    user: krakenhashes
+    # Password: reuse an existing Secret, or let the chart create one from .password.
+    existingSecret: ""
+    passwordKey: DB_PASSWORD
+    password: ""
+    arguments: sslmode=disable
+
+  cloudnativepg:
+    instances: 3
+    # Optional operand image pin, e.g. ghcr.io/cloudnative-pg/postgresql:15.
+    imageName: ""
+    database: krakenhashes
+    owner: krakenhashes
+    storage:
+      size: 50Gi
+      storageClass: ""
+    # Postgres parameters applied to the cluster.
+    parameters:
+      max_connections: "200"
+      shared_buffers: 1GB
+    resources: {}
+    # Scheduled backups to object storage (barman). Off by default.
+    backup:
+      enabled: false
+      # Provide a barmanObjectStore block verbatim when enabling.
+      barmanObjectStore: {}
+      retentionPolicy: "30d"
+      schedule: "0 0 2 * * *"
+
+probes:
+  # Backend bind to :31337 is gated on the potfile bloom-filter load, which can
+  # take several minutes on large potfiles. Give startup plenty of headroom.
+  startup:
+    enabled: true
+    path: /health
+    port: 443
+    scheme: HTTPS
+    periodSeconds: 10
+    failureThreshold: 90   # ~15 min max
+    timeoutSeconds: 5
+  liveness:
+    enabled: true
+    path: /health
+    port: 443
+    scheme: HTTPS
+    periodSeconds: 20
+    failureThreshold: 6
+    timeoutSeconds: 5
+  readiness:
+    enabled: true
+    path: /health
+    port: 443
+    scheme: HTTPS
+    periodSeconds: 15
+    failureThreshold: 6
+    timeoutSeconds: 5
+
+# Prometheus metrics endpoint (off by default). Exposes krakenhashes_agents_desired
+# (and _connected/_jobs_starving/_idle_onprem) on a dedicated, unauthenticated
+# listener for KEDA/Prometheus to scrape and drive agent autoscaling.
+metrics:
+  enabled: false
+  port: 9090
+  service:
+    annotations: {}
+  # ServiceMonitor for the Prometheus Operator (requires the CRD). When your
+  # Prometheus is not operator-managed, scrape the metrics Service directly.
+  serviceMonitor:
+    enabled: false
+    interval: 30s
+    scrapeTimeout: 10s
+    labels: {}
+
+extraVolumes: []
+extraVolumeMounts: []

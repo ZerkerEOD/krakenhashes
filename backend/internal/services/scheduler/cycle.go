@@ -15,6 +15,7 @@ import (
 
 	"github.com/ZerkerEOD/krakenhashes/backend/internal/binary/version"
 	"github.com/ZerkerEOD/krakenhashes/backend/internal/db"
+	"github.com/ZerkerEOD/krakenhashes/backend/internal/metrics"
 	"github.com/ZerkerEOD/krakenhashes/backend/internal/migrationgate"
 	"github.com/ZerkerEOD/krakenhashes/backend/internal/models"
 	"github.com/ZerkerEOD/krakenhashes/backend/internal/repository"
@@ -213,10 +214,6 @@ func (c *Cycle) SetStarvationPublisher(p StarvationPublisher) { c.starvation = p
  * scaling for the job that is paying for it.
  */
 func (c *Cycle) publishStarvation(unitInfos []UnitInfo, agentInfos []AgentInfo, allocations []Allocation) {
-	if c.starvation == nil {
-		return
-	}
-
 	unitParent := make(map[uuid.UUID]uuid.UUID, len(unitInfos))
 	for _, u := range unitInfos {
 		unitParent[u.ID] = u.ParentJobID
@@ -278,7 +275,21 @@ func (c *Cycle) publishStarvation(unitInfos []UnitInfo, agentInfos []AgentInfo, 
 		}
 	}
 
-	c.starvation.Publish(starving, idleOnPrem)
+	// Publish operational demand gauges regardless of cloud configuration, so a
+	// KEDA / Prometheus autoscaler works even when cloud provisioning is off.
+	// This is computed from the same starving/idleOnPrem values the cloud-burst
+	// snapshot uses, and runs on every non-error cycle exit (via the RunOnce
+	// defer), so the gauges never go stale.
+	connected := 0
+	if c.wsSender != nil {
+		connected = len(c.wsSender.GetConnectedAgents())
+	}
+	metrics.SetAgentDemand(connected, len(starving), idleOnPrem)
+
+	// The cloud-burst snapshot is only wired when cloud provisioning is enabled.
+	if c.starvation != nil {
+		c.starvation.Publish(starving, idleOnPrem)
+	}
 }
 
 /*

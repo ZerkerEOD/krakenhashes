@@ -1,0 +1,74 @@
+{{- if .Values.daemonset.enabled }}
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: {{ include "krakenhashes-agent.fullname" . }}
+  labels:
+    {{- include "krakenhashes-agent.labels" . | nindent 4 }}
+    krakenhashes.io/pool: stable
+spec:
+  selector:
+    matchLabels:
+      {{- include "krakenhashes-agent.selectorLabels" . | nindent 6 }}
+      krakenhashes.io/pool: stable
+  updateStrategy:
+    type: {{ .Values.daemonset.updateStrategy.type }}
+  template:
+    metadata:
+      annotations:
+        checksum/enrollment: {{ include (print $.Template.BasePath "/secret-enrollment.yaml") . | sha256sum }}
+        {{- with .Values.podAnnotations }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+      labels:
+        {{- include "krakenhashes-agent.selectorLabels" . | nindent 8 }}
+        krakenhashes.io/pool: stable
+        {{- with .Values.podLabels }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+    spec:
+      serviceAccountName: {{ include "krakenhashes-agent.serviceAccountName" . }}
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.podSecurityContext }}
+      securityContext:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.daemonset.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.daemonset.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.daemonset.affinity }}
+      affinity:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      containers:
+        {{- include "krakenhashes-agent.agentContainer" (dict "root" . "ephemeral" false) | nindent 8 }}
+        {{- if .Values.vpn.enabled }}
+        {{- include "krakenhashes-agent.vpnSidecar" . | nindent 8 }}
+        {{- end }}
+      volumes:
+        - name: config
+          {{- if .Values.daemonset.hostPath.enabled }}
+          hostPath:
+            path: {{ .Values.daemonset.hostPath.configDir }}/{{ .Release.Name }}
+            type: DirectoryOrCreate
+          {{- else }}
+          emptyDir: {}
+          {{- end }}
+        - name: data
+          {{- if .Values.daemonset.hostPath.enabled }}
+          hostPath:
+            path: {{ .Values.daemonset.hostPath.dataDir }}/{{ .Release.Name }}
+            type: DirectoryOrCreate
+          {{- else }}
+          emptyDir: {}
+          {{- end }}
+        {{- include "krakenhashes-agent.extraVolumes" . | nindent 8 }}
+{{- end }}
