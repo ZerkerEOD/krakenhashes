@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -452,10 +453,20 @@ func (e *JohnExecutor) emitStatus(process *HashcatProcess, st johnStatus) {
 		effectiveKeyspace = totalKeyspace
 	}
 
+	// GuessCount is parsed as int64; CrackedCount is int. Clamp instead of
+	// truncating so a bogus count from a corrupted status line cannot wrap on
+	// 32-bit builds. A session realistically cracks far fewer than MaxInt32.
+	cracked := int(st.GuessCount)
+	if st.GuessCount > math.MaxInt32 {
+		cracked = math.MaxInt32
+	} else if st.GuessCount < 0 {
+		cracked = 0
+	}
+
 	progress := &JobProgress{
 		TaskID:        process.TaskID,
 		HashRate:      st.CryptRate, // c/s is John's closest analog to hashcat H/s
-		CrackedCount:  int(st.GuessCount),
+		CrackedCount:  cracked,
 		IsFirstUpdate: firstUpdate,
 	}
 
