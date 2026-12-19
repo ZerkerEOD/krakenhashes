@@ -42,6 +42,7 @@ import { api } from '../../services/api';
 import { getJobDefaultsForUsers } from '../../services/jobSettings';
 import { useNavigate } from 'react-router-dom';
 import { useTranslation, Trans } from 'react-i18next';
+import { useAuth } from '../../contexts/AuthContext';
 import BinaryVersionSelector from '../common/BinaryVersionSelector';
 import CharsetInputs from '../common/CharsetInputs';
 import { CustomCharset } from '../../types/customCharsets';
@@ -173,11 +174,23 @@ export default function CreateJobDialog({
   // While it is off, johnEnabled is false and this dialog renders exactly as
   // before John: no engine selector, no compute control, hashcat modes/rules.
   const { johnEnabled } = useEngines();
+  // Presets are admin-managed, so the clone dialog's Preset tab (GH #169) is
+  // admin-only. Same canonical check as the admin route guard.
+  const { userRole } = useAuth();
+  const isAdmin = userRole === 'admin';
   const [loading, setLoading] = useState(false);
   const [loadingMessage, setLoadingMessage] = useState(t('createJob.loadingDefault') as string);
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState(false);
   const [tabValue, setTabValue] = useState(0);
+
+  // Clone-mode Preset tab state (GH #169). cloneTab: 0 = New Job (the #156
+  // prefilled custom flow), 1 = Preset (save the config as a named preset).
+  // presetWarnings carries the refs the backend dropped when translating the
+  // job config into preset storage.
+  const [cloneTab, setCloneTab] = useState(0);
+  const [presetName, setPresetName] = useState('');
+  const [presetWarnings, setPresetWarnings] = useState<string[]>([]);
 
   // Form state
   const [selectedPresetJobs, setSelectedPresetJobs] = useState<string[]>([]);
@@ -404,6 +417,8 @@ export default function CreateJobDialog({
         if (cj.attack_mode === 9 && cj.association_wordlist_id) {
           setSelectedAssociationWordlist(cj.association_wordlist_id);
         }
+        // The Preset tab (GH #169) starts from the source job's name.
+        setPresetName(cloneSource.job_name || cj.name || '');
         // The John engine restore lives in its own effect below: johnEnabled
         // comes from the engines query, which has not resolved yet on a cold
         // first open, so restoring here would silently downgrade a John clone
@@ -451,6 +466,69 @@ export default function CreateJobDialog({
           custom_job_name: customJobName,
           loopback: presetLoopback
         };
+      } else if (cloneSource && cloneTab === 1) {
+        // Save as preset (GH #169): the (possibly edited) cloned config plus a
+        // required name. Admin-only; non-translatable refs are pruned by the
+        // backend and reported back as warnings.
+        if (!presetName.trim()) {
+          setError(t('createJob.preset.nameRequired') as string);
+          setLoading(false);
+          return;
+        }
+        if (customJob.attack_mode === 9) {
+          setError(t('createJob.preset.associationBlocked') as string);
+          setLoading(false);
+          return;
+        }
+
+        setLoadingMessage(t('createJob.preset.loadingSaving') as string);
+
+        const presetPayload: any = {
+          name: presetName.trim(),
+          hash_type: hashTypeId,
+          attack_mode: customJob.attack_mode,
+          wordlist_ids: customJob.wordlist_ids,
+          rule_ids: customJob.rule_ids,
+          mask: customJob.mask || '',
+          custom_charsets: customJob.custom_charsets || null,
+          custom_charset_file_ids: customJob.custom_charset_file_ids || null,
+          hex_charset: customJob.hex_charset,
+          priority: customJob.priority,
+          max_agents: customJob.max_agents,
+          binary_version: customJob.binary_version,
+          allow_high_priority_override: customJob.allow_high_priority_override,
+          chunk_size_seconds: customJob.chunk_duration,
+          increment_mode: customJob.increment_mode || 'off',
+          increment_min: customJob.increment_min ?? null,
+          increment_max: customJob.increment_max ?? null,
+          additional_args: customJob.additional_args || null,
+          cloud_burst_enabled: customJob.cloud_burst_enabled,
+          cloud_allow_community_hosts: customJob.cloud_allow_community_hosts,
+          cloud_max_instances: customJob.cloud_max_instances ?? null,
+          status_updates_enabled: true
+        };
+
+        // Engine rides along only for a John job (same convention as the
+        // create-job path above).
+        if (isJohn) {
+          presetPayload.engine = 'john';
+          presetPayload.engine_options = { john_compute: johnCompute };
+        }
+
+        const saveResponse = await api.post('/api/admin/preset-jobs/from-clone', presetPayload);
+
+        // Surface what could not translate (client-specific, potfile or
+        // ephemeral wordlists the backend dropped), then head to the preset
+        // list where the new preset is immediately usable.
+        const dropped = (saveResponse.data.dropped_wordlists as string[] | undefined) || [];
+        setPresetWarnings(dropped);
+        setSuccess(true);
+
+        setTimeout(() => {
+          onClose();
+          navigate('/admin/preset-jobs');
+        }, 1500);
+        return;
       } else if (tabValue === 2) {
         // Custom job
         // Name is now optional - will use default format if not provided
@@ -585,6 +663,11 @@ export default function CreateJobDialog({
     setError(null);
   };
 
+  const handleCloneTabChange = (event: React.SyntheticEvent, newValue: number) => {
+    setCloneTab(newValue);
+    setError(null);
+  };
+
   const getAttackModeName = (mode: number) => {
     const modes: { [key: number]: string } = {
       0: t('createJob.attackModes.dictionary') as string,
@@ -628,6 +711,10 @@ export default function CreateJobDialog({
       });
       setTabValue(0);
       setCustomJobName('');
+      // Reset clone-mode Preset tab state (GH #169)
+      setCloneTab(0);
+      setPresetName('');
+      setPresetWarnings([]);
       // Reset engine selection (John integration)
       setEngine('hashcat');
       setJohnCompute('auto');
@@ -662,6 +749,834 @@ export default function CreateJobDialog({
     );
   };
 
+  // Clone-mode derived flags (GH #169). presetTabActive drives which name
+  // field the shared form shows; client refs cannot survive in a preset.
+  const presetTabActive = !!cloneSource && isAdmin && cloneTab === 1;
+  const hasClientWordlistRefs = customJob.wordlist_ids.some(
+    (id) => id.startsWith('client:') || id.startsWith('potfile:')
+  );
+
+  // The custom-job form fields (GH #156/#169). Shared verbatim by the clone
+  // dialog's New Job and Preset tabs: both bind the same customJob state,
+  // so edits on either tab are the config that gets used.
+  const customJobForm = (
+  <Box>
+    <Grid container spacing={3}>
+      {/* The attack descriptor name belongs to the New Job flow; the Preset
+          tab has its own required preset-name field above the form. */}
+      {!presetTabActive && (
+        <Grid item xs={12}>
+          <TextField
+            fullWidth
+            label={t('createJob.form.jobName') as string}
+            placeholder={t('createJob.form.jobNamePlaceholder') as string}
+            value={customJob.name}
+            onChange={(e) => setCustomJob(prev => ({ ...prev, name: e.target.value }))}
+            helperText={t('createJob.form.jobNameHelper') as string}
+          />
+        </Grid>
+      )}
+
+      {/* Engine selector — only when the John gate is on. With it off
+          this is not rendered and the engine is implicitly hashcat,
+          so the form is identical to pre-John. Selecting John
+          restricts the attack modes to wordlist (0) and mask (3). */}
+      {johnEnabled && (
+        <Grid item xs={12} sm={isJohn ? 6 : 12}>
+          <FormControl fullWidth>
+            <InputLabel>{t('createJob.form.engineLabel') as string}</InputLabel>
+            <Select
+              value={engine}
+              onChange={(e) => {
+                const newEngine = e.target.value as EngineId;
+                setEngine(newEngine);
+                if (newEngine === 'john') {
+                  // John can only run wordlist (0) / mask (3): reset the
+                  // attack mode if the current one is not supported. John
+                  // also does not support mask increment this release, so
+                  // force increment_mode off either way (a stale value would
+                  // otherwise be submitted and rejected by the backend).
+                  if (![0, 3].includes(customJob.attack_mode)) {
+                    setCustomJob(prev => ({
+                      ...prev,
+                      attack_mode: 0,
+                      wordlist_ids: [],
+                      rule_ids: [],
+                      mask: '',
+                      association_wordlist_id: undefined,
+                      custom_charsets: null,
+                      custom_charset_file_ids: null,
+                      hex_charset: false,
+                      increment_mode: 'off'
+                    }));
+                    setCombWordlist1('');
+                    setCombWordlist2('');
+                    setSelectedAssociationWordlist('');
+                  } else {
+                    setCustomJob(prev => ({ ...prev, increment_mode: 'off' }));
+                  }
+                }
+              }}
+              label={t('createJob.form.engineLabel') as string}
+            >
+              <MenuItem value="hashcat">{t('createJob.form.engineHashcat') as string}</MenuItem>
+              <MenuItem value="john">{t('createJob.form.engineJohn') as string}</MenuItem>
+            </Select>
+            <FormHelperText>{t('createJob.form.engineHelper') as string}</FormHelperText>
+          </FormControl>
+        </Grid>
+      )}
+
+      {/* John compute preference (auto/cpu/opencl) — John only. */}
+      {isJohn && (
+        <Grid item xs={12} sm={6}>
+          <FormControl fullWidth>
+            <InputLabel>{t('createJob.form.johnComputeLabel') as string}</InputLabel>
+            <Select
+              value={johnCompute}
+              onChange={(e) => setJohnCompute(e.target.value as JohnCompute)}
+              label={t('createJob.form.johnComputeLabel') as string}
+            >
+              <MenuItem value="auto">{t('createJob.form.johnComputeAuto') as string}</MenuItem>
+              <MenuItem value="cpu">{t('createJob.form.johnComputeCpu') as string}</MenuItem>
+              <MenuItem value="opencl">{t('createJob.form.johnComputeOpencl') as string}</MenuItem>
+            </Select>
+            <FormHelperText>{t('createJob.form.johnComputeHelper') as string}</FormHelperText>
+          </FormControl>
+        </Grid>
+      )}
+
+      <Grid item xs={12} sm={6}>
+        <FormControl fullWidth>
+          <InputLabel>{t('createJob.form.attackModeLabel') as string}</InputLabel>
+          <Select
+            value={customJob.attack_mode}
+            onChange={(e) => {
+              const newMode = e.target.value as number;
+              setCustomJob(prev => ({
+                ...prev,
+                attack_mode: newMode,
+                wordlist_ids: [],
+                rule_ids: [],
+                mask: '',
+                association_wordlist_id: undefined,
+                custom_charsets: null,
+                custom_charset_file_ids: null,
+                hex_charset: false
+              }));
+              // Reset combination wordlist state
+              setCombWordlist1('');
+              setCombWordlist2('');
+              // Reset association wordlist state
+              setSelectedAssociationWordlist('');
+            }}
+            label={t('createJob.form.attackModeLabel') as string}
+          >
+            <MenuItem value={0}>{t('createJob.form.attackModeDictionary') as string}</MenuItem>
+            {!isJohn && <MenuItem value={1}>{t('createJob.form.attackModeCombination') as string}</MenuItem>}
+            <MenuItem value={3}>{t('createJob.form.attackModeBruteforce') as string}</MenuItem>
+            {!isJohn && <MenuItem value={6}>{t('createJob.form.attackModeHybridWordlistMask') as string}</MenuItem>}
+            {!isJohn && <MenuItem value={7}>{t('createJob.form.attackModeHybridMaskWordlist') as string}</MenuItem>}
+            {!isJohn && (
+              <MenuItem
+                value={9}
+                disabled={hasMixedWorkFactors || associationWordlists.length === 0}
+              >
+                {t('createJob.form.attackModeAssociation') as string}
+                {hasMixedWorkFactors && (t('createJob.form.associationBlockedMixed') as string)}
+                {!hasMixedWorkFactors && associationWordlists.length === 0 && (t('createJob.form.associationNoWordlists') as string)}
+              </MenuItem>
+            )}
+          </Select>
+        </FormControl>
+      </Grid>
+
+      <Grid item xs={12} sm={6}>
+        <BinaryVersionSelector
+          value={customJob.binary_version}
+          onChange={(value) => setCustomJob(prev => ({ ...prev, binary_version: value }))}
+          margin="none"
+          engine={isJohn ? 'john' : undefined}
+          helperText={t('createJob.form.binaryVersionHelper') as string}
+        />
+      </Grid>
+
+      {/* Attack mode 0 (Dictionary): Wordlists → Rules */}
+      {customJob.attack_mode === 0 && (
+        <>
+          <Grid item xs={12}>
+            <Autocomplete
+              multiple
+              options={combinedWordlistOptions}
+              groupBy={(option) => option.category}
+              getOptionLabel={(option) => {
+                const sizeStr = option.file_size >= 1024 * 1024
+                  ? `${(option.file_size / 1024 / 1024).toFixed(2)} MB`
+                  : `${(option.file_size / 1024).toFixed(1)} KB`;
+                if (option.line_count) {
+                  return `${option.name} (${option.line_count.toLocaleString()} lines, ${sizeStr})`;
+                }
+                return `${option.name} (${sizeStr})`;
+              }}
+              value={combinedWordlistOptions.filter(w => customJob.wordlist_ids.includes(w.id))}
+              onChange={(e, newValue) => {
+                setCustomJob(prev => ({
+                  ...prev,
+                  wordlist_ids: newValue.map(w => w.id)
+                }));
+              }}
+              isOptionEqualToValue={(option, value) => option.id === value.id}
+              renderInput={(params) => (
+                <TextField
+                  {...params}
+                  label={t('createJob.form.wordlists') as string}
+                  placeholder={t('createJob.form.selectWordlists') as string}
+                />
+              )}
+              renderGroup={(params) => (
+                <li key={params.key}>
+                  <Typography
+                    sx={{
+                      fontWeight: 'bold',
+                      fontSize: '0.875rem',
+                      color: 'text.secondary',
+                      px: 2,
+                      py: 1,
+                      bgcolor: 'action.hover'
+                    }}
+                  >
+                    {params.group === 'Client Specific' ? (t('createJob.form.categoryClientSpecific') as string) : (t('createJob.form.categoryGlobal') as string)}
+                  </Typography>
+                  <ul style={{ padding: 0 }}>{params.children}</ul>
+                </li>
+              )}
+            />
+          </Grid>
+          <Grid item xs={12}>
+            <Autocomplete
+              options={engineFilteredRules}
+              getOptionLabel={(option) => t('createJob.form.ruleOptionLabel', { name: option.name, count: option.rule_count }) as string}
+              value={engineFilteredRules.find(r => customJob.rule_ids.includes(String(r.id))) || null}
+              onChange={(e, newValue) => {
+                setCustomJob(prev => ({
+                  ...prev,
+                  rule_ids: newValue ? [String(newValue.id)] : []
+                }));
+              }}
+              renderInput={(params) => (
+                <TextField
+                  {...params}
+                  label={t('createJob.form.ruleOptional') as string}
+                  placeholder={t('createJob.form.selectRule') as string}
+                />
+              )}
+            />
+          </Grid>
+        </>
+      )}
+
+      {/* Attack mode 1 (Combination): Two separate wordlist selectors */}
+      {customJob.attack_mode === 1 && (
+        <>
+          <Grid item xs={12} sm={6}>
+            <FormControl fullWidth required>
+              <InputLabel shrink>{t('createJob.form.firstWordlist') as string}</InputLabel>
+              <Select
+                value={combWordlist1}
+                onChange={(e) => {
+                  const value = e.target.value as string;
+                  setCombWordlist1(value);
+                  setCustomJob(prev => ({
+                    ...prev,
+                    wordlist_ids: [value, combWordlist2].filter(Boolean)
+                  }));
+                }}
+                label={t('createJob.form.firstWordlist') as string}
+                displayEmpty
+              >
+                <MenuItem value="" disabled><em>{t('createJob.form.selectFirstWordlist') as string}</em></MenuItem>
+                {combinedWordlistOptions.filter(w => w.category === 'Client Specific').length > 0 && (
+                  <ListSubheader>{t('createJob.form.categoryClientSpecific') as string}</ListSubheader>
+                )}
+                {combinedWordlistOptions
+                  .filter(w => w.category === 'Client Specific')
+                  .map((w) => (
+                    <MenuItem key={`first-${w.id}`} value={w.id}>
+                      {w.line_count
+                        ? t('createJob.form.wordlistOptionWithLines', { name: w.name, lines: w.line_count.toLocaleString() })
+                        : t('createJob.form.wordlistOptionWithSize', { name: w.name, size: (w.file_size / 1024 / 1024).toFixed(2) })}
+                    </MenuItem>
+                  ))
+                }
+                {combinedWordlistOptions.filter(w => w.category === 'Global').length > 0 && (
+                  <ListSubheader>{t('createJob.form.categoryGlobal') as string}</ListSubheader>
+                )}
+                {combinedWordlistOptions
+                  .filter(w => w.category === 'Global')
+                  .map((w) => (
+                    <MenuItem key={`first-${w.id}`} value={w.id}>
+                      {t('createJob.form.wordlistOptionWithSize', { name: w.name, size: (w.file_size / 1024 / 1024).toFixed(2) })}
+                    </MenuItem>
+                  ))
+                }
+              </Select>
+            </FormControl>
+          </Grid>
+          <Grid item xs={12} sm={6}>
+            <FormControl fullWidth required>
+              <InputLabel shrink>{t('createJob.form.secondWordlist') as string}</InputLabel>
+              <Select
+                value={combWordlist2}
+                onChange={(e) => {
+                  const value = e.target.value as string;
+                  setCombWordlist2(value);
+                  setCustomJob(prev => ({
+                    ...prev,
+                    wordlist_ids: [combWordlist1, value].filter(Boolean)
+                  }));
+                }}
+                label={t('createJob.form.secondWordlist') as string}
+                displayEmpty
+              >
+                <MenuItem value="" disabled><em>{t('createJob.form.selectSecondWordlist') as string}</em></MenuItem>
+                {combinedWordlistOptions.filter(w => w.category === 'Client Specific').length > 0 && (
+                  <ListSubheader>{t('createJob.form.categoryClientSpecific') as string}</ListSubheader>
+                )}
+                {combinedWordlistOptions
+                  .filter(w => w.category === 'Client Specific')
+                  .map((w) => (
+                    <MenuItem key={`second-${w.id}`} value={w.id}>
+                      {w.line_count
+                        ? t('createJob.form.wordlistOptionWithLines', { name: w.name, lines: w.line_count.toLocaleString() })
+                        : t('createJob.form.wordlistOptionWithSize', { name: w.name, size: (w.file_size / 1024 / 1024).toFixed(2) })}
+                    </MenuItem>
+                  ))
+                }
+                {combinedWordlistOptions.filter(w => w.category === 'Global').length > 0 && (
+                  <ListSubheader>{t('createJob.form.categoryGlobal') as string}</ListSubheader>
+                )}
+                {combinedWordlistOptions
+                  .filter(w => w.category === 'Global')
+                  .map((w) => (
+                    <MenuItem key={`second-${w.id}`} value={w.id}>
+                      {t('createJob.form.wordlistOptionWithSize', { name: w.name, size: (w.file_size / 1024 / 1024).toFixed(2) })}
+                    </MenuItem>
+                  ))
+                }
+              </Select>
+            </FormControl>
+          </Grid>
+        </>
+      )}
+
+      {/* Attack mode 3 (Brute Force): Mask + Custom Charsets */}
+      {customJob.attack_mode === 3 && (
+        <>
+          <Grid item xs={12}>
+            <TextField
+              fullWidth
+              label={t('createJob.form.mask') as string}
+              value={customJob.mask}
+              onChange={(e) => setCustomJob(prev => ({ ...prev, mask: e.target.value }))}
+              placeholder={t('createJob.form.maskPlaceholder') as string}
+              helperText={t('createJob.form.maskHelper') as string}
+              required
+            />
+          </Grid>
+          <Grid item xs={12}>
+            <CharsetInputs
+              customCharsets={customJob.custom_charsets || {}}
+              charsetFileIds={customJob.custom_charset_file_ids || {}}
+              onChange={(charsets, fileIds) => setCustomJob(prev => ({
+                ...prev,
+                custom_charsets: Object.keys(charsets).length > 0 ? charsets : null,
+                custom_charset_file_ids: fileIds && Object.keys(fileIds).length > 0 ? fileIds : null
+              }))}
+              mask={customJob.mask}
+              savedCharsets={savedCharsets}
+              hexCharset={customJob.hex_charset}
+              onHexCharsetChange={(hex) => setCustomJob(prev => ({ ...prev, hex_charset: hex }))}
+            />
+          </Grid>
+        </>
+      )}
+
+      {/* Attack mode 6 (Hybrid Wordlist + Mask): Wordlists → Mask → Custom Charsets */}
+      {customJob.attack_mode === 6 && (
+        <>
+          <Grid item xs={12}>
+            <Autocomplete
+              multiple
+              options={combinedWordlistOptions}
+              groupBy={(option) => option.category}
+              getOptionLabel={(option) => {
+                const sizeStr = option.file_size >= 1024 * 1024
+                  ? `${(option.file_size / 1024 / 1024).toFixed(2)} MB`
+                  : `${(option.file_size / 1024).toFixed(1)} KB`;
+                if (option.line_count) {
+                  return `${option.name} (${option.line_count.toLocaleString()} lines, ${sizeStr})`;
+                }
+                return `${option.name} (${sizeStr})`;
+              }}
+              value={combinedWordlistOptions.filter(w => customJob.wordlist_ids.includes(w.id))}
+              onChange={(e, newValue) => {
+                setCustomJob(prev => ({
+                  ...prev,
+                  wordlist_ids: newValue.map(w => w.id)
+                }));
+              }}
+              isOptionEqualToValue={(option, value) => option.id === value.id}
+              renderInput={(params) => (
+                <TextField
+                  {...params}
+                  label={t('createJob.form.wordlists') as string}
+                  placeholder={t('createJob.form.selectWordlists') as string}
+                />
+              )}
+              renderGroup={(params) => (
+                <li key={params.key}>
+                  <Typography
+                    sx={{
+                      fontWeight: 'bold',
+                      fontSize: '0.875rem',
+                      color: 'text.secondary',
+                      px: 2,
+                      py: 1,
+                      bgcolor: 'action.hover'
+                    }}
+                  >
+                    {params.group === 'Client Specific' ? (t('createJob.form.categoryClientSpecific') as string) : (t('createJob.form.categoryGlobal') as string)}
+                  </Typography>
+                  <ul style={{ padding: 0 }}>{params.children}</ul>
+                </li>
+              )}
+            />
+          </Grid>
+          <Grid item xs={12}>
+            <TextField
+              fullWidth
+              label={t('createJob.form.mask') as string}
+              value={customJob.mask}
+              onChange={(e) => setCustomJob(prev => ({ ...prev, mask: e.target.value }))}
+              placeholder={t('createJob.form.maskPlaceholder') as string}
+              helperText={t('createJob.form.maskHelper') as string}
+              required
+            />
+          </Grid>
+          <Grid item xs={12}>
+            <CharsetInputs
+              customCharsets={customJob.custom_charsets || {}}
+              charsetFileIds={customJob.custom_charset_file_ids || {}}
+              onChange={(charsets, fileIds) => setCustomJob(prev => ({
+                ...prev,
+                custom_charsets: Object.keys(charsets).length > 0 ? charsets : null,
+                custom_charset_file_ids: fileIds && Object.keys(fileIds).length > 0 ? fileIds : null
+              }))}
+              mask={customJob.mask}
+              savedCharsets={savedCharsets}
+              hexCharset={customJob.hex_charset}
+              onHexCharsetChange={(hex) => setCustomJob(prev => ({ ...prev, hex_charset: hex }))}
+            />
+          </Grid>
+        </>
+      )}
+
+      {/* Attack mode 7 (Hybrid Mask + Wordlist): Mask → Custom Charsets → Wordlists */}
+      {customJob.attack_mode === 7 && (
+        <>
+          <Grid item xs={12}>
+            <TextField
+              fullWidth
+              label={t('createJob.form.mask') as string}
+              value={customJob.mask}
+              onChange={(e) => setCustomJob(prev => ({ ...prev, mask: e.target.value }))}
+              placeholder={t('createJob.form.maskPlaceholder') as string}
+              helperText={t('createJob.form.maskHelper') as string}
+              required
+            />
+          </Grid>
+          <Grid item xs={12}>
+            <CharsetInputs
+              customCharsets={customJob.custom_charsets || {}}
+              charsetFileIds={customJob.custom_charset_file_ids || {}}
+              onChange={(charsets, fileIds) => setCustomJob(prev => ({
+                ...prev,
+                custom_charsets: Object.keys(charsets).length > 0 ? charsets : null,
+                custom_charset_file_ids: fileIds && Object.keys(fileIds).length > 0 ? fileIds : null
+              }))}
+              mask={customJob.mask}
+              savedCharsets={savedCharsets}
+              hexCharset={customJob.hex_charset}
+              onHexCharsetChange={(hex) => setCustomJob(prev => ({ ...prev, hex_charset: hex }))}
+            />
+          </Grid>
+          <Grid item xs={12}>
+            <Autocomplete
+              multiple
+              options={combinedWordlistOptions}
+              groupBy={(option) => option.category}
+              getOptionLabel={(option) => {
+                const sizeStr = option.file_size >= 1024 * 1024
+                  ? `${(option.file_size / 1024 / 1024).toFixed(2)} MB`
+                  : `${(option.file_size / 1024).toFixed(1)} KB`;
+                if (option.line_count) {
+                  return `${option.name} (${option.line_count.toLocaleString()} lines, ${sizeStr})`;
+                }
+                return `${option.name} (${sizeStr})`;
+              }}
+              value={combinedWordlistOptions.filter(w => customJob.wordlist_ids.includes(w.id))}
+              onChange={(e, newValue) => {
+                setCustomJob(prev => ({
+                  ...prev,
+                  wordlist_ids: newValue.map(w => w.id)
+                }));
+              }}
+              isOptionEqualToValue={(option, value) => option.id === value.id}
+              renderInput={(params) => (
+                <TextField
+                  {...params}
+                  label={t('createJob.form.wordlists') as string}
+                  placeholder={t('createJob.form.selectWordlists') as string}
+                />
+              )}
+              renderGroup={(params) => (
+                <li key={params.key}>
+                  <Typography
+                    sx={{
+                      fontWeight: 'bold',
+                      fontSize: '0.875rem',
+                      color: 'text.secondary',
+                      px: 2,
+                      py: 1,
+                      bgcolor: 'action.hover'
+                    }}
+                  >
+                    {params.group === 'Client Specific' ? (t('createJob.form.categoryClientSpecific') as string) : (t('createJob.form.categoryGlobal') as string)}
+                  </Typography>
+                  <ul style={{ padding: 0 }}>{params.children}</ul>
+                </li>
+              )}
+            />
+          </Grid>
+        </>
+      )}
+
+      {/* Ephemeral wordlist filter (GH #40) - wordlist-based attacks only */}
+      {[0, 1, 6, 7].includes(customJob.attack_mode) && customJob.wordlist_ids.length > 0 && (
+        <Grid item xs={12}>
+          <FormControlLabel
+            control={
+              <Checkbox
+                checked={filterEnabled}
+                onChange={(e) => setFilterEnabled(e.target.checked)}
+              />
+            }
+            label={t('createJob.filter.enableLabel') as string}
+          />
+          {filterEnabled && (
+            <Box sx={{ pl: 1, pt: 1 }}>
+              <Alert severity="info" sx={{ mb: 2 }}>
+                {t('createJob.filter.ephemeralNotice') as string}
+              </Alert>
+              <FilterCriteriaForm
+                value={customFilter}
+                onChange={setCustomFilter}
+                showPreview={false}
+              />
+            </Box>
+          )}
+        </Grid>
+      )}
+
+      {/* Loopback (GH #64) - mutatable attacks only */}
+      {isLoopbackEligibleMode(customJob.attack_mode, customJob.rule_ids) && (
+        <Grid item xs={12}>
+          <FormControlLabel
+            control={
+              <Checkbox
+                checked={customLoopback && !filterEnabled}
+                disabled={filterEnabled}
+                onChange={(e) => setCustomLoopback(e.target.checked)}
+              />
+            }
+            label={t('createJob.loopback.label') as string}
+          />
+          <FormHelperText>
+            {filterEnabled
+              ? (t('createJob.loopback.helperFilterConflict') as string)
+              : (t('createJob.loopback.helperCustom') as string)}
+          </FormHelperText>
+        </Grid>
+      )}
+
+      {/* Increment Mode - only for mask-based attacks.
+          Hidden for John: mask increment is unsupported this release. */}
+      {!isJohn && (customJob.attack_mode === 3 || customJob.attack_mode === 6 || customJob.attack_mode === 7) && (
+        <>
+          <Grid item xs={12}>
+            <FormControl fullWidth>
+              <InputLabel>{t('createJob.form.incrementModeLabel') as string}</InputLabel>
+              <Select
+                value={customJob.increment_mode}
+                onChange={(e) => setCustomJob(prev => ({ ...prev, increment_mode: e.target.value }))}
+                label={t('createJob.form.incrementModeLabel') as string}
+              >
+                <MenuItem value="off">{t('createJob.form.incrementModeOff') as string}</MenuItem>
+                <MenuItem value="increment">{t('createJob.form.incrementModeForward') as string}</MenuItem>
+                <MenuItem value="increment_inverse">{t('createJob.form.incrementModeInverse') as string}</MenuItem>
+              </Select>
+              <FormHelperText>
+                {t('createJob.form.incrementModeHelper') as string}
+              </FormHelperText>
+            </FormControl>
+          </Grid>
+
+          {customJob.increment_mode !== 'off' && (
+            <Grid item xs={12}>
+              <Grid container spacing={2}>
+                <Grid item xs={6}>
+                  <TextField
+                    fullWidth
+                    label={t('createJob.form.minLength') as string}
+                    type="number"
+                    value={customJob.increment_min || ''}
+                    onChange={(e) => setCustomJob(prev => ({
+                      ...prev,
+                      increment_min: e.target.value ? parseInt(e.target.value) : undefined
+                    }))}
+                    inputProps={{ min: 1 }}
+                  />
+                </Grid>
+                <Grid item xs={6}>
+                  <TextField
+                    fullWidth
+                    label={t('createJob.form.maxLength') as string}
+                    type="number"
+                    value={customJob.increment_max || ''}
+                    onChange={(e) => setCustomJob(prev => ({
+                      ...prev,
+                      increment_max: e.target.value ? parseInt(e.target.value) : undefined
+                    }))}
+                    inputProps={{ min: 1 }}
+                  />
+                </Grid>
+              </Grid>
+            </Grid>
+          )}
+        </>
+      )}
+
+      {/* Attack mode 9 (Association): Association wordlist + optional rules */}
+      {customJob.attack_mode === 9 && (
+        <>
+          <Grid item xs={12}>
+            <Alert severity="info" sx={{ mb: 2 }}>
+              <Typography variant="body2">
+                {t('createJob.association.explainer', { hashCount: totalHashes.toLocaleString() })}
+              </Typography>
+            </Alert>
+            <Alert severity="warning" sx={{ mb: 2 }}>
+              <Typography variant="body2">
+                <Trans t={t} i18nKey="createJob.association.falsePositiveWarning" components={{ strong: <strong /> }} />
+              </Typography>
+            </Alert>
+          </Grid>
+          <Grid item xs={12}>
+            <FormControl fullWidth required>
+              <InputLabel shrink>{t('createJob.association.wordlistLabel') as string}</InputLabel>
+              <Select
+                value={selectedAssociationWordlist}
+                onChange={(e) => {
+                  const value = e.target.value as string;
+                  setSelectedAssociationWordlist(value);
+                  setCustomJob(prev => ({
+                    ...prev,
+                    association_wordlist_id: value || undefined
+                  }));
+                }}
+                label={t('createJob.association.wordlistLabel') as string}
+                displayEmpty
+              >
+                <MenuItem value="" disabled><em>{t('createJob.association.selectWordlist') as string}</em></MenuItem>
+                {associationWordlists.map((w) => (
+                  <MenuItem key={w.id} value={w.id}>
+                    {t('createJob.association.wordlistOptionLabel', {
+                      name: w.file_name,
+                      lines: w.line_count.toLocaleString(),
+                      size: (w.file_size / 1024).toFixed(1)
+                    }) as string}
+                  </MenuItem>
+                ))}
+              </Select>
+              <FormHelperText>
+                {t('createJob.association.wordlistHelper') as string}
+              </FormHelperText>
+            </FormControl>
+          </Grid>
+          <Grid item xs={12}>
+            <Autocomplete
+              options={engineFilteredRules}
+              getOptionLabel={(option) => t('createJob.form.ruleOptionLabel', { name: option.name, count: option.rule_count }) as string}
+              value={engineFilteredRules.find(r => customJob.rule_ids.includes(String(r.id))) || null}
+              onChange={(e, newValue) => {
+                setCustomJob(prev => ({
+                  ...prev,
+                  rule_ids: newValue ? [String(newValue.id)] : []
+                }));
+              }}
+              renderInput={(params) => (
+                <TextField
+                  {...params}
+                  label={t('createJob.form.ruleOptional') as string}
+                  placeholder={t('createJob.form.selectRule') as string}
+                />
+              )}
+            />
+          </Grid>
+        </>
+      )}
+
+      <Grid item xs={12} sm={6}>
+        <TextField
+          fullWidth
+          label={t('createJob.form.priority') as string}
+          type="number"
+          value={customJob.priority}
+          onChange={(e) => {
+            const value = parseInt(e.target.value) || 0;
+            setCustomJob(prev => ({ ...prev, priority: value }));
+          }}
+          inputProps={{ min: 1, max: 1000 }}
+          helperText={t('createJob.form.priorityHelper') as string}
+        />
+      </Grid>
+
+      <Grid item xs={12} sm={6}>
+        <TextField
+          fullWidth
+          label={t('createJob.form.chunkDuration') as string}
+          type="number"
+          value={customJob.chunk_duration}
+          onChange={(e) => {
+            const value = e.target.value === '' ? 0 : parseInt(e.target.value) || 0;
+            setCustomJob(prev => ({ ...prev, chunk_duration: value }));
+          }}
+          helperText={t('createJob.form.chunkDurationHelper') as string}
+        />
+      </Grid>
+
+      <Grid item xs={12} sm={6}>
+        <TextField
+          fullWidth
+          label={t('createJob.form.maxAgents') as string}
+          type="number"
+          value={customJob.max_agents}
+          onChange={(e) => {
+            let value = parseInt(e.target.value) || 0;
+            if (value < 0) value = 0;
+            if (maxAgentsLimit > 0 && value > maxAgentsLimit) {
+              value = maxAgentsLimit;
+            }
+            setCustomJob(prev => ({ ...prev, max_agents: value }));
+          }}
+          inputProps={{ min: 0, max: maxAgentsLimit > 0 ? maxAgentsLimit : undefined }}
+          helperText={
+            maxAgentsLimit > 0
+              ? (t('createJob.form.maxAgentsHelperLimited', { limit: maxAgentsLimit }) as string)
+              : (t('createJob.form.maxAgentsHelper') as string)
+          }
+        />
+      </Grid>
+
+      {/* Cloud burst (opt-in). Deliberately separate from Max Agents:
+          a rented instance is dedicated to this job and paid for by
+          the client, so it must not consume the shared-pool budget. */}
+      <Grid item xs={12} sm={6}>
+        <FormControlLabel
+          control={
+            <Checkbox
+              checked={customJob.cloud_burst_enabled}
+              onChange={(e) => setCustomJob(prev => ({ ...prev, cloud_burst_enabled: e.target.checked }))}
+            />
+          }
+          label={t('createJob.cloud.allowBurst') as string}
+          sx={{ mt: 1 }}
+        />
+        <Typography variant="caption" color="text.secondary" display="block">
+          {t('createJob.cloud.allowBurstHelper') as string}
+        </Typography>
+      </Grid>
+
+      {/* Peer-host opt-in. Separate from the burst toggle above
+          because they are separate decisions: bursting is about
+          spending money, this is about WHOSE MACHINE the client's
+          hashes land on. Without it the job simply does not see
+          peer offers and may still rent secure capacity. */}
+      {customJob.cloud_burst_enabled && (
+        <Grid item xs={12}>
+          <FormControlLabel
+            control={
+              <Checkbox
+                checked={customJob.cloud_allow_community_hosts}
+                onChange={(e) => setCustomJob(prev => ({ ...prev, cloud_allow_community_hosts: e.target.checked }))}
+              />
+            }
+            label={t('createJob.cloud.allowPeerHosts') as string}
+          />
+          <Alert severity="warning" sx={{ mt: 1 }}>
+            <Trans t={t} i18nKey="createJob.cloud.peerHostsWarning" components={{ strong: <strong /> }} />
+          </Alert>
+        </Grid>
+      )}
+
+      {customJob.cloud_burst_enabled && (
+        <Grid item xs={12} sm={6}>
+          <TextField
+            fullWidth
+            label={t('createJob.cloud.maxInstances') as string}
+            type="number"
+            value={customJob.cloud_max_instances ?? ''}
+            onChange={(e) => {
+              const raw = e.target.value;
+              setCustomJob(prev => ({
+                ...prev,
+                cloud_max_instances: raw === '' ? undefined : Math.max(1, parseInt(raw) || 1)
+              }));
+            }}
+            inputProps={{ min: 1 }}
+            helperText={t('createJob.cloud.maxInstancesHelper') as string}
+          />
+        </Grid>
+      )}
+
+      <Grid item xs={12} sm={6}>
+        <FormControlLabel
+          control={
+            <Checkbox
+              checked={customJob.allow_high_priority_override}
+              onChange={(e) => setCustomJob(prev => ({ ...prev, allow_high_priority_override: e.target.checked }))}
+            />
+          }
+          label={t('createJob.form.allowHighPriorityOverride') as string}
+          sx={{ mt: 1 }}
+        />
+      </Grid>
+
+      {/* Additional Hashcat Arguments */}
+      <Grid item xs={12}>
+        <TextField
+          fullWidth
+          label={t('createJob.additionalArgs') as string}
+          value={customJob.additional_args || ''}
+          onChange={(e) => setCustomJob(prev => ({ ...prev, additional_args: e.target.value }))}
+          placeholder={t('createJob.form.additionalArgsPlaceholder') as string}
+          helperText={t('createJob.additionalArgsHelper') as string}
+        />
+      </Grid>
+    </Grid>
+  </Box>
+  );
+
   return (
     <Dialog open={open} onClose={handleClose} maxWidth="md" fullWidth>
       <DialogTitle>
@@ -684,15 +1599,40 @@ export default function CreateJobDialog({
 
         {success && (
           <Alert severity="success" sx={{ mb: 2 }}>
-            {t('createJob.successRedirect') as string}
+            {presetTabActive
+              ? (t('createJob.preset.successSaved') as string)
+              : (t('createJob.successRedirect') as string)}
           </Alert>
         )}
 
-        <Tabs value={tabValue} onChange={handleTabChange} sx={{ mb: 3 }}>
-          <Tab icon={<WorkflowIcon />} label={t('createJob.tabs.workflows') as string} />
-          <Tab icon={<WorkIcon />} label={t('createJob.tabs.presetJobs') as string} />
-          <Tab icon={<CustomIcon />} label={t('createJob.tabs.customJob') as string} />
-        </Tabs>
+        {/* Post-save warnings (GH #169): refs the backend could not translate
+            into the preset (client-specific, potfile, ephemeral wordlists). */}
+        {success && presetTabActive && presetWarnings.length > 0 && (
+          <Alert severity="warning" sx={{ mb: 2 }}>
+            {t('createJob.preset.droppedLead') as string}
+            <Box component="ul" sx={{ mt: 1, mb: 0, pl: 3 }}>
+              {presetWarnings.map((w, i) => (
+                <Box key={i} component="li">{w}</Box>
+              ))}
+            </Box>
+          </Alert>
+        )}
+
+        {cloneSource ? (
+          /* Clone mode (GH #156/#169): two tabs — recreate as a new job
+             (default, the prefilled custom flow) or save as a preset
+             (admin-only). */
+          <Tabs value={cloneTab} onChange={handleCloneTabChange} sx={{ mb: 3 }}>
+            <Tab icon={<CustomIcon />} label={t('createJob.cloneTabs.newJob') as string} />
+            {isAdmin && <Tab icon={<WorkIcon />} label={t('createJob.cloneTabs.preset') as string} />}
+          </Tabs>
+        ) : (
+          <Tabs value={tabValue} onChange={handleTabChange} sx={{ mb: 3 }}>
+            <Tab icon={<WorkflowIcon />} label={t('createJob.tabs.workflows') as string} />
+            <Tab icon={<WorkIcon />} label={t('createJob.tabs.presetJobs') as string} />
+            <Tab icon={<CustomIcon />} label={t('createJob.tabs.customJob') as string} />
+          </Tabs>
+        )}
 
         {loadingJobs ? (
           <Box display="flex" justifyContent="center" p={3}>
@@ -945,817 +1885,32 @@ export default function CreateJobDialog({
             )}
 
             {/* Custom Job Tab */}
-            {tabValue === 2 && (
+            {(tabValue === 2 || (cloneSource && cloneTab === 0)) && customJobForm}
+
+            {/* Preset tab (GH #169): save the cloned config as a named,
+                reusable preset. Admin-only; preset_jobs are admin-managed. */}
+            {cloneSource && isAdmin && cloneTab === 1 && (
               <Box>
-                <Grid container spacing={3}>
-                  <Grid item xs={12}>
-                    <TextField
-                      fullWidth
-                      label={t('createJob.form.jobName') as string}
-                      placeholder={t('createJob.form.jobNamePlaceholder') as string}
-                      value={customJob.name}
-                      onChange={(e) => setCustomJob(prev => ({ ...prev, name: e.target.value }))}
-                      helperText={t('createJob.form.jobNameHelper') as string}
-                    />
-                  </Grid>
-
-                  {/* Engine selector — only when the John gate is on. With it off
-                      this is not rendered and the engine is implicitly hashcat,
-                      so the form is identical to pre-John. Selecting John
-                      restricts the attack modes to wordlist (0) and mask (3). */}
-                  {johnEnabled && (
-                    <Grid item xs={12} sm={isJohn ? 6 : 12}>
-                      <FormControl fullWidth>
-                        <InputLabel>{t('createJob.form.engineLabel') as string}</InputLabel>
-                        <Select
-                          value={engine}
-                          onChange={(e) => {
-                            const newEngine = e.target.value as EngineId;
-                            setEngine(newEngine);
-                            if (newEngine === 'john') {
-                              // John can only run wordlist (0) / mask (3): reset the
-                              // attack mode if the current one is not supported. John
-                              // also does not support mask increment this release, so
-                              // force increment_mode off either way (a stale value would
-                              // otherwise be submitted and rejected by the backend).
-                              if (![0, 3].includes(customJob.attack_mode)) {
-                                setCustomJob(prev => ({
-                                  ...prev,
-                                  attack_mode: 0,
-                                  wordlist_ids: [],
-                                  rule_ids: [],
-                                  mask: '',
-                                  association_wordlist_id: undefined,
-                                  custom_charsets: null,
-                                  custom_charset_file_ids: null,
-                                  hex_charset: false,
-                                  increment_mode: 'off'
-                                }));
-                                setCombWordlist1('');
-                                setCombWordlist2('');
-                                setSelectedAssociationWordlist('');
-                              } else {
-                                setCustomJob(prev => ({ ...prev, increment_mode: 'off' }));
-                              }
-                            }
-                          }}
-                          label={t('createJob.form.engineLabel') as string}
-                        >
-                          <MenuItem value="hashcat">{t('createJob.form.engineHashcat') as string}</MenuItem>
-                          <MenuItem value="john">{t('createJob.form.engineJohn') as string}</MenuItem>
-                        </Select>
-                        <FormHelperText>{t('createJob.form.engineHelper') as string}</FormHelperText>
-                      </FormControl>
-                    </Grid>
-                  )}
-
-                  {/* John compute preference (auto/cpu/opencl) — John only. */}
-                  {isJohn && (
-                    <Grid item xs={12} sm={6}>
-                      <FormControl fullWidth>
-                        <InputLabel>{t('createJob.form.johnComputeLabel') as string}</InputLabel>
-                        <Select
-                          value={johnCompute}
-                          onChange={(e) => setJohnCompute(e.target.value as JohnCompute)}
-                          label={t('createJob.form.johnComputeLabel') as string}
-                        >
-                          <MenuItem value="auto">{t('createJob.form.johnComputeAuto') as string}</MenuItem>
-                          <MenuItem value="cpu">{t('createJob.form.johnComputeCpu') as string}</MenuItem>
-                          <MenuItem value="opencl">{t('createJob.form.johnComputeOpencl') as string}</MenuItem>
-                        </Select>
-                        <FormHelperText>{t('createJob.form.johnComputeHelper') as string}</FormHelperText>
-                      </FormControl>
-                    </Grid>
-                  )}
-
-                  <Grid item xs={12} sm={6}>
-                    <FormControl fullWidth>
-                      <InputLabel>{t('createJob.form.attackModeLabel') as string}</InputLabel>
-                      <Select
-                        value={customJob.attack_mode}
-                        onChange={(e) => {
-                          const newMode = e.target.value as number;
-                          setCustomJob(prev => ({
-                            ...prev,
-                            attack_mode: newMode,
-                            wordlist_ids: [],
-                            rule_ids: [],
-                            mask: '',
-                            association_wordlist_id: undefined,
-                            custom_charsets: null,
-                            custom_charset_file_ids: null,
-                            hex_charset: false
-                          }));
-                          // Reset combination wordlist state
-                          setCombWordlist1('');
-                          setCombWordlist2('');
-                          // Reset association wordlist state
-                          setSelectedAssociationWordlist('');
-                        }}
-                        label={t('createJob.form.attackModeLabel') as string}
-                      >
-                        <MenuItem value={0}>{t('createJob.form.attackModeDictionary') as string}</MenuItem>
-                        {!isJohn && <MenuItem value={1}>{t('createJob.form.attackModeCombination') as string}</MenuItem>}
-                        <MenuItem value={3}>{t('createJob.form.attackModeBruteforce') as string}</MenuItem>
-                        {!isJohn && <MenuItem value={6}>{t('createJob.form.attackModeHybridWordlistMask') as string}</MenuItem>}
-                        {!isJohn && <MenuItem value={7}>{t('createJob.form.attackModeHybridMaskWordlist') as string}</MenuItem>}
-                        {!isJohn && (
-                          <MenuItem
-                            value={9}
-                            disabled={hasMixedWorkFactors || associationWordlists.length === 0}
-                          >
-                            {t('createJob.form.attackModeAssociation') as string}
-                            {hasMixedWorkFactors && (t('createJob.form.associationBlockedMixed') as string)}
-                            {!hasMixedWorkFactors && associationWordlists.length === 0 && (t('createJob.form.associationNoWordlists') as string)}
-                          </MenuItem>
-                        )}
-                      </Select>
-                    </FormControl>
-                  </Grid>
-
-                  <Grid item xs={12} sm={6}>
-                    <BinaryVersionSelector
-                      value={customJob.binary_version}
-                      onChange={(value) => setCustomJob(prev => ({ ...prev, binary_version: value }))}
-                      margin="none"
-                      engine={isJohn ? 'john' : undefined}
-                      helperText={t('createJob.form.binaryVersionHelper') as string}
-                    />
-                  </Grid>
-
-                  {/* Attack mode 0 (Dictionary): Wordlists → Rules */}
-                  {customJob.attack_mode === 0 && (
-                    <>
-                      <Grid item xs={12}>
-                        <Autocomplete
-                          multiple
-                          options={combinedWordlistOptions}
-                          groupBy={(option) => option.category}
-                          getOptionLabel={(option) => {
-                            const sizeStr = option.file_size >= 1024 * 1024
-                              ? `${(option.file_size / 1024 / 1024).toFixed(2)} MB`
-                              : `${(option.file_size / 1024).toFixed(1)} KB`;
-                            if (option.line_count) {
-                              return `${option.name} (${option.line_count.toLocaleString()} lines, ${sizeStr})`;
-                            }
-                            return `${option.name} (${sizeStr})`;
-                          }}
-                          value={combinedWordlistOptions.filter(w => customJob.wordlist_ids.includes(w.id))}
-                          onChange={(e, newValue) => {
-                            setCustomJob(prev => ({
-                              ...prev,
-                              wordlist_ids: newValue.map(w => w.id)
-                            }));
-                          }}
-                          isOptionEqualToValue={(option, value) => option.id === value.id}
-                          renderInput={(params) => (
-                            <TextField
-                              {...params}
-                              label={t('createJob.form.wordlists') as string}
-                              placeholder={t('createJob.form.selectWordlists') as string}
-                            />
-                          )}
-                          renderGroup={(params) => (
-                            <li key={params.key}>
-                              <Typography
-                                sx={{
-                                  fontWeight: 'bold',
-                                  fontSize: '0.875rem',
-                                  color: 'text.secondary',
-                                  px: 2,
-                                  py: 1,
-                                  bgcolor: 'action.hover'
-                                }}
-                              >
-                                {params.group === 'Client Specific' ? (t('createJob.form.categoryClientSpecific') as string) : (t('createJob.form.categoryGlobal') as string)}
-                              </Typography>
-                              <ul style={{ padding: 0 }}>{params.children}</ul>
-                            </li>
-                          )}
-                        />
-                      </Grid>
-                      <Grid item xs={12}>
-                        <Autocomplete
-                          options={engineFilteredRules}
-                          getOptionLabel={(option) => t('createJob.form.ruleOptionLabel', { name: option.name, count: option.rule_count }) as string}
-                          value={engineFilteredRules.find(r => customJob.rule_ids.includes(String(r.id))) || null}
-                          onChange={(e, newValue) => {
-                            setCustomJob(prev => ({
-                              ...prev,
-                              rule_ids: newValue ? [String(newValue.id)] : []
-                            }));
-                          }}
-                          renderInput={(params) => (
-                            <TextField
-                              {...params}
-                              label={t('createJob.form.ruleOptional') as string}
-                              placeholder={t('createJob.form.selectRule') as string}
-                            />
-                          )}
-                        />
-                      </Grid>
-                    </>
-                  )}
-
-                  {/* Attack mode 1 (Combination): Two separate wordlist selectors */}
-                  {customJob.attack_mode === 1 && (
-                    <>
-                      <Grid item xs={12} sm={6}>
-                        <FormControl fullWidth required>
-                          <InputLabel shrink>{t('createJob.form.firstWordlist') as string}</InputLabel>
-                          <Select
-                            value={combWordlist1}
-                            onChange={(e) => {
-                              const value = e.target.value as string;
-                              setCombWordlist1(value);
-                              setCustomJob(prev => ({
-                                ...prev,
-                                wordlist_ids: [value, combWordlist2].filter(Boolean)
-                              }));
-                            }}
-                            label={t('createJob.form.firstWordlist') as string}
-                            displayEmpty
-                          >
-                            <MenuItem value="" disabled><em>{t('createJob.form.selectFirstWordlist') as string}</em></MenuItem>
-                            {combinedWordlistOptions.filter(w => w.category === 'Client Specific').length > 0 && (
-                              <ListSubheader>{t('createJob.form.categoryClientSpecific') as string}</ListSubheader>
-                            )}
-                            {combinedWordlistOptions
-                              .filter(w => w.category === 'Client Specific')
-                              .map((w) => (
-                                <MenuItem key={`first-${w.id}`} value={w.id}>
-                                  {w.line_count
-                                    ? t('createJob.form.wordlistOptionWithLines', { name: w.name, lines: w.line_count.toLocaleString() })
-                                    : t('createJob.form.wordlistOptionWithSize', { name: w.name, size: (w.file_size / 1024 / 1024).toFixed(2) })}
-                                </MenuItem>
-                              ))
-                            }
-                            {combinedWordlistOptions.filter(w => w.category === 'Global').length > 0 && (
-                              <ListSubheader>{t('createJob.form.categoryGlobal') as string}</ListSubheader>
-                            )}
-                            {combinedWordlistOptions
-                              .filter(w => w.category === 'Global')
-                              .map((w) => (
-                                <MenuItem key={`first-${w.id}`} value={w.id}>
-                                  {t('createJob.form.wordlistOptionWithSize', { name: w.name, size: (w.file_size / 1024 / 1024).toFixed(2) })}
-                                </MenuItem>
-                              ))
-                            }
-                          </Select>
-                        </FormControl>
-                      </Grid>
-                      <Grid item xs={12} sm={6}>
-                        <FormControl fullWidth required>
-                          <InputLabel shrink>{t('createJob.form.secondWordlist') as string}</InputLabel>
-                          <Select
-                            value={combWordlist2}
-                            onChange={(e) => {
-                              const value = e.target.value as string;
-                              setCombWordlist2(value);
-                              setCustomJob(prev => ({
-                                ...prev,
-                                wordlist_ids: [combWordlist1, value].filter(Boolean)
-                              }));
-                            }}
-                            label={t('createJob.form.secondWordlist') as string}
-                            displayEmpty
-                          >
-                            <MenuItem value="" disabled><em>{t('createJob.form.selectSecondWordlist') as string}</em></MenuItem>
-                            {combinedWordlistOptions.filter(w => w.category === 'Client Specific').length > 0 && (
-                              <ListSubheader>{t('createJob.form.categoryClientSpecific') as string}</ListSubheader>
-                            )}
-                            {combinedWordlistOptions
-                              .filter(w => w.category === 'Client Specific')
-                              .map((w) => (
-                                <MenuItem key={`second-${w.id}`} value={w.id}>
-                                  {w.line_count
-                                    ? t('createJob.form.wordlistOptionWithLines', { name: w.name, lines: w.line_count.toLocaleString() })
-                                    : t('createJob.form.wordlistOptionWithSize', { name: w.name, size: (w.file_size / 1024 / 1024).toFixed(2) })}
-                                </MenuItem>
-                              ))
-                            }
-                            {combinedWordlistOptions.filter(w => w.category === 'Global').length > 0 && (
-                              <ListSubheader>{t('createJob.form.categoryGlobal') as string}</ListSubheader>
-                            )}
-                            {combinedWordlistOptions
-                              .filter(w => w.category === 'Global')
-                              .map((w) => (
-                                <MenuItem key={`second-${w.id}`} value={w.id}>
-                                  {t('createJob.form.wordlistOptionWithSize', { name: w.name, size: (w.file_size / 1024 / 1024).toFixed(2) })}
-                                </MenuItem>
-                              ))
-                            }
-                          </Select>
-                        </FormControl>
-                      </Grid>
-                    </>
-                  )}
-
-                  {/* Attack mode 3 (Brute Force): Mask + Custom Charsets */}
-                  {customJob.attack_mode === 3 && (
-                    <>
-                      <Grid item xs={12}>
-                        <TextField
-                          fullWidth
-                          label={t('createJob.form.mask') as string}
-                          value={customJob.mask}
-                          onChange={(e) => setCustomJob(prev => ({ ...prev, mask: e.target.value }))}
-                          placeholder={t('createJob.form.maskPlaceholder') as string}
-                          helperText={t('createJob.form.maskHelper') as string}
-                          required
-                        />
-                      </Grid>
-                      <Grid item xs={12}>
-                        <CharsetInputs
-                          customCharsets={customJob.custom_charsets || {}}
-                          charsetFileIds={customJob.custom_charset_file_ids || {}}
-                          onChange={(charsets, fileIds) => setCustomJob(prev => ({
-                            ...prev,
-                            custom_charsets: Object.keys(charsets).length > 0 ? charsets : null,
-                            custom_charset_file_ids: fileIds && Object.keys(fileIds).length > 0 ? fileIds : null
-                          }))}
-                          mask={customJob.mask}
-                          savedCharsets={savedCharsets}
-                          hexCharset={customJob.hex_charset}
-                          onHexCharsetChange={(hex) => setCustomJob(prev => ({ ...prev, hex_charset: hex }))}
-                        />
-                      </Grid>
-                    </>
-                  )}
-
-                  {/* Attack mode 6 (Hybrid Wordlist + Mask): Wordlists → Mask → Custom Charsets */}
-                  {customJob.attack_mode === 6 && (
-                    <>
-                      <Grid item xs={12}>
-                        <Autocomplete
-                          multiple
-                          options={combinedWordlistOptions}
-                          groupBy={(option) => option.category}
-                          getOptionLabel={(option) => {
-                            const sizeStr = option.file_size >= 1024 * 1024
-                              ? `${(option.file_size / 1024 / 1024).toFixed(2)} MB`
-                              : `${(option.file_size / 1024).toFixed(1)} KB`;
-                            if (option.line_count) {
-                              return `${option.name} (${option.line_count.toLocaleString()} lines, ${sizeStr})`;
-                            }
-                            return `${option.name} (${sizeStr})`;
-                          }}
-                          value={combinedWordlistOptions.filter(w => customJob.wordlist_ids.includes(w.id))}
-                          onChange={(e, newValue) => {
-                            setCustomJob(prev => ({
-                              ...prev,
-                              wordlist_ids: newValue.map(w => w.id)
-                            }));
-                          }}
-                          isOptionEqualToValue={(option, value) => option.id === value.id}
-                          renderInput={(params) => (
-                            <TextField
-                              {...params}
-                              label={t('createJob.form.wordlists') as string}
-                              placeholder={t('createJob.form.selectWordlists') as string}
-                            />
-                          )}
-                          renderGroup={(params) => (
-                            <li key={params.key}>
-                              <Typography
-                                sx={{
-                                  fontWeight: 'bold',
-                                  fontSize: '0.875rem',
-                                  color: 'text.secondary',
-                                  px: 2,
-                                  py: 1,
-                                  bgcolor: 'action.hover'
-                                }}
-                              >
-                                {params.group === 'Client Specific' ? (t('createJob.form.categoryClientSpecific') as string) : (t('createJob.form.categoryGlobal') as string)}
-                              </Typography>
-                              <ul style={{ padding: 0 }}>{params.children}</ul>
-                            </li>
-                          )}
-                        />
-                      </Grid>
-                      <Grid item xs={12}>
-                        <TextField
-                          fullWidth
-                          label={t('createJob.form.mask') as string}
-                          value={customJob.mask}
-                          onChange={(e) => setCustomJob(prev => ({ ...prev, mask: e.target.value }))}
-                          placeholder={t('createJob.form.maskPlaceholder') as string}
-                          helperText={t('createJob.form.maskHelper') as string}
-                          required
-                        />
-                      </Grid>
-                      <Grid item xs={12}>
-                        <CharsetInputs
-                          customCharsets={customJob.custom_charsets || {}}
-                          charsetFileIds={customJob.custom_charset_file_ids || {}}
-                          onChange={(charsets, fileIds) => setCustomJob(prev => ({
-                            ...prev,
-                            custom_charsets: Object.keys(charsets).length > 0 ? charsets : null,
-                            custom_charset_file_ids: fileIds && Object.keys(fileIds).length > 0 ? fileIds : null
-                          }))}
-                          mask={customJob.mask}
-                          savedCharsets={savedCharsets}
-                          hexCharset={customJob.hex_charset}
-                          onHexCharsetChange={(hex) => setCustomJob(prev => ({ ...prev, hex_charset: hex }))}
-                        />
-                      </Grid>
-                    </>
-                  )}
-
-                  {/* Attack mode 7 (Hybrid Mask + Wordlist): Mask → Custom Charsets → Wordlists */}
-                  {customJob.attack_mode === 7 && (
-                    <>
-                      <Grid item xs={12}>
-                        <TextField
-                          fullWidth
-                          label={t('createJob.form.mask') as string}
-                          value={customJob.mask}
-                          onChange={(e) => setCustomJob(prev => ({ ...prev, mask: e.target.value }))}
-                          placeholder={t('createJob.form.maskPlaceholder') as string}
-                          helperText={t('createJob.form.maskHelper') as string}
-                          required
-                        />
-                      </Grid>
-                      <Grid item xs={12}>
-                        <CharsetInputs
-                          customCharsets={customJob.custom_charsets || {}}
-                          charsetFileIds={customJob.custom_charset_file_ids || {}}
-                          onChange={(charsets, fileIds) => setCustomJob(prev => ({
-                            ...prev,
-                            custom_charsets: Object.keys(charsets).length > 0 ? charsets : null,
-                            custom_charset_file_ids: fileIds && Object.keys(fileIds).length > 0 ? fileIds : null
-                          }))}
-                          mask={customJob.mask}
-                          savedCharsets={savedCharsets}
-                          hexCharset={customJob.hex_charset}
-                          onHexCharsetChange={(hex) => setCustomJob(prev => ({ ...prev, hex_charset: hex }))}
-                        />
-                      </Grid>
-                      <Grid item xs={12}>
-                        <Autocomplete
-                          multiple
-                          options={combinedWordlistOptions}
-                          groupBy={(option) => option.category}
-                          getOptionLabel={(option) => {
-                            const sizeStr = option.file_size >= 1024 * 1024
-                              ? `${(option.file_size / 1024 / 1024).toFixed(2)} MB`
-                              : `${(option.file_size / 1024).toFixed(1)} KB`;
-                            if (option.line_count) {
-                              return `${option.name} (${option.line_count.toLocaleString()} lines, ${sizeStr})`;
-                            }
-                            return `${option.name} (${sizeStr})`;
-                          }}
-                          value={combinedWordlistOptions.filter(w => customJob.wordlist_ids.includes(w.id))}
-                          onChange={(e, newValue) => {
-                            setCustomJob(prev => ({
-                              ...prev,
-                              wordlist_ids: newValue.map(w => w.id)
-                            }));
-                          }}
-                          isOptionEqualToValue={(option, value) => option.id === value.id}
-                          renderInput={(params) => (
-                            <TextField
-                              {...params}
-                              label={t('createJob.form.wordlists') as string}
-                              placeholder={t('createJob.form.selectWordlists') as string}
-                            />
-                          )}
-                          renderGroup={(params) => (
-                            <li key={params.key}>
-                              <Typography
-                                sx={{
-                                  fontWeight: 'bold',
-                                  fontSize: '0.875rem',
-                                  color: 'text.secondary',
-                                  px: 2,
-                                  py: 1,
-                                  bgcolor: 'action.hover'
-                                }}
-                              >
-                                {params.group === 'Client Specific' ? (t('createJob.form.categoryClientSpecific') as string) : (t('createJob.form.categoryGlobal') as string)}
-                              </Typography>
-                              <ul style={{ padding: 0 }}>{params.children}</ul>
-                            </li>
-                          )}
-                        />
-                      </Grid>
-                    </>
-                  )}
-
-                  {/* Ephemeral wordlist filter (GH #40) - wordlist-based attacks only */}
-                  {[0, 1, 6, 7].includes(customJob.attack_mode) && customJob.wordlist_ids.length > 0 && (
-                    <Grid item xs={12}>
-                      <FormControlLabel
-                        control={
-                          <Checkbox
-                            checked={filterEnabled}
-                            onChange={(e) => setFilterEnabled(e.target.checked)}
-                          />
-                        }
-                        label={t('createJob.filter.enableLabel') as string}
-                      />
-                      {filterEnabled && (
-                        <Box sx={{ pl: 1, pt: 1 }}>
-                          <Alert severity="info" sx={{ mb: 2 }}>
-                            {t('createJob.filter.ephemeralNotice') as string}
-                          </Alert>
-                          <FilterCriteriaForm
-                            value={customFilter}
-                            onChange={setCustomFilter}
-                            showPreview={false}
-                          />
-                        </Box>
-                      )}
-                    </Grid>
-                  )}
-
-                  {/* Loopback (GH #64) - mutatable attacks only */}
-                  {isLoopbackEligibleMode(customJob.attack_mode, customJob.rule_ids) && (
-                    <Grid item xs={12}>
-                      <FormControlLabel
-                        control={
-                          <Checkbox
-                            checked={customLoopback && !filterEnabled}
-                            disabled={filterEnabled}
-                            onChange={(e) => setCustomLoopback(e.target.checked)}
-                          />
-                        }
-                        label={t('createJob.loopback.label') as string}
-                      />
-                      <FormHelperText>
-                        {filterEnabled
-                          ? (t('createJob.loopback.helperFilterConflict') as string)
-                          : (t('createJob.loopback.helperCustom') as string)}
-                      </FormHelperText>
-                    </Grid>
-                  )}
-
-                  {/* Increment Mode - only for mask-based attacks.
-                      Hidden for John: mask increment is unsupported this release. */}
-                  {!isJohn && (customJob.attack_mode === 3 || customJob.attack_mode === 6 || customJob.attack_mode === 7) && (
-                    <>
-                      <Grid item xs={12}>
-                        <FormControl fullWidth>
-                          <InputLabel>{t('createJob.form.incrementModeLabel') as string}</InputLabel>
-                          <Select
-                            value={customJob.increment_mode}
-                            onChange={(e) => setCustomJob(prev => ({ ...prev, increment_mode: e.target.value }))}
-                            label={t('createJob.form.incrementModeLabel') as string}
-                          >
-                            <MenuItem value="off">{t('createJob.form.incrementModeOff') as string}</MenuItem>
-                            <MenuItem value="increment">{t('createJob.form.incrementModeForward') as string}</MenuItem>
-                            <MenuItem value="increment_inverse">{t('createJob.form.incrementModeInverse') as string}</MenuItem>
-                          </Select>
-                          <FormHelperText>
-                            {t('createJob.form.incrementModeHelper') as string}
-                          </FormHelperText>
-                        </FormControl>
-                      </Grid>
-
-                      {customJob.increment_mode !== 'off' && (
-                        <Grid item xs={12}>
-                          <Grid container spacing={2}>
-                            <Grid item xs={6}>
-                              <TextField
-                                fullWidth
-                                label={t('createJob.form.minLength') as string}
-                                type="number"
-                                value={customJob.increment_min || ''}
-                                onChange={(e) => setCustomJob(prev => ({
-                                  ...prev,
-                                  increment_min: e.target.value ? parseInt(e.target.value) : undefined
-                                }))}
-                                inputProps={{ min: 1 }}
-                              />
-                            </Grid>
-                            <Grid item xs={6}>
-                              <TextField
-                                fullWidth
-                                label={t('createJob.form.maxLength') as string}
-                                type="number"
-                                value={customJob.increment_max || ''}
-                                onChange={(e) => setCustomJob(prev => ({
-                                  ...prev,
-                                  increment_max: e.target.value ? parseInt(e.target.value) : undefined
-                                }))}
-                                inputProps={{ min: 1 }}
-                              />
-                            </Grid>
-                          </Grid>
-                        </Grid>
-                      )}
-                    </>
-                  )}
-
-                  {/* Attack mode 9 (Association): Association wordlist + optional rules */}
-                  {customJob.attack_mode === 9 && (
-                    <>
-                      <Grid item xs={12}>
-                        <Alert severity="info" sx={{ mb: 2 }}>
-                          <Typography variant="body2">
-                            {t('createJob.association.explainer', { hashCount: totalHashes.toLocaleString() })}
-                          </Typography>
-                        </Alert>
-                        <Alert severity="warning" sx={{ mb: 2 }}>
-                          <Typography variant="body2">
-                            <Trans t={t} i18nKey="createJob.association.falsePositiveWarning" components={{ strong: <strong /> }} />
-                          </Typography>
-                        </Alert>
-                      </Grid>
-                      <Grid item xs={12}>
-                        <FormControl fullWidth required>
-                          <InputLabel shrink>{t('createJob.association.wordlistLabel') as string}</InputLabel>
-                          <Select
-                            value={selectedAssociationWordlist}
-                            onChange={(e) => {
-                              const value = e.target.value as string;
-                              setSelectedAssociationWordlist(value);
-                              setCustomJob(prev => ({
-                                ...prev,
-                                association_wordlist_id: value || undefined
-                              }));
-                            }}
-                            label={t('createJob.association.wordlistLabel') as string}
-                            displayEmpty
-                          >
-                            <MenuItem value="" disabled><em>{t('createJob.association.selectWordlist') as string}</em></MenuItem>
-                            {associationWordlists.map((w) => (
-                              <MenuItem key={w.id} value={w.id}>
-                                {t('createJob.association.wordlistOptionLabel', {
-                                  name: w.file_name,
-                                  lines: w.line_count.toLocaleString(),
-                                  size: (w.file_size / 1024).toFixed(1)
-                                }) as string}
-                              </MenuItem>
-                            ))}
-                          </Select>
-                          <FormHelperText>
-                            {t('createJob.association.wordlistHelper') as string}
-                          </FormHelperText>
-                        </FormControl>
-                      </Grid>
-                      <Grid item xs={12}>
-                        <Autocomplete
-                          options={engineFilteredRules}
-                          getOptionLabel={(option) => t('createJob.form.ruleOptionLabel', { name: option.name, count: option.rule_count }) as string}
-                          value={engineFilteredRules.find(r => customJob.rule_ids.includes(String(r.id))) || null}
-                          onChange={(e, newValue) => {
-                            setCustomJob(prev => ({
-                              ...prev,
-                              rule_ids: newValue ? [String(newValue.id)] : []
-                            }));
-                          }}
-                          renderInput={(params) => (
-                            <TextField
-                              {...params}
-                              label={t('createJob.form.ruleOptional') as string}
-                              placeholder={t('createJob.form.selectRule') as string}
-                            />
-                          )}
-                        />
-                      </Grid>
-                    </>
-                  )}
-
-                  <Grid item xs={12} sm={6}>
-                    <TextField
-                      fullWidth
-                      label={t('createJob.form.priority') as string}
-                      type="number"
-                      value={customJob.priority}
-                      onChange={(e) => {
-                        const value = parseInt(e.target.value) || 0;
-                        setCustomJob(prev => ({ ...prev, priority: value }));
-                      }}
-                      inputProps={{ min: 1, max: 1000 }}
-                      helperText={t('createJob.form.priorityHelper') as string}
-                    />
-                  </Grid>
-
-                  <Grid item xs={12} sm={6}>
-                    <TextField
-                      fullWidth
-                      label={t('createJob.form.chunkDuration') as string}
-                      type="number"
-                      value={customJob.chunk_duration}
-                      onChange={(e) => {
-                        const value = e.target.value === '' ? 0 : parseInt(e.target.value) || 0;
-                        setCustomJob(prev => ({ ...prev, chunk_duration: value }));
-                      }}
-                      helperText={t('createJob.form.chunkDurationHelper') as string}
-                    />
-                  </Grid>
-
-                  <Grid item xs={12} sm={6}>
-                    <TextField
-                      fullWidth
-                      label={t('createJob.form.maxAgents') as string}
-                      type="number"
-                      value={customJob.max_agents}
-                      onChange={(e) => {
-                        let value = parseInt(e.target.value) || 0;
-                        if (value < 0) value = 0;
-                        if (maxAgentsLimit > 0 && value > maxAgentsLimit) {
-                          value = maxAgentsLimit;
-                        }
-                        setCustomJob(prev => ({ ...prev, max_agents: value }));
-                      }}
-                      inputProps={{ min: 0, max: maxAgentsLimit > 0 ? maxAgentsLimit : undefined }}
-                      helperText={
-                        maxAgentsLimit > 0
-                          ? (t('createJob.form.maxAgentsHelperLimited', { limit: maxAgentsLimit }) as string)
-                          : (t('createJob.form.maxAgentsHelper') as string)
-                      }
-                    />
-                  </Grid>
-
-                  {/* Cloud burst (opt-in). Deliberately separate from Max Agents:
-                      a rented instance is dedicated to this job and paid for by
-                      the client, so it must not consume the shared-pool budget. */}
-                  <Grid item xs={12} sm={6}>
-                    <FormControlLabel
-                      control={
-                        <Checkbox
-                          checked={customJob.cloud_burst_enabled}
-                          onChange={(e) => setCustomJob(prev => ({ ...prev, cloud_burst_enabled: e.target.checked }))}
-                        />
-                      }
-                      label={t('createJob.cloud.allowBurst') as string}
-                      sx={{ mt: 1 }}
-                    />
-                    <Typography variant="caption" color="text.secondary" display="block">
-                      {t('createJob.cloud.allowBurstHelper') as string}
-                    </Typography>
-                  </Grid>
-
-                  {/* Peer-host opt-in. Separate from the burst toggle above
-                      because they are separate decisions: bursting is about
-                      spending money, this is about WHOSE MACHINE the client's
-                      hashes land on. Without it the job simply does not see
-                      peer offers and may still rent secure capacity. */}
-                  {customJob.cloud_burst_enabled && (
-                    <Grid item xs={12}>
-                      <FormControlLabel
-                        control={
-                          <Checkbox
-                            checked={customJob.cloud_allow_community_hosts}
-                            onChange={(e) => setCustomJob(prev => ({ ...prev, cloud_allow_community_hosts: e.target.checked }))}
-                          />
-                        }
-                        label={t('createJob.cloud.allowPeerHosts') as string}
-                      />
-                      <Alert severity="warning" sx={{ mt: 1 }}>
-                        <Trans t={t} i18nKey="createJob.cloud.peerHostsWarning" components={{ strong: <strong /> }} />
-                      </Alert>
-                    </Grid>
-                  )}
-
-                  {customJob.cloud_burst_enabled && (
-                    <Grid item xs={12} sm={6}>
-                      <TextField
-                        fullWidth
-                        label={t('createJob.cloud.maxInstances') as string}
-                        type="number"
-                        value={customJob.cloud_max_instances ?? ''}
-                        onChange={(e) => {
-                          const raw = e.target.value;
-                          setCustomJob(prev => ({
-                            ...prev,
-                            cloud_max_instances: raw === '' ? undefined : Math.max(1, parseInt(raw) || 1)
-                          }));
-                        }}
-                        inputProps={{ min: 1 }}
-                        helperText={t('createJob.cloud.maxInstancesHelper') as string}
-                      />
-                    </Grid>
-                  )}
-
-                  <Grid item xs={12} sm={6}>
-                    <FormControlLabel
-                      control={
-                        <Checkbox
-                          checked={customJob.allow_high_priority_override}
-                          onChange={(e) => setCustomJob(prev => ({ ...prev, allow_high_priority_override: e.target.checked }))}
-                        />
-                      }
-                      label={t('createJob.form.allowHighPriorityOverride') as string}
-                      sx={{ mt: 1 }}
-                    />
-                  </Grid>
-
-                  {/* Additional Hashcat Arguments */}
-                  <Grid item xs={12}>
-                    <TextField
-                      fullWidth
-                      label={t('createJob.additionalArgs') as string}
-                      value={customJob.additional_args || ''}
-                      onChange={(e) => setCustomJob(prev => ({ ...prev, additional_args: e.target.value }))}
-                      placeholder={t('createJob.form.additionalArgsPlaceholder') as string}
-                      helperText={t('createJob.additionalArgsHelper') as string}
-                    />
-                  </Grid>
-                </Grid>
+                {customJob.attack_mode === 9 && (
+                  <Alert severity="warning" sx={{ mb: 2 }}>
+                    {t('createJob.preset.associationBlocked') as string}
+                  </Alert>
+                )}
+                {hasClientWordlistRefs && (
+                  <Alert severity="info" sx={{ mb: 2 }}>
+                    {t('createJob.preset.clientRefsDropped') as string}
+                  </Alert>
+                )}
+                <TextField
+                  fullWidth
+                  required
+                  label={t('createJob.preset.nameLabel') as string}
+                  value={presetName}
+                  onChange={(e) => setPresetName(e.target.value)}
+                  helperText={t('createJob.preset.nameHelper') as string}
+                  sx={{ mb: 3 }}
+                />
+                {customJobForm}
               </Box>
             )}
           </>
@@ -1771,11 +1926,14 @@ export default function CreateJobDialog({
           variant="contained"
           disabled={loading || (
             tabValue === 0 && selectedWorkflows.length === 0 ||
-            tabValue === 1 && selectedPresetJobs.length === 0
+            tabValue === 1 && selectedPresetJobs.length === 0 ||
+            (presetTabActive && (!presetName.trim() || customJob.attack_mode === 9))
           )}
           startIcon={loading && <CircularProgress size={20} />}
         >
-          {loading ? loadingMessage : (t('createJob.submit') as string)}
+          {loading ? loadingMessage : (presetTabActive
+            ? (t('createJob.preset.submit') as string)
+            : (t('createJob.submit') as string))}
         </Button>
       </DialogActions>
     </Dialog>

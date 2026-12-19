@@ -259,7 +259,22 @@
       "additionalArgsPlaceholder": "p. ej., -w 4 -O --force"
     },
     "cloneTitle": "Clonar el trabajo \"{{source}}\" para \"{{name}}\"",
-    "cloneNotice": "Rellenado a partir del trabajo \"{{source}}\". Revise la configuración de abajo y envíela para crear el nuevo trabajo."
+    "cloneNotice": "Rellenado a partir del trabajo \"{{source}}\". Revise la configuración de abajo y envíela para crear el nuevo trabajo.",
+    "cloneTabs": {
+      "newJob": "Nuevo trabajo",
+      "preset": "Predefinido"
+    },
+    "preset": {
+      "nameLabel": "Nombre del predefinido",
+      "nameHelper": "Se guarda como predefinido reutilizable, utilizable en cualquier lista de hashes",
+      "nameRequired": "El nombre del predefinido es obligatorio",
+      "associationBlocked": "Los ataques de asociación no se pueden guardar como predefinidos: la lista de palabras de asociación es específica de una sola lista de hashes.",
+      "clientRefsDropped": "Las listas de palabras y potfiles específicos del cliente no se pueden guardar en un predefinido y se descartarán al guardar.",
+      "submit": "Guardar predefinido",
+      "loadingSaving": "Guardando predefinido...",
+      "successSaved": "Predefinido guardado correctamente",
+      "droppedLead": "Estos recursos del trabajo no se pudieron guardar en el predefinido:"
+    }
   },
   "confirmDelete": {
     "title": "Confirmar eliminación",

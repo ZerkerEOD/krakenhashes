@@ -237,7 +237,22 @@
       "additionalArgsPlaceholder": "ví dụ: -w 4 -O --force"
     },
     "cloneTitle": "Nhân bản công việc \"{{source}}\" cho \"{{name}}\"",
-    "cloneNotice": "Được điền sẵn từ công việc \"{{source}}\". Xem lại cài đặt bên dưới rồi gửi để tạo công việc mới."
+    "cloneNotice": "Được điền sẵn từ công việc \"{{source}}\". Xem lại cài đặt bên dưới rồi gửi để tạo công việc mới.",
+    "cloneTabs": {
+      "newJob": "Công việc mới",
+      "preset": "Cài sẵn"
+    },
+    "preset": {
+      "nameLabel": "Tên cấu hình cài sẵn",
+      "nameHelper": "Được lưu dưới dạng cấu hình cài sẵn tái sử dụng, dùng được cho mọi danh sách băm",
+      "nameRequired": "Tên cấu hình cài sẵn là bắt buộc",
+      "associationBlocked": "Tấn công kết hợp không thể lưu dưới dạng cài sẵn: danh sách từ kết hợp gắn riêng với một danh sách băm cụ thể.",
+      "clientRefsDropped": "Danh sách từ và potfile dành riêng cho khách hàng không thể lưu trong cấu hình cài sẵn và sẽ bị loại bỏ khi lưu.",
+      "submit": "Lưu cấu hình cài sẵn",
+      "loadingSaving": "Đang lưu cấu hình cài sẵn...",
+      "successSaved": "Đã lưu cấu hình cài sẵn thành công",
+      "droppedLead": "Các tài nguyên công việc này không thể lưu trong cấu hình cài sẵn:"
+    }
   },
   "confirmDelete": {
     "title": "Xác nhận xóa",

@@ -10,6 +10,7 @@ import (
 	"github.com/ZerkerEOD/krakenhashes/backend/internal/models"
 	"github.com/ZerkerEOD/krakenhashes/backend/internal/repository"
 	"github.com/ZerkerEOD/krakenhashes/backend/internal/services"
+	"github.com/ZerkerEOD/krakenhashes/backend/internal/wordlist"
 	"github.com/ZerkerEOD/krakenhashes/backend/pkg/debug"
 	"github.com/ZerkerEOD/krakenhashes/backend/pkg/httputil"
 
@@ -22,14 +23,19 @@ type AdminJobsHandler struct {
 	presetJobService services.AdminPresetJobService
 	workflowService  services.AdminJobWorkflowService
 	charsetRepo      repository.CustomCharsetRepository
+	// wordlistStore resolves global wordlist rows when saving a cloned job's
+	// config as a preset (GH #169): ephemeral/filtered wordlists cannot be
+	// referenced by a preset and are pruned before creation.
+	wordlistStore wordlist.WordlistStore
 }
 
 // NewAdminJobsHandler creates a new handler for admin job routes.
-func NewAdminJobsHandler(presetJobService services.AdminPresetJobService, workflowService services.AdminJobWorkflowService, charsetRepo repository.CustomCharsetRepository) *AdminJobsHandler {
+func NewAdminJobsHandler(presetJobService services.AdminPresetJobService, workflowService services.AdminJobWorkflowService, charsetRepo repository.CustomCharsetRepository, wordlistStore wordlist.WordlistStore) *AdminJobsHandler {
 	return &AdminJobsHandler{
 		presetJobService: presetJobService,
 		workflowService:  workflowService,
 		charsetRepo:      charsetRepo,
+		wordlistStore:    wordlistStore,
 	}
 }
 
@@ -72,6 +78,29 @@ func (h *AdminJobsHandler) resolveCharsetFileIDs(ctx context.Context, fileIDs ma
 	return charsetFiles, nil
 }
 
+// hexCharsetError validates the hex-charset consistency rules shared by both
+// preset creation paths. It returns an empty string when the config is valid,
+// otherwise the user-facing error message.
+func (h *AdminJobsHandler) hexCharsetError(job models.PresetJob) string {
+	if !job.HexCharset || len(job.CustomCharsets) == 0 {
+		return ""
+	}
+	for slot, def := range job.CustomCharsets {
+		if def == "" {
+			continue
+		}
+		if len(def)%2 != 0 {
+			return fmt.Sprintf("Hex charset mode is enabled but charset in slot %s has odd length (%d chars) — hex charsets must be even-length byte pairs", slot, len(def))
+		}
+		for i, c := range def {
+			if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F')) {
+				return fmt.Sprintf("Hex charset mode is enabled but charset in slot %s contains non-hex character %q at position %d", slot, string(c), i)
+			}
+		}
+	}
+	return ""
+}
+
 func (h *AdminJobsHandler) CreatePresetJob(w http.ResponseWriter, r *http.Request) {
 	var req presetJobRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
@@ -100,24 +129,9 @@ func (h *AdminJobsHandler) CreatePresetJob(w http.ResponseWriter, r *http.Reques
 	}
 
 	// Validate hex charset consistency
-	if job.HexCharset && len(job.CustomCharsets) > 0 {
-		for slot, def := range job.CustomCharsets {
-			if def == "" {
-				continue
-			}
-			if len(def)%2 != 0 {
-				httputil.RespondWithError(w, http.StatusBadRequest,
-					fmt.Sprintf("Hex charset mode is enabled but charset in slot %s has odd length (%d chars) — hex charsets must be even-length byte pairs", slot, len(def)))
-				return
-			}
-			for i, c := range def {
-				if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F')) {
-					httputil.RespondWithError(w, http.StatusBadRequest,
-						fmt.Sprintf("Hex charset mode is enabled but charset in slot %s contains non-hex character %q at position %d", slot, string(c), i))
-					return
-				}
-			}
-		}
+	if msg := h.hexCharsetError(job); msg != "" {
+		httputil.RespondWithError(w, http.StatusBadRequest, msg)
+		return
 	}
 
 	createdJob, err := h.presetJobService.CreatePresetJob(r.Context(), job)
