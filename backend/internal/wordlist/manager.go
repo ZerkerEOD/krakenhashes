@@ -52,7 +52,7 @@ type Manager interface {
 	UpdateWordlistComplete(ctx context.Context, id int, md5Hash string, fileSize int64, wordCount int64) error
 	AddWordlistTag(ctx context.Context, id int, tag string, userID uuid.UUID) error
 	DeleteWordlistTag(ctx context.Context, id int, tag string) error
-	GetWordlistPath(filename string, wordlistType string) string
+	GetWordlistPath(filename string, wordlistType string) (string, error)
 	CountWordsInFile(filepath string) (int64, error)
 	CalculateFileMD5(filepath string) (string, error)
 
@@ -517,11 +517,15 @@ func (m *manager) DeleteWordlistTag(ctx context.Context, id int, tag string) err
 	return m.store.DeleteWordlistTag(ctx, id, tag)
 }
 
-// GetWordlistPath returns the full path to a wordlist file
-func (m *manager) GetWordlistPath(filename string, wordlistType string) string {
+// GetWordlistPath returns the full path to a wordlist file. The filename may
+// itself carry a subdirectory. The result is guaranteed to stay inside the
+// wordlists base directory: a filename that would traverse out of it (from a
+// compromised or badly-written database row) yields an error instead of a
+// path outside the tree.
+func (m *manager) GetWordlistPath(filename string, wordlistType string) (string, error) {
 	// Check if the filename already contains a subdirectory
 	if strings.Contains(filename, string(filepath.Separator)) {
-		return filepath.Join(m.wordlistsBaseDir(), filename)
+		return fsutil.JoinUnderBase(m.wordlistsBaseDir(), filename)
 	}
 
 	// If no wordlist type is provided, use a default
@@ -541,7 +545,7 @@ func (m *manager) GetWordlistPath(filename string, wordlistType string) string {
 	}
 
 	// Place in appropriate subdirectory
-	return filepath.Join(m.wordlistsBaseDir(), wordlistType, filename)
+	return fsutil.JoinUnderBase(m.wordlistsBaseDir(), wordlistType, filename)
 }
 
 // CountWordsInFile counts the number of words in a file
@@ -1154,7 +1158,10 @@ func (m *manager) PreviewFilter(ctx context.Context, parentID int, f models.Word
 		sampleLines = 1000000
 	}
 
-	srcPath := m.GetWordlistPath(parent.FileName, parent.WordlistType)
+	srcPath, err := m.GetWordlistPath(parent.FileName, parent.WordlistType)
+	if err != nil {
+		return nil, fmt.Errorf("resolve parent wordlist path: %w", err)
+	}
 	reader, err := openWordlistReader(srcPath)
 	if err != nil {
 		return nil, err
@@ -1273,7 +1280,10 @@ func (m *manager) MaterializeEphemeralWordlist(ctx context.Context, words []stri
 		base = "loopback"
 	}
 	fileName := filepath.Join("custom", fmt.Sprintf("%s%s_%s.txt", EphemeralFilenamePrefix, base, uuid.New().String()[:8]))
-	dstPath := m.GetWordlistPath(fileName, "custom")
+	dstPath, err := m.GetWordlistPath(fileName, "custom")
+	if err != nil {
+		return nil, fmt.Errorf("resolve ephemeral wordlist path: %w", err)
+	}
 
 	if err := os.MkdirAll(filepath.Dir(dstPath), 0755); err != nil {
 		return nil, err
@@ -1386,8 +1396,16 @@ func (m *manager) GenerateFilteredWordlist(ctx context.Context, wordlistID int) 
 		return fmt.Errorf("parent wordlist %d not found", *wl.ParentWordlistID)
 	}
 
-	srcPath := m.GetWordlistPath(parent.FileName, parent.WordlistType)
-	dstPath := m.GetWordlistPath(wl.FileName, wl.WordlistType)
+	srcPath, err := m.GetWordlistPath(parent.FileName, parent.WordlistType)
+	if err != nil {
+		_ = m.store.UpdateWordlistVerification(ctx, wordlistID, "failed", nil)
+		return fmt.Errorf("resolve parent wordlist path: %w", err)
+	}
+	dstPath, err := m.GetWordlistPath(wl.FileName, wl.WordlistType)
+	if err != nil {
+		_ = m.store.UpdateWordlistVerification(ctx, wordlistID, "failed", nil)
+		return fmt.Errorf("resolve wordlist path: %w", err)
+	}
 
 	if m.canAppendRegenerate(wl, srcPath, dstPath) {
 		if err := m.generateIncremental(ctx, wl, parent, srcPath, dstPath); err != nil {

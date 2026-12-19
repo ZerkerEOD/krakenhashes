@@ -239,7 +239,11 @@ func (h *Handler) HandleAddWordlist(w http.ResponseWriter, r *http.Request) {
 		debug.Info("HandleAddWordlist: Using sanitized filename with subdirectory: %s", fileNamePath)
 
 		// Get the destination path for the wordlist file
-		destPath = h.manager.GetWordlistPath(fileNamePath, wordlistType)
+		destPath, err = h.manager.GetWordlistPath(fileNamePath, wordlistType)
+		if err != nil {
+			debug.Error("HandleAddWordlist: rejected wordlist path %q: %v", fileNamePath, err)
+			return fmt.Errorf("invalid wordlist filename: %w", err)
+		}
 
 		// Create the destination directory if it doesn't exist
 		destDir := filepath.Dir(destPath)
@@ -735,7 +739,12 @@ func (h *Handler) HandleDownloadWordlist(w http.ResponseWriter, r *http.Request)
 	}
 
 	// Get file path
-	filePath := h.manager.GetWordlistPath(wordlist.FileName, wordlist.WordlistType)
+	filePath, err := h.manager.GetWordlistPath(wordlist.FileName, wordlist.WordlistType)
+	if err != nil {
+		debug.Error("Refusing to download wordlist ID %d: %v", id, err)
+		httputil.RespondWithError(w, http.StatusBadRequest, "Invalid wordlist file path")
+		return
+	}
 	debug.Info("Downloading wordlist ID %d, filename: %s, path: %s", id, wordlist.FileName, filePath)
 
 	// Check if file exists
@@ -814,7 +823,12 @@ func (h *Handler) HandleRefreshWordlist(w http.ResponseWriter, r *http.Request) 
 		debug.Info("Refreshing metadata for regular wordlist %d", id)
 
 		// Get file path
-		filePath := h.manager.GetWordlistPath(wordlist.FileName, wordlist.WordlistType)
+		filePath, err := h.manager.GetWordlistPath(wordlist.FileName, wordlist.WordlistType)
+		if err != nil {
+			debug.Error("Failed to resolve wordlist path for ID %d: %v", id, err)
+			httputil.RespondWithError(w, http.StatusBadRequest, "Invalid wordlist file path")
+			return
+		}
 
 		// Check if file exists
 		fileInfo, err := os.Stat(filePath)
