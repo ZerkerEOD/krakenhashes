@@ -20,6 +20,8 @@ jobs:
   agent-binaries:
     name: Build Agent - ${{ matrix.os }}-${{ matrix.arch }}
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
     strategy:
       fail-fast: false
       matrix:

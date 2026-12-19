@@ -2,6 +2,8 @@ name: Docs (deploy)
 # Runs after either docs workflow pushes to gh-pages (mike pushes with the Actions
 # token, which never fires `on: push`), or on demand. Uploads the tree as the static
 # assets of the `krakenhashes-docs` Worker, served at zerkersec.io/krakenhashes/docs/.
+permissions:
+  contents: read
 on:
   workflow_run:
     workflows: ["Docs (dev)", "Docs (version)"]
