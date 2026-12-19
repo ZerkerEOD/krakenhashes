@@ -16,6 +16,7 @@ import (
 	"github.com/ZerkerEOD/krakenhashes/backend/internal/models"
 	"github.com/ZerkerEOD/krakenhashes/backend/internal/services/branding"
 	"github.com/ZerkerEOD/krakenhashes/backend/pkg/debug"
+	"github.com/ZerkerEOD/krakenhashes/backend/pkg/egress"
 )
 
 // WebhookPlatform represents a detected webhook platform
@@ -310,6 +311,16 @@ func (s *NotificationWebhookService) Send(
 		client = &http.Client{
 			Timeout: time.Duration(timeoutSeconds) * time.Second,
 		}
+	}
+
+	// Egress policy: the webhook URL is admin-configured, but a redirect could
+	// still point anywhere, so the check is enforced on every hop.
+	client = egress.SecureClient(client)
+
+	// Egress policy: refuse loopback/link-local targets (SSRF) before the
+	// request; redirects are re-checked by the client wrapper below.
+	if err := egress.ValidateOutboundURL(url); err != nil {
+		return fmt.Errorf("webhook URL rejected by egress policy: %w", err)
 	}
 
 	// Retry logic with exponential backoff
