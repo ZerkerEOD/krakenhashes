@@ -261,8 +261,14 @@ func (p *smtpProvider) TestConnection(ctx context.Context, testEmail string) err
 func (p *smtpProvider) buildMessage(from string, to []string, subject, textContent, htmlContent string) []byte {
 	var buf strings.Builder
 
+	// Every value below is interpolated into a single header line: strip
+	// CR/LF so none of them can smuggle in additional headers.
+	from = stripHeaderCRLF(from)
+	toLine := stripHeaderCRLF(strings.Join(to, ", "))
+	subject = stripHeaderCRLF(subject)
+
 	buf.WriteString(fmt.Sprintf("From: %s\r\n", from))
-	buf.WriteString(fmt.Sprintf("To: %s\r\n", strings.Join(to, ", ")))
+	buf.WriteString(fmt.Sprintf("To: %s\r\n", toLine))
 	// Date header (RFC 5322 required)
 	buf.WriteString(fmt.Sprintf("Date: %s\r\n", time.Now().Format(time.RFC1123Z)))
 	// Message-ID header (RFC 5322 recommended)
