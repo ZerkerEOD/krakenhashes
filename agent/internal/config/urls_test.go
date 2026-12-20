@@ -8,18 +8,18 @@ import (
 
 func TestNewURLConfig(t *testing.T) {
 	tests := []struct {
-		name                string
-		envVars             map[string]string
+		name                 string
+		envVars              map[string]string
 		expectedWebSocketURL string
-		expectedBaseURL     string
-		expectedHTTPPort    string
+		expectedBaseURL      string
+		expectedHTTPPort     string
 	}{
 		{
-			name:                "default configuration",
-			envVars:             map[string]string{},
+			name:                 "default configuration",
+			envVars:              map[string]string{},
 			expectedWebSocketURL: "ws://localhost:31337",
-			expectedBaseURL:     "http://localhost:31337",
-			expectedHTTPPort:    "1337",
+			expectedBaseURL:      "http://localhost:31337",
+			expectedHTTPPort:     "1337",
 		},
 		{
 			name: "custom host and port",
@@ -28,19 +28,19 @@ func TestNewURLConfig(t *testing.T) {
 				"KH_PORT": "8080",
 			},
 			expectedWebSocketURL: "ws://example.com:8080",
-			expectedBaseURL:     "http://example.com:8080",
-			expectedHTTPPort:    "1337",
+			expectedBaseURL:      "http://example.com:8080",
+			expectedHTTPPort:     "1337",
 		},
 		{
 			name: "with TLS enabled",
 			envVars: map[string]string{
-				"KH_HOST":  "secure.example.com",
-				"KH_PORT":  "443",
-				"USE_TLS":  "true",
+				"KH_HOST": "secure.example.com",
+				"KH_PORT": "443",
+				"USE_TLS": "true",
 			},
 			expectedWebSocketURL: "wss://secure.example.com:443",
-			expectedBaseURL:     "https://secure.example.com:443",
-			expectedHTTPPort:    "1337",
+			expectedBaseURL:      "https://secure.example.com:443",
+			expectedHTTPPort:     "1337",
 		},
 		{
 			name: "custom HTTP port",
@@ -48,8 +48,8 @@ func TestNewURLConfig(t *testing.T) {
 				"KH_HTTP_PORT": "8081",
 			},
 			expectedWebSocketURL: "ws://localhost:31337",
-			expectedBaseURL:     "http://localhost:31337",
-			expectedHTTPPort:    "8081",
+			expectedBaseURL:      "http://localhost:31337",
+			expectedHTTPPort:     "8081",
 		},
 		{
 			name: "all custom values with TLS",
@@ -60,8 +60,8 @@ func TestNewURLConfig(t *testing.T) {
 				"USE_TLS":      "true",
 			},
 			expectedWebSocketURL: "wss://api.krakenhashes.com:9443",
-			expectedBaseURL:     "https://api.krakenhashes.com:9443",
-			expectedHTTPPort:    "9080",
+			expectedBaseURL:      "https://api.krakenhashes.com:9443",
+			expectedHTTPPort:     "9080",
 		},
 		{
 			name: "TLS false explicitly",
@@ -69,8 +69,8 @@ func TestNewURLConfig(t *testing.T) {
 				"USE_TLS": "false",
 			},
 			expectedWebSocketURL: "ws://localhost:31337",
-			expectedBaseURL:     "http://localhost:31337",
-			expectedHTTPPort:    "1337",
+			expectedBaseURL:      "http://localhost:31337",
+			expectedHTTPPort:     "1337",
 		},
 		{
 			name: "invalid TLS value treated as false",
@@ -78,8 +78,8 @@ func TestNewURLConfig(t *testing.T) {
 				"USE_TLS": "yes", // Not "true", so should be false
 			},
 			expectedWebSocketURL: "ws://localhost:31337",
-			expectedBaseURL:     "http://localhost:31337",
-			expectedHTTPPort:    "1337",
+			expectedBaseURL:      "http://localhost:31337",
+			expectedHTTPPort:     "1337",
 		},
 	}
 
@@ -323,8 +323,8 @@ func TestURLConfig_Integration(t *testing.T) {
 
 func TestURLConstruction_EdgeCases(t *testing.T) {
 	tests := []struct {
-		name    string
-		envVars map[string]string
+		name     string
+		envVars  map[string]string
 		validate func(t *testing.T, config *URLConfig)
 	}{
 		{
@@ -389,7 +389,7 @@ func TestURLConstruction_EdgeCases(t *testing.T) {
 
 			config := NewURLConfig()
 			assert.NotNil(t, config)
-			
+
 			if tt.validate != nil {
 				tt.validate(t, config)
 			}
@@ -409,7 +409,7 @@ func BenchmarkGetCACertURL(b *testing.B) {
 		BaseURL:  "https://api.example.com:8443",
 		HTTPPort: "8080",
 	}
-	
+
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
 		_ = config.GetCACertURL()

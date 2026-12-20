@@ -109,12 +109,12 @@ func (r *KeyspaceIntervalRepository) GetByUnitID(ctx context.Context, unitID uui
 // even though the chunkable dimension (wordlist words) hasn't shrunk.
 //
 // The query computes gaps with a window-function pass:
-//   1. Order non-failed intervals by range_start.
-//   2. For each, look at the previous row's range_end (0 if first).
-//   3. If range_start > previous range_end, emit [prev_end, range_start)
-//      as a gap.
-//   4. After the last interval, emit [last_end, base_keyspace) if
-//      last_end < base_keyspace.
+//  1. Order non-failed intervals by range_start.
+//  2. For each, look at the previous row's range_end (0 if first).
+//  3. If range_start > previous range_end, emit [prev_end, range_start)
+//     as a gap.
+//  4. After the last interval, emit [last_end, base_keyspace) if
+//     last_end < base_keyspace.
 //
 // An empty unit (no intervals) returns one gap covering the whole
 // base_keyspace. Units with NULL base_keyspace (predate migration

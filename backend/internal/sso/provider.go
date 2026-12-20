@@ -11,20 +11,20 @@ import (
 
 // Common errors for SSO providers
 var (
-	ErrProviderNotFound      = errors.New("SSO provider not found")
-	ErrProviderDisabled      = errors.New("SSO provider is disabled")
-	ErrProviderTypeDisabled  = errors.New("SSO provider type is disabled globally")
-	ErrInvalidCredentials    = errors.New("invalid credentials")
-	ErrUserNotFound          = errors.New("user not found in directory")
-	ErrConnectionFailed      = errors.New("failed to connect to provider")
-	ErrInvalidConfiguration  = errors.New("invalid provider configuration")
-	ErrAuthenticationFailed  = errors.New("authentication failed")
-	ErrInvalidState          = errors.New("invalid state parameter")
-	ErrInvalidAssertion      = errors.New("invalid SAML assertion")
-	ErrReplayAttack          = errors.New("replay attack detected")
-	ErrMissingRequiredClaim  = errors.New("missing required claim from provider")
-	ErrLocalAuthDisabled     = errors.New("local authentication is disabled")
-	ErrSSOAuthDisabled       = errors.New("SSO authentication is disabled for this user")
+	ErrProviderNotFound     = errors.New("SSO provider not found")
+	ErrProviderDisabled     = errors.New("SSO provider is disabled")
+	ErrProviderTypeDisabled = errors.New("SSO provider type is disabled globally")
+	ErrInvalidCredentials   = errors.New("invalid credentials")
+	ErrUserNotFound         = errors.New("user not found in directory")
+	ErrConnectionFailed     = errors.New("failed to connect to provider")
+	ErrInvalidConfiguration = errors.New("invalid provider configuration")
+	ErrAuthenticationFailed = errors.New("authentication failed")
+	ErrInvalidState         = errors.New("invalid state parameter")
+	ErrInvalidAssertion     = errors.New("invalid SAML assertion")
+	ErrReplayAttack         = errors.New("replay attack detected")
+	ErrMissingRequiredClaim = errors.New("missing required claim from provider")
+	ErrLocalAuthDisabled    = errors.New("local authentication is disabled")
+	ErrSSOAuthDisabled      = errors.New("SSO authentication is disabled for this user")
 )
 
 // Provider defines the interface that all SSO providers must implement
@@ -98,8 +98,8 @@ type ProviderConfig struct {
 
 // BaseProvider provides common functionality for all providers
 type BaseProvider struct {
-	provider    *models.SSOProvider
-	encryption  *EncryptionService
+	provider   *models.SSOProvider
+	encryption *EncryptionService
 }
 
 // NewBaseProvider creates a new base provider

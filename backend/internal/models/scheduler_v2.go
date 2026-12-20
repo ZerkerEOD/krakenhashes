@@ -30,7 +30,7 @@ type SchedulingUnit struct {
 	// Updated continuously by IngestProgressV2 as agent reports — DECREASES as
 	// salts get removed during salted-hashlist jobs. Used as input to chunk-size
 	// math, NOT for coverage tracking. Frontend reads this for "total work" display.
-	EffectiveKeyspace    BigInt          `json:"effective_keyspace" db:"effective_keyspace"`
+	EffectiveKeyspace BigInt `json:"effective_keyspace" db:"effective_keyspace"`
 	// BaseKeyspace is the chunkable dimension (wordlist size for -a 0, etc.).
 	// Set once at unit creation from job_executions.base_keyspace (or
 	// job_increment_layers.base_keyspace for layer units). INVARIANT after
@@ -39,12 +39,12 @@ type SchedulingUnit struct {
 	// where multiplier = EffectiveKeyspace / BaseKeyspace). Nullable for old
 	// rows that predate migration 000151; dispatcher treats nil as "skip — wait
 	// for accurate keyspace."
-	BaseKeyspace         *int64          `json:"base_keyspace,omitempty" db:"base_keyspace"`
-	IsAccurateKeyspace   bool            `json:"is_accurate_keyspace" db:"is_accurate_keyspace"`
+	BaseKeyspace       *int64 `json:"base_keyspace,omitempty" db:"base_keyspace"`
+	IsAccurateKeyspace bool   `json:"is_accurate_keyspace" db:"is_accurate_keyspace"`
 	// WordlistRefs holds one or more wordlist paths/refs. Single-entry for
 	// -a 0/-a 9, two-entry for -a 1 (combinator), single-entry plus
 	// MaskString for -a 6/-a 7 (hybrid). Stored as TEXT[].
-	WordlistRefs         []string        `json:"wordlist_refs,omitempty" db:"wordlist_refs"`
+	WordlistRefs []string `json:"wordlist_refs,omitempty" db:"wordlist_refs"`
 	// RuleFileRefs is a list because hashcat supports rule stacking via
 	// multiple -r flags (cartesian product). Stored as TEXT[] in Postgres
 	// and read/written through pq.Array() in the repository.

@@ -398,7 +398,7 @@ func TestLogOutput(t *testing.T) {
 	assert.Contains(t, output, "[INFO]")
 	assert.Contains(t, output, "test message")
 	assert.Regexp(t, `\[\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}\.\d{3}\]`, output) // Timestamp
-	assert.Regexp(t, `\[\S+:\d+\]`, output)                                     // File:line
+	assert.Regexp(t, `\[\S+:\d+\]`, output)                                    // File:line
 }
 
 func TestConcurrentLogging(t *testing.T) {

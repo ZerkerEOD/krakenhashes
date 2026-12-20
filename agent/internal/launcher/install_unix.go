@@ -61,7 +61,7 @@ func Install(opts InstallOptions) error {
 // Uninstall removes the launcher service (the user service by default, or the
 // system service with opts.System) and, when opts.Purge is set, deletes the
 // Uninstall removes the installed service/agent and optionally purges installed binaries and data.
-// 
+//
 // Uninstall removes either the system-scoped or user-scoped service depending on opts.System.
 // For system-scoped uninstalls it requires root privileges and supports Linux (systemd) and macOS (launchd).
 // For user-scoped uninstalls it supports Linux (per-user systemd unit) and macOS (LaunchAgent).
@@ -256,7 +256,7 @@ func enableLinger() {
 
 // launchdPlist renders a LaunchAgent/LaunchDaemon plist. workdir is the
 // launchdPlist builds a launchd plist XML string for the agent using the provided install options and working directory.
-// 
+//
 // The plist's ProgramArguments array contains opts.LauncherPath followed by agentArgsFromOptions(opts).
 // If opts.ConfigDir or opts.DataDir are non-empty they are added to EnvironmentVariables as KH_CONFIG_DIR and KH_DATA_DIR.
 // The plist sets Label to "com.krakenhashes.agent", WorkingDirectory to workdir, and enables RunAtLoad and KeepAlive.

@@ -119,7 +119,7 @@ func (h *UserNotificationHub) run() {
 			h.mu.Unlock()
 
 			debug.Log("User notification client registered", map[string]interface{}{
-				"user_id":      client.userID,
+				"user_id":       client.userID,
 				"total_clients": h.GetConnectionCount(client.userID),
 			})
 

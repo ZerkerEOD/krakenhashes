@@ -15,7 +15,7 @@ func TestJoinUnderBase_Contained(t *testing.T) {
 		{[]string{"file.txt"}},
 		{[]string{"sub", "dir", "file.txt"}},
 		{[]string{filepath.Join("sub", "..", "file.txt")}}, // interior .. resolves inside
-		{[]string{}},                                       // base itself
+		{[]string{}}, // base itself
 	}
 	for _, tc := range cases {
 		got, err := JoinUnderBase(base, tc.elems...)

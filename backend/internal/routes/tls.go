@@ -20,7 +20,7 @@ func SetupTLSRoutes(r *mux.Router, tlsProvider tls.Provider, database *db.DB) {
 
 	// Initialize agent repository for certificate renewal
 	agentRepo := repository.NewAgentRepository(database)
-	
+
 	// Initialize certificate renewal handler
 	certRenewalHandler := agent.NewCertificateRenewalHandler(tlsProvider, agentRepo)
 	debug.Info("Certificate renewal handler initialized")

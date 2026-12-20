@@ -176,7 +176,7 @@ func TestStatusUpdate_JSONMarshaling(t *testing.T) {
 
 func TestHeartbeat_JSONMarshaling(t *testing.T) {
 	now := time.Now()
-	
+
 	tests := []struct {
 		name      string
 		heartbeat Heartbeat
@@ -404,7 +404,7 @@ func TestJSONFieldTags(t *testing.T) {
 		}
 		data, err := json.Marshal(ja)
 		require.NoError(t, err)
-		
+
 		jsonStr := string(data)
 		assert.Contains(t, jsonStr, `"type"`)
 		assert.Contains(t, jsonStr, `"job_id"`)
@@ -422,7 +422,7 @@ func TestJSONFieldTags(t *testing.T) {
 		}
 		data, err := json.Marshal(su)
 		require.NoError(t, err)
-		
+
 		jsonStr := string(data)
 		assert.Contains(t, jsonStr, `"type"`)
 		assert.Contains(t, jsonStr, `"job_id"`)
@@ -440,7 +440,7 @@ func TestJSONFieldTags(t *testing.T) {
 		}
 		data, err := json.Marshal(sm)
 		require.NoError(t, err)
-		
+
 		jsonStr := string(data)
 		assert.Contains(t, jsonStr, `"cpu_usage"`)
 		assert.Contains(t, jsonStr, `"memory_usage"`)

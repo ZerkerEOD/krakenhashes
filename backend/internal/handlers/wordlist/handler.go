@@ -143,12 +143,12 @@ func (h *Handler) HandleAddWordlist(w http.ResponseWriter, r *http.Request) {
 	// Variables to collect form fields
 	var (
 		name, description, wordlistType, format, tagsStr string
-		fileName string
-		destFile *os.File
-		destPath string
-		fileNamePath string
-		md5Hash string
-		fileSize int64
+		fileName                                         string
+		destFile                                         *os.File
+		destPath                                         string
+		fileNamePath                                     string
+		md5Hash                                          string
+		fileSize                                         int64
 	)
 
 	// Register handlers for form fields
@@ -263,7 +263,7 @@ func (h *Handler) HandleAddWordlist(w http.ResponseWriter, r *http.Request) {
 		// Stream file and calculate MD5 simultaneously
 		hasher := md5.New()
 		writer := io.MultiWriter(destFile, hasher)
-		
+
 		// Use 32KB buffer for streaming to minimize memory usage
 		bytesWritten, err := io.CopyBuffer(writer, r, make([]byte, 32*1024))
 		if err != nil {
@@ -369,7 +369,7 @@ func (h *Handler) HandleAddWordlist(w http.ResponseWriter, r *http.Request) {
 				"duplicate": true,
 				"success":   true,
 			})
-				return
+			return
 		}
 
 		// If the MD5 hash is different, update the existing wordlist
@@ -767,7 +767,7 @@ func (h *Handler) HandleDownloadWordlist(w http.ResponseWriter, r *http.Request)
 
 	// Log before serving
 	debug.Info("About to serve file from path: %s", filePath)
-	
+
 	// Serve file
 	http.ServeFile(w, r, filePath)
 

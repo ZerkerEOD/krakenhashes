@@ -19,11 +19,11 @@ import (
 // hashvalidator.Validator instance (seeded from hash_types.example) and the
 // persistence of invalid lines to the invalid_hashes table.
 type HashlistValidationService struct {
-	hashlistRepo     *repository.HashListRepository
-	invalidHashRepo  *repository.InvalidHashRepository
-	hashTypeRepo     *repository.HashTypeRepository
-	validatorOnce    sync.Once
-	validator        hashvalidator.Validator
+	hashlistRepo    *repository.HashListRepository
+	invalidHashRepo *repository.InvalidHashRepository
+	hashTypeRepo    *repository.HashTypeRepository
+	validatorOnce   sync.Once
+	validator       hashvalidator.Validator
 }
 
 // NewHashlistValidationService constructs the service. The validator itself

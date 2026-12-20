@@ -85,9 +85,9 @@ func TestParseTimeOnly(t *testing.T) {
 
 func TestTimeOnlyJSON(t *testing.T) {
 	tests := []struct {
-		name  string
-		time  TimeOnly
-		want  string
+		name string
+		time TimeOnly
+		want string
 	}{
 		{
 			name: "Morning time",
@@ -132,9 +132,9 @@ func TestTimeOnlyJSON(t *testing.T) {
 
 func TestTimeOnlyString(t *testing.T) {
 	tests := []struct {
-		name  string
-		time  TimeOnly
-		want  string
+		name string
+		time TimeOnly
+		want string
 	}{
 		{
 			name: "Full format",

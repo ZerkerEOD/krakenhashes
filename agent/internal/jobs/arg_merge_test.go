@@ -165,8 +165,8 @@ func TestCanonicalize(t *testing.T) {
 		{"-O", "--optimized-kernel-enable"},
 		{"-T", "--kernel-threads"},
 		{"-t", "--markov-threshold"},
-		{"--force", "--force"},           // No mapping, returns as-is
-		{"--unknown", "--unknown"},       // Unknown, returns as-is
+		{"--force", "--force"},     // No mapping, returns as-is
+		{"--unknown", "--unknown"}, // Unknown, returns as-is
 	}
 
 	for _, tt := range tests {

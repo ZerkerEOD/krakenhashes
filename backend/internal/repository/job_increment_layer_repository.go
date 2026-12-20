@@ -50,11 +50,11 @@ func (r *JobIncrementLayerRepository) Create(ctx context.Context, layer *models.
 	}
 
 	debug.Log("Created job increment layer", map[string]interface{}{
-		"id":                layer.ID,
-		"job_execution_id":  layer.JobExecutionID,
-		"layer_index":       layer.LayerIndex,
-		"mask":              layer.Mask,
-		"base_keyspace":     layer.BaseKeyspace,
+		"id":               layer.ID,
+		"job_execution_id": layer.JobExecutionID,
+		"layer_index":      layer.LayerIndex,
+		"mask":             layer.Mask,
+		"base_keyspace":    layer.BaseKeyspace,
 	})
 
 	return nil
@@ -360,8 +360,8 @@ func (r *JobIncrementLayerRepository) UpdateKeyspace(ctx context.Context, layerI
 	}
 
 	debug.Log("Updated layer keyspace", map[string]interface{}{
-		"layer_id":            layerID,
-		"effective_keyspace":  effectiveKeyspace,
+		"layer_id":             layerID,
+		"effective_keyspace":   effectiveKeyspace,
 		"is_accurate_keyspace": isAccurate,
 	})
 

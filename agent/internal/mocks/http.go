@@ -10,8 +10,8 @@ import (
 // MockHTTPClient implements a mock HTTP client for testing
 type MockHTTPClient struct {
 	// Control behavior
-	DoFunc     func(req *http.Request) (*http.Response, error)
-	CallCount  int
+	DoFunc      func(req *http.Request) (*http.Response, error)
+	CallCount   int
 	LastRequest *http.Request
 }
 
@@ -24,11 +24,11 @@ func NewMockHTTPClient() *MockHTTPClient {
 func (m *MockHTTPClient) Do(req *http.Request) (*http.Response, error) {
 	m.CallCount++
 	m.LastRequest = req
-	
+
 	if m.DoFunc != nil {
 		return m.DoFunc(req)
 	}
-	
+
 	// Default response
 	return &http.Response{
 		StatusCode: 200,
@@ -88,7 +88,7 @@ func (m *MockRoundTripper) RoundTrip(req *http.Request) (*http.Response, error) 
 	if m.RoundTripFunc != nil {
 		return m.RoundTripFunc(req)
 	}
-	
+
 	// Default response
 	return &http.Response{
 		StatusCode: 200,
@@ -111,7 +111,7 @@ func NewMockHTTPServer(baseURL string) (*MockHTTPServer, error) {
 	if err != nil {
 		return nil, err
 	}
-	
+
 	return &MockHTTPServer{
 		URL:        u,
 		Handlers:   make(map[string]http.HandlerFunc),
@@ -128,12 +128,12 @@ func (m *MockHTTPServer) Handle(path string, handler http.HandlerFunc) {
 func (m *MockHTTPServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	path := r.URL.Path
 	m.CallCounts[path]++
-	
+
 	if handler, ok := m.Handlers[path]; ok {
 		handler(w, r)
 		return
 	}
-	
+
 	// Default 404 response
 	w.WriteHeader(http.StatusNotFound)
 	w.Write([]byte("404 - Not Found"))

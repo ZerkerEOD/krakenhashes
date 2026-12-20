@@ -111,4 +111,3 @@ func TestExtractZipTo_ContainsTraversalEntries(t *testing.T) {
 		t.Errorf("canary was overwritten outside the extraction target: %q", after)
 	}
 }
-

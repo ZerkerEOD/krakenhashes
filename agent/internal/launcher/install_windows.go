@@ -28,7 +28,7 @@ func Install(opts InstallOptions) error {
 // Uninstall removes the launcher autostart (the logon task by default, or the
 // system service with opts.System) and, when opts.Purge is set, deletes the
 // Uninstall removes the launcher's autostart entry and optionally purges installed files.
-// 
+//
 // Uninstall removes either the system service or the per-user scheduled task depending on opts.System.
 // If removal fails and opts.Purge is false the error is returned; if opts.Purge is true removal errors are reported as a warning and purge proceeds.
 func Uninstall(opts UninstallOptions) error {
@@ -54,7 +54,7 @@ func Uninstall(opts UninstallOptions) error {
 // launcher at limited (non-elevated) integrity. The launcher resolves its
 // config/data dirs from its own executable path, so no working directory needs
 // installScheduledTask creates a per-user Windows scheduled task named by serviceName that runs the launcher with arguments from opts at user logon, sets the task to limited integrity, and attempts to start it immediately.
-// 
+//
 // If creating the scheduled task fails the function returns an error containing the command output. If the task is created but the immediate start fails, a warning is printed and the function returns nil.
 func installScheduledTask(opts InstallOptions) error {
 	tr := fmt.Sprintf(`"%s" %s`, opts.LauncherPath, strings.Join(agentArgsFromOptions(opts), " "))

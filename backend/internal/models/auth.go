@@ -53,7 +53,7 @@ type ActiveSession struct {
 	UserAgent        string     `json:"user_agent" db:"user_agent"`
 	CreatedAt        time.Time  `json:"created_at" db:"created_at"`
 	LastActiveAt     time.Time  `json:"last_active_at" db:"last_active_at"`
-	TokenID          *uuid.UUID `json:"token_id,omitempty" db:"token_id"`      // Nullable for backwards compatibility
+	TokenID          *uuid.UUID `json:"token_id,omitempty" db:"token_id"`           // Nullable for backwards compatibility
 	SessionStartedAt time.Time  `json:"session_started_at" db:"session_started_at"` // Original session start time, persists across token refreshes
 }
 

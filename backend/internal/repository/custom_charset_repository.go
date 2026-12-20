@@ -35,7 +35,9 @@ func NewCustomCharsetRepository(db *sql.DB) CustomCharsetRepository {
 
 const customCharsetColumns = `id, name, description, charset_type, definition, file_path, file_md5, file_size, byte_count, is_hex, scope, owner_id, created_by, created_at, updated_at`
 
-func scanCustomCharset(row interface{ Scan(dest ...interface{}) error }) (*models.CustomCharset, error) {
+func scanCustomCharset(row interface {
+	Scan(dest ...interface{}) error
+}) (*models.CustomCharset, error) {
 	var c models.CustomCharset
 	var ownerID, createdBy sql.NullString
 	var definition, filePath, fileMD5 sql.NullString
