@@ -34,10 +34,10 @@ func NewConfig() *Config {
 			HashcatExtraParams: os.Getenv("HASHCAT_EXTRA_PARAMS"),
 		}
 	}
-	
+
 	// Use the base data directory
 	baseDataDir := filepath.Dir(dataDirs.Binaries)
-	
+
 	return &Config{
 		DataDirectory:      baseDataDir,
 		HashcatExtraParams: os.Getenv("HASHCAT_EXTRA_PARAMS"),
@@ -106,7 +106,7 @@ func GetDataDirs() (*DataDirs, error) {
 		// For development/go run: use current working directory
 		// For production: fall back to executable directory
 		debug.Info("KH_DATA_DIR not set, determining best directory to use")
-		
+
 		// Check if we're running via go run (executable is in temp directory)
 		execPath, err := os.Executable()
 		if err == nil && strings.Contains(execPath, "go-build") {
@@ -241,7 +241,7 @@ func GetConfigDir() string {
 		// For development/go run: use current working directory
 		// For production: fall back to executable directory
 		debug.Info("KH_CONFIG_DIR not set, determining best directory to use")
-		
+
 		// Check if we're running via go run (executable is in temp directory)
 		execPath, err := os.Executable()
 		if err == nil && strings.Contains(execPath, "go-build") {

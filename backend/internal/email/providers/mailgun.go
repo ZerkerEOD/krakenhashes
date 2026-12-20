@@ -160,8 +160,8 @@ func (p *mailgunProvider) Send(ctx context.Context, data *emailtypes.EmailData) 
 	// Create a new message with text content
 	from := fmt.Sprintf("%s <%s>", p.fromName, p.fromEmail)
 	message := p.mg.NewMessage(
-		from,
-		data.Subject,
+		stripHeaderCRLF(from),
+		stripHeaderCRLF(data.Subject),
 		textContent,
 		data.To...,
 	)

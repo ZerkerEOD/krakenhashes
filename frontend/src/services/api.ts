@@ -27,12 +27,14 @@ const API_URL = '';
 
 // Debug logging for API calls
 const logApiCall = (method: string, url: string, data?: any) => {
-  console.debug(`[API] ${method} ${url}`, data || '');
+  // Interpolate via arguments, not the format string: a URL containing a
+  // literal % would otherwise be interpreted as a printf verb.
+  console.debug('[API]', method, url, data || '');
 };
 
 // Debug logging for API responses
 const logApiResponse = (method: string, url: string, response: any) => {
-  console.debug(`[API] Response from ${method} ${url}:`, response);
+  console.debug('[API] Response from', method, url, response);
 };
 
 // Debug logging for API errors

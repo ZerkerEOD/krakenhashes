@@ -13,7 +13,7 @@ import (
 func TestNewHashcatDetector(t *testing.T) {
 	dataDir := t.TempDir()
 	detector := NewHashcatDetector(dataDir)
-	
+
 	assert.NotNil(t, detector)
 	assert.Equal(t, dataDir, detector.dataDirectory)
 }
@@ -83,7 +83,7 @@ func TestHashcatDetector_findLatestHashcatBinary(t *testing.T) {
 				if err := os.WriteFile(binPath1, []byte("v1"), 0755); err != nil {
 					return err
 				}
-				
+
 				// Create version 3
 				binPath3 := filepath.Join(dataDir, "binaries", "3", "hashcat.bin")
 				if err := os.MkdirAll(filepath.Dir(binPath3), 0755); err != nil {
@@ -99,13 +99,13 @@ func TestHashcatDetector_findLatestHashcatBinary(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			dataDir := t.TempDir()
 			detector := &HashcatDetector{dataDirectory: dataDir}
-			
+
 			if tt.setupFunc != nil {
 				require.NoError(t, tt.setupFunc(dataDir))
 			}
-			
+
 			path, err := detector.findLatestHashcatBinary()
-			
+
 			if tt.wantErr {
 				assert.Error(t, err)
 				if tt.errContains != "" {
@@ -205,7 +205,7 @@ HIP Platform ID #1
 				assert.Equal(t, "gfx1030", devices[0].Name)
 				assert.Equal(t, "OpenCL", devices[0].Backend)
 				assert.Equal(t, 0, devices[0].AliasOf)
-				
+
 				// Second device - HIP (declares #1 as alias)
 				assert.Equal(t, 2, devices[1].ID)
 				assert.Equal(t, "AMD Radeon RX 6800 XT", devices[1].Name)
@@ -235,12 +235,12 @@ OpenCL Info:
 			validate: func(t *testing.T, devices []types.Device) {
 				// Both devices should be detected
 				assert.Equal(t, 2, len(devices))
-				
+
 				// Device 1 declares 2 as alias
 				assert.Equal(t, 1, devices[0].ID)
 				assert.Equal(t, 2, devices[0].AliasOf)
-				
-				// Device 2 declares 1 as alias  
+
+				// Device 2 declares 1 as alias
 				assert.Equal(t, 2, devices[1].ID)
 				assert.Equal(t, 1, devices[1].AliasOf)
 			},
@@ -251,7 +251,7 @@ OpenCL Info:
 		t.Run(tt.name, func(t *testing.T) {
 			detector := &HashcatDetector{}
 			devices, err := detector.ParseHashcatOutput(tt.output)
-			
+
 			if tt.wantErr {
 				assert.Error(t, err)
 			} else {
@@ -340,9 +340,9 @@ func TestHashcatDetector_FilterAliases(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			detector := &HashcatDetector{}
 			filtered := detector.FilterAliases(tt.devices)
-			
+
 			assert.Len(t, filtered, tt.wantCount)
-			
+
 			// Check device IDs
 			filteredIDs := []int{}
 			for _, d := range filtered {
@@ -455,17 +455,17 @@ func TestHashcatDetector_DetectDevices_Integration(t *testing.T) {
 	// This is an integration test that would require hashcat to be installed
 	// Skip if hashcat is not available
 	dataDir := t.TempDir()
-	
+
 	// Create a mock binary directory
 	binDir := filepath.Join(dataDir, "binaries", "1")
 	require.NoError(t, os.MkdirAll(binDir, 0755))
-	
+
 	// Create a mock hashcat binary (just for finding, not executing)
 	binPath := filepath.Join(binDir, "hashcat.bin")
 	require.NoError(t, os.WriteFile(binPath, []byte("#!/bin/bash\necho 'mock hashcat'"), 0755))
-	
+
 	detector := NewHashcatDetector(dataDir)
-	
+
 	// This will fail because our mock binary doesn't actually output hashcat data
 	_, err := detector.DetectDevices()
 	assert.Error(t, err) // Expected to fail without real hashcat
@@ -474,7 +474,7 @@ func TestHashcatDetector_DetectDevices_Integration(t *testing.T) {
 func BenchmarkParseHashcatOutput(b *testing.B) {
 	detector := &HashcatDetector{}
 	output := createSampleHashcatOutput()
-	
+
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
 		_, _ = detector.ParseHashcatOutput(output)
@@ -490,7 +490,7 @@ func BenchmarkFilterAliases(b *testing.B) {
 		{ID: 4, Name: "GPU 2", Backend: "OpenCL", Enabled: true, AliasOf: 3, Processors: 60},
 		{ID: 5, Name: "GPU 3", Backend: "CUDA", Enabled: true, Processors: 40},
 	}
-	
+
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
 		_ = detector.FilterAliases(devices)

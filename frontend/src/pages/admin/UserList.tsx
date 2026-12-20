@@ -181,7 +181,7 @@ const UserList: React.FC = () => {
             // Validate against actual policy
             const passwordErrors: string[] = [];
 
-            if (formData.password.length < policy.minPasswordLength) {
+            if (formData.password.length < Number(policy.minPasswordLength)) {
                 passwordErrors.push(t('users.validation.passwordMinLength', { value: policy.minPasswordLength }) as string);
             }
 

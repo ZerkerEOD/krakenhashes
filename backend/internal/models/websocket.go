@@ -39,13 +39,13 @@ type WSMessage struct {
 
 // DownloadProgressPayload represents progress information for a file download
 type DownloadProgressPayload struct {
-	FileName         string  `json:"file_name"`
-	FileType         string  `json:"file_type"`
-	BytesDownloaded  int64   `json:"bytes_downloaded"`
-	TotalBytes       int64   `json:"total_bytes"`
-	PercentComplete  float64 `json:"percent_complete"`
-	DownloadSpeed    string  `json:"download_speed,omitempty"`
-	ETASeconds       int     `json:"eta_seconds,omitempty"`
+	FileName        string  `json:"file_name"`
+	FileType        string  `json:"file_type"`
+	BytesDownloaded int64   `json:"bytes_downloaded"`
+	TotalBytes      int64   `json:"total_bytes"`
+	PercentComplete float64 `json:"percent_complete"`
+	DownloadSpeed   string  `json:"download_speed,omitempty"`
+	ETASeconds      int     `json:"eta_seconds,omitempty"`
 }
 
 // DownloadCompletePayload represents completion information for a file download

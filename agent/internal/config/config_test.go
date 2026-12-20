@@ -49,7 +49,7 @@ func TestNewConfig(t *testing.T) {
 			cfg := NewConfig()
 			assert.NotNil(t, cfg)
 			assert.Equal(t, tt.expectedExtraParams, cfg.HashcatExtraParams)
-			
+
 			if tt.expectedDataDirExists {
 				assert.NotEmpty(t, cfg.DataDirectory)
 			}
@@ -59,10 +59,10 @@ func TestNewConfig(t *testing.T) {
 
 func TestGetDataDirs(t *testing.T) {
 	tests := []struct {
-		name            string
-		envVars         map[string]string
-		validateDirs    func(t *testing.T, dirs *DataDirs)
-		wantErr         bool
+		name         string
+		envVars      map[string]string
+		validateDirs func(t *testing.T, dirs *DataDirs)
+		wantErr      bool
 	}{
 		{
 			name:    "default data directories",
@@ -90,7 +90,7 @@ func TestGetDataDirs(t *testing.T) {
 				assert.DirExists(t, dirs.Wordlists)
 				assert.DirExists(t, dirs.Rules)
 				assert.DirExists(t, dirs.Hashlists)
-				
+
 				// Verify subdirectories
 				assert.DirExists(t, dirs.WordlistGeneral)
 				assert.DirExists(t, dirs.WordlistSpecialized)
@@ -165,7 +165,7 @@ func TestGetDataDirs_DirectoryStructure(t *testing.T) {
 		t.Run("base_"+name, func(t *testing.T) {
 			assert.DirExists(t, path)
 			assert.Contains(t, path, name)
-			
+
 			// Check permissions
 			info, err := os.Stat(path)
 			require.NoError(t, err)
@@ -257,7 +257,7 @@ func TestGetConfigDir(t *testing.T) {
 
 			configDir := GetConfigDir()
 			assert.NotEmpty(t, configDir)
-			
+
 			if tt.validatePath != nil {
 				tt.validatePath(t, configDir)
 			}

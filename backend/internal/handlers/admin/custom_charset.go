@@ -78,9 +78,9 @@ func (h *CustomCharsetHandler) UpdateGlobalCharset(w http.ResponseWriter, r *htt
 	}
 
 	var req struct {
-		Name       string `json:"name"`
+		Name        string `json:"name"`
 		Description string `json:"description"`
-		Definition string `json:"definition"`
+		Definition  string `json:"definition"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		http.Error(w, "Invalid request body", http.StatusBadRequest)

@@ -18,10 +18,10 @@ import (
 // NotificationServices holds references to all notification-related services
 // that need to be accessible from other parts of the application
 type NotificationServices struct {
-	Dispatcher           *services.NotificationDispatcher
-	Hub                  *services.UserNotificationHub
-	WebhookService       *services.NotificationWebhookService
-	AgentOfflineMonitor  *services.AgentOfflineMonitor
+	Dispatcher          *services.NotificationDispatcher
+	Hub                 *services.UserNotificationHub
+	WebhookService      *services.NotificationWebhookService
+	AgentOfflineMonitor *services.AgentOfflineMonitor
 }
 
 // notificationServicesInstance is the global instance of notification services

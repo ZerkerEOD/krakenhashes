@@ -16,19 +16,19 @@ import (
 
 // MockHashcatExecutor simulates hashcat execution for testing without real GPUs
 type MockHashcatExecutor struct {
-	dataDirectory      string
-	mutex              sync.RWMutex
-	activeTasks        map[string]*MockTask
-	outputCallback     func(taskID string, output string, isError bool)
+	dataDirectory       string
+	mutex               sync.RWMutex
+	activeTasks         map[string]*MockTask
+	outputCallback      func(taskID string, output string, isError bool)
 	deviceFlagsCallback func() string
-	agentExtraParams   string
+	agentExtraParams    string
 
 	// Configuration from environment variables
-	progressSpeed  time.Duration // How fast to complete jobs
-	crackRate      float64       // Percentage of hashes to crack (0-100)
-	hashRate       int64         // Simulated H/s
-	gpuCount       int           // Number of fake GPUs
-	gpuVendor      string        // nvidia/amd/intel
+	progressSpeed time.Duration // How fast to complete jobs
+	crackRate     float64       // Percentage of hashes to crack (0-100)
+	hashRate      int64         // Simulated H/s
+	gpuCount      int           // Number of fake GPUs
+	gpuVendor     string        // nvidia/amd/intel
 }
 
 // MockTask represents a simulated task execution

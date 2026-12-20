@@ -318,7 +318,6 @@ func (r *UserRepository) GetByID(ctx context.Context, id uuid.UUID) (*models.Use
 	return user, nil
 }
 
-
 // Update updates a user
 func (r *UserRepository) Update(ctx context.Context, user *models.User) error {
 	result, err := r.db.ExecContext(ctx, queries.UpdateUser,
@@ -694,21 +693,21 @@ func (r *UserRepository) UpdateNotificationPreferences(ctx context.Context, user
 		notify_on_job_completion = $2,
 		updated_at = NOW()
 		WHERE id = $1`
-		
+
 	result, err := r.db.ExecContext(ctx, query, userID, notifyOnCompletion)
 	if err != nil {
 		return fmt.Errorf("failed to update notification preferences: %w", err)
 	}
-	
+
 	rows, err := result.RowsAffected()
 	if err != nil {
 		return fmt.Errorf("failed to get rows affected: %w", err)
 	}
-	
+
 	if rows == 0 {
 		return fmt.Errorf("user not found: %s", userID)
 	}
-	
+
 	return nil
 }
 

@@ -9,9 +9,9 @@ import (
 
 // HelperHandler handles User API requests for metadata and helper endpoints
 type HelperHandler struct {
-	hashTypeRepo   *repository.HashTypeRepository
-	workflowRepo   repository.JobWorkflowRepository
-	presetJobRepo  repository.PresetJobRepository
+	hashTypeRepo  *repository.HashTypeRepository
+	workflowRepo  repository.JobWorkflowRepository
+	presetJobRepo repository.PresetJobRepository
 }
 
 // NewHelperHandler creates a new helper handler

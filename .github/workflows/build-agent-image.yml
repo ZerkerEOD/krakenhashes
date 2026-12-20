@@ -35,6 +35,8 @@ jobs:
   check-changes:
     name: Check Agent Changes
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
     outputs:
       agent_changed: ${{ steps.check.outputs.changed }}
     steps:
@@ -74,13 +76,15 @@ jobs:
     needs: check-changes
     if: needs.check-changes.outputs.agent_changed == 'true'
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
     steps:
       - uses: actions/checkout@v4
 
       - name: Set up Go
         uses: actions/setup-go@v5
         with:
-          go-version: '1.24'
+          go-version: '1.26'
           cache-dependency-path: agent/go.sum
 
       - name: Get agent version
@@ -338,6 +342,8 @@ jobs:
     needs: [build-nvidia, build-amd, build-cloud]
     runs-on: ubuntu-latest
     if: always()
+    permissions:
+      contents: read
     steps:
       - name: Summary
         run: |

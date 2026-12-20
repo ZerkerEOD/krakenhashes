@@ -17,6 +17,7 @@ import (
 	"github.com/ZerkerEOD/krakenhashes/backend/internal/repository"
 	"github.com/ZerkerEOD/krakenhashes/backend/internal/services"
 	"github.com/ZerkerEOD/krakenhashes/backend/pkg/debug"
+	"github.com/ZerkerEOD/krakenhashes/backend/pkg/fsutil"
 	"github.com/ZerkerEOD/krakenhashes/backend/pkg/httputil"
 	"github.com/google/uuid"
 	"github.com/gorilla/mux"
@@ -202,7 +203,12 @@ func (h *HashlistHandler) CreateHashlist(w http.ResponseWriter, r *http.Request)
 		sanitizeFilename(strings.ReplaceAll(strings.ToLower(name), " ", "_")),
 		filepath.Ext(header.Filename),
 	)
-	hashlistPath := filepath.Join(h.dataDir, filename)
+	hashlistPath, err := fsutil.JoinUnderBase(h.dataDir, filename)
+	if err != nil {
+		debug.Error("Rejected hashlist filename %q: %v", filename, err)
+		sendError(w, "Invalid hashlist filename", "HASHLIST_UPLOAD_FAILED", http.StatusBadRequest)
+		return
+	}
 
 	dst, err := os.Create(hashlistPath)
 	if err != nil {

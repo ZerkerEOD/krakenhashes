@@ -28,19 +28,19 @@ import (
 
 // assertionIDCache stores assertion IDs to prevent replay attacks
 var (
-	assertionIDCache   = make(map[string]time.Time)
-	assertionIDMutex   sync.RWMutex
-	assertionCacheTTL  = 5 * time.Minute
-	cleanupRunning     bool
-	cleanupMutex       sync.Mutex
+	assertionIDCache  = make(map[string]time.Time)
+	assertionIDMutex  sync.RWMutex
+	assertionCacheTTL = 5 * time.Minute
+	cleanupRunning    bool
+	cleanupMutex      sync.Mutex
 )
 
 // Provider implements SAML SP authentication
 type Provider struct {
 	*sso.BaseProvider
-	config       *models.SAMLConfig
+	config          *models.SAMLConfig
 	serviceProvider *saml.ServiceProvider
-	repo         sso.Repository
+	repo            sso.Repository
 }
 
 // NewProvider creates a new SAML provider

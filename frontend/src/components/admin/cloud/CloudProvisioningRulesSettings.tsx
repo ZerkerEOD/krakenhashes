@@ -95,7 +95,7 @@ const saveRuleField = async (key: keyof RulesGroup & string, value: RulesGroup[k
 
 const RulesFields: React.FC<{ data: RulesGroup; ceiling: number }> = ({ data, ceiling }) => {
   const { t } = useTranslation('admin');
-  const tr = (k: string, o?: Record<string, unknown>) => t(k, o) as string;
+  const tr = (k: string, o?: Record<string, unknown>) => t(k, o ?? {}) as string;
 
   /**
    * Band marks scaled to the live ceiling. At 1000 "High" lands on 700; at 100

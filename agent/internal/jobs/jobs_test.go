@@ -16,7 +16,7 @@ import (
 func TestJobManager_Creation(t *testing.T) {
 	// Create temporary directory for testing
 	tempDir := t.TempDir()
-	
+
 	cfg := &config.Config{
 		DataDirectory: tempDir,
 	}
@@ -38,7 +38,7 @@ func TestJobManager_Creation(t *testing.T) {
 func TestJobManager_JobAssignmentParsing(t *testing.T) {
 	// Create temporary directory for testing
 	tempDir := t.TempDir()
-	
+
 	cfg := &config.Config{
 		DataDirectory: tempDir,
 	}
@@ -50,20 +50,20 @@ func TestJobManager_JobAssignmentParsing(t *testing.T) {
 
 	// Create test job assignment
 	assignment := JobTaskAssignment{
-		TaskID:          "test-task-123",
-		JobExecutionID:  "job-exec-456",
-		HashlistID:      789,
-		HashlistPath:    "hashlists/test.hash",
-		AttackMode:      int(AttackModeStraight),
-		HashType:        0, // MD5
-		KeyspaceStart:   0,
-		KeyspaceEnd:     1000000,
-		WordlistPaths:   []string{"wordlists/rockyou.txt"},
-		RulePaths:       []string{"rules/best64.rule"},
-		BinaryPath:      "/usr/bin/hashcat",
-		ChunkDuration:   1200, // 20 minutes
-		ReportInterval:  5,    // 5 seconds
-		OutputFormat:    "3",  // hash:plain
+		TaskID:         "test-task-123",
+		JobExecutionID: "job-exec-456",
+		HashlistID:     789,
+		HashlistPath:   "hashlists/test.hash",
+		AttackMode:     int(AttackModeStraight),
+		HashType:       0, // MD5
+		KeyspaceStart:  0,
+		KeyspaceEnd:    1000000,
+		WordlistPaths:  []string{"wordlists/rockyou.txt"},
+		RulePaths:      []string{"rules/best64.rule"},
+		BinaryPath:     "/usr/bin/hashcat",
+		ChunkDuration:  1200, // 20 minutes
+		ReportInterval: 5,    // 5 seconds
+		OutputFormat:   "3",  // hash:plain
 	}
 
 	// Marshal to JSON
@@ -98,7 +98,7 @@ func TestJobManager_JobAssignmentParsing(t *testing.T) {
 
 	// Test that we can parse the assignment (but not execute since we don't have hashcat)
 	ctx := context.Background()
-	
+
 	// This should fail since hashcat binary doesn't exist, but we can test the parsing
 	err = jobManager.ProcessJobAssignment(ctx, assignmentData)
 	assert.Error(t, err) // Expected to fail due to missing hashcat binary
@@ -110,7 +110,7 @@ func TestJobManager_JobAssignmentParsing(t *testing.T) {
 
 func TestJobManager_BenchmarkCaching(t *testing.T) {
 	tempDir := t.TempDir()
-	
+
 	cfg := &config.Config{
 		DataDirectory: tempDir,
 	}
@@ -137,7 +137,7 @@ func TestJobManager_BenchmarkCaching(t *testing.T) {
 
 func TestJobManager_ActiveJobsTracking(t *testing.T) {
 	tempDir := t.TempDir()
-	
+
 	cfg := &config.Config{
 		DataDirectory: tempDir,
 	}
@@ -183,20 +183,20 @@ func TestJobManager_ActiveJobsTracking(t *testing.T) {
 
 func TestJobTaskAssignment_JSONMarshaling(t *testing.T) {
 	assignment := JobTaskAssignment{
-		TaskID:          "task-123",
-		JobExecutionID:  "job-456",
-		HashlistID:      789,
-		HashlistPath:    "hashlists/test.hash",
-		AttackMode:      int(AttackModeStraight),
-		HashType:        0,
-		KeyspaceStart:   0,
-		KeyspaceEnd:     1000000,
-		WordlistPaths:   []string{"wordlists/rockyou.txt"},
-		RulePaths:       []string{"rules/best64.rule"},
-		BinaryPath:      "/usr/bin/hashcat",
-		ChunkDuration:   1200,
-		ReportInterval:  5,
-		OutputFormat:    "3",
+		TaskID:         "task-123",
+		JobExecutionID: "job-456",
+		HashlistID:     789,
+		HashlistPath:   "hashlists/test.hash",
+		AttackMode:     int(AttackModeStraight),
+		HashType:       0,
+		KeyspaceStart:  0,
+		KeyspaceEnd:    1000000,
+		WordlistPaths:  []string{"wordlists/rockyou.txt"},
+		RulePaths:      []string{"rules/best64.rule"},
+		BinaryPath:     "/usr/bin/hashcat",
+		ChunkDuration:  1200,
+		ReportInterval: 5,
+		OutputFormat:   "3",
 	}
 
 	// Test JSON marshaling
@@ -235,7 +235,7 @@ func TestJobProgress_JSONMarshaling(t *testing.T) {
 		Utilization:       &utilization,
 		TimeRemaining:     &timeRemaining,
 		CrackedCount:      5,
-		CrackedHashes:     []CrackedHash{
+		CrackedHashes: []CrackedHash{
 			{Hash: "hash1", Plain: "plain1", FullLine: "hash1:plain1"},
 			{Hash: "hash2", Plain: "plain2", FullLine: "hash2:plain2"},
 		},

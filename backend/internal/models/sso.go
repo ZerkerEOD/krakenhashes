@@ -87,22 +87,22 @@ type LDAPConfigInput struct {
 
 // SAMLConfig holds SAML-specific configuration
 type SAMLConfig struct {
-	ID                          uuid.UUID `json:"id" db:"id"`
-	ProviderID                  uuid.UUID `json:"provider_id" db:"provider_id"`
-	SPEntityID                  string    `json:"sp_entity_id" db:"sp_entity_id"`
-	IDPEntityID                 string    `json:"idp_entity_id" db:"idp_entity_id"`
-	IDPSSOURL                   string    `json:"idp_sso_url" db:"idp_sso_url"`
-	IDPSLOURL                   string    `json:"idp_slo_url,omitempty" db:"idp_slo_url"`
-	IDPCertificate              string    `json:"idp_certificate" db:"idp_certificate"`
-	SPPrivateKeyEncrypted       string    `json:"-" db:"sp_private_key_encrypted"`
-	SPCertificate               string    `json:"sp_certificate,omitempty" db:"sp_certificate"`
-	SignRequests                bool      `json:"sign_requests" db:"sign_requests"`
-	RequireSignedAssertions     bool      `json:"require_signed_assertions" db:"require_signed_assertions"`
-	RequireEncryptedAssertions  bool      `json:"require_encrypted_assertions" db:"require_encrypted_assertions"`
-	NameIDFormat                string    `json:"name_id_format" db:"name_id_format"`
-	EmailAttribute              string    `json:"email_attribute" db:"email_attribute"`
-	UsernameAttribute           string    `json:"username_attribute,omitempty" db:"username_attribute"`
-	DisplayNameAttribute        string    `json:"display_name_attribute,omitempty" db:"display_name_attribute"`
+	ID                         uuid.UUID `json:"id" db:"id"`
+	ProviderID                 uuid.UUID `json:"provider_id" db:"provider_id"`
+	SPEntityID                 string    `json:"sp_entity_id" db:"sp_entity_id"`
+	IDPEntityID                string    `json:"idp_entity_id" db:"idp_entity_id"`
+	IDPSSOURL                  string    `json:"idp_sso_url" db:"idp_sso_url"`
+	IDPSLOURL                  string    `json:"idp_slo_url,omitempty" db:"idp_slo_url"`
+	IDPCertificate             string    `json:"idp_certificate" db:"idp_certificate"`
+	SPPrivateKeyEncrypted      string    `json:"-" db:"sp_private_key_encrypted"`
+	SPCertificate              string    `json:"sp_certificate,omitempty" db:"sp_certificate"`
+	SignRequests               bool      `json:"sign_requests" db:"sign_requests"`
+	RequireSignedAssertions    bool      `json:"require_signed_assertions" db:"require_signed_assertions"`
+	RequireEncryptedAssertions bool      `json:"require_encrypted_assertions" db:"require_encrypted_assertions"`
+	NameIDFormat               string    `json:"name_id_format" db:"name_id_format"`
+	EmailAttribute             string    `json:"email_attribute" db:"email_attribute"`
+	UsernameAttribute          string    `json:"username_attribute,omitempty" db:"username_attribute"`
+	DisplayNameAttribute       string    `json:"display_name_attribute,omitempty" db:"display_name_attribute"`
 }
 
 // SAMLConfigInput is used for creating/updating SAML configs

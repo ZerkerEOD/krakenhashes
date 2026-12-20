@@ -26,7 +26,7 @@ func TestReportStatusMultipleCalls(t *testing.T) {
 func TestReportStatusConcurrent(t *testing.T) {
 	// Test concurrent calls to ReportStatus
 	done := make(chan bool)
-	
+
 	// Launch multiple goroutines
 	for i := 0; i < 5; i++ {
 		go func() {
@@ -36,7 +36,7 @@ func TestReportStatusConcurrent(t *testing.T) {
 			done <- true
 		}()
 	}
-	
+
 	// Wait for all goroutines to complete
 	for i := 0; i < 5; i++ {
 		<-done

@@ -60,9 +60,9 @@ type PendingPasskeyAuthentication struct {
 
 // WebAuthnSettings represents the WebAuthn configuration stored in auth_settings
 type WebAuthnSettings struct {
-	RPID        string   `json:"rpId" db:"webauthn_rp_id"`
-	RPOrigins   []string `json:"rpOrigins" db:"webauthn_rp_origins"`
-	RPDisplayName string `json:"rpDisplayName" db:"webauthn_rp_display_name"`
+	RPID          string   `json:"rpId" db:"webauthn_rp_id"`
+	RPOrigins     []string `json:"rpOrigins" db:"webauthn_rp_origins"`
+	RPDisplayName string   `json:"rpDisplayName" db:"webauthn_rp_display_name"`
 }
 
 // IsConfigured returns true if WebAuthn is properly configured

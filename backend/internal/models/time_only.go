@@ -145,12 +145,12 @@ func (t *TimeOnly) UnmarshalJSON(data []byte) error {
 	if err := json.Unmarshal(data, &s); err != nil {
 		return err
 	}
-	
+
 	parsed, err := ParseTimeOnly(s)
 	if err != nil {
 		return err
 	}
-	
+
 	*t = parsed
 	return nil
 }

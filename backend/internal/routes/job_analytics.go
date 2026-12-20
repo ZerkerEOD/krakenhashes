@@ -3,8 +3,8 @@ package routes
 import (
 	"net/http"
 
-	adminhandlers "github.com/ZerkerEOD/krakenhashes/backend/internal/handlers/admin"
 	"github.com/ZerkerEOD/krakenhashes/backend/internal/db"
+	adminhandlers "github.com/ZerkerEOD/krakenhashes/backend/internal/handlers/admin"
 	"github.com/ZerkerEOD/krakenhashes/backend/internal/repository"
 	"github.com/ZerkerEOD/krakenhashes/backend/internal/services"
 	"github.com/gorilla/mux"

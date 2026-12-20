@@ -142,7 +142,7 @@ func (p *sendgridProvider) Send(ctx context.Context, data *emailtypes.EmailData)
 
 	message := mail.NewV3Mail()
 	message.SetFrom(from)
-	message.Subject = data.Subject
+	message.Subject = stripHeaderCRLF(data.Subject)
 
 	personalization := mail.NewPersonalization()
 	for _, to := range data.To {

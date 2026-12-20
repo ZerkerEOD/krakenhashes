@@ -170,7 +170,7 @@ const IdentityFields: React.FC<{ t: Translate }> = ({ t }) => {
 
 const BrandingSettings: React.FC = () => {
   const { t } = useTranslation('admin');
-  const tr: Translate = (key, opts) => t(key, opts) as string;
+  const tr: Translate = (key, opts) => t(key, opts ?? {}) as string;
   const toast = useToast();
   const queryClient = useQueryClient();
   const { refresh } = useBranding();

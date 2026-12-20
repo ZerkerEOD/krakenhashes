@@ -84,8 +84,8 @@ func (h *AgentSettingsHandler) UpdateAgentDownloadSettings(w http.ResponseWriter
 
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(map[string]interface{}{
-		"success": true,
-		"message": "Agent download settings updated successfully",
+		"success":  true,
+		"message":  "Agent download settings updated successfully",
 		"settings": settings,
 	})
 }

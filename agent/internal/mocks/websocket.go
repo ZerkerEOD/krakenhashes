@@ -14,21 +14,21 @@ import (
 // MockWebSocketConn implements a mock WebSocket connection for testing
 type MockWebSocketConn struct {
 	mu sync.Mutex
-	
+
 	// Message channels
 	ReadMessages  chan []byte
 	WriteMessages chan []byte
-	
+
 	// Control behavior
-	ReadError    error
-	WriteError   error
-	CloseError   error
-	Closed       bool
-	
+	ReadError  error
+	WriteError error
+	CloseError error
+	Closed     bool
+
 	// Handlers
 	PingHandlerFunc func(appData string) error
 	PongHandlerFunc func(appData string) error
-	
+
 	// Deadlines
 	ReadDeadline  time.Time
 	WriteDeadline time.Time
@@ -46,15 +46,15 @@ func NewMockWebSocketConn() *MockWebSocketConn {
 func (m *MockWebSocketConn) Close() error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	
+
 	if m.Closed {
 		return nil
 	}
-	
+
 	m.Closed = true
 	close(m.ReadMessages)
 	close(m.WriteMessages)
-	
+
 	return m.CloseError
 }
 
@@ -63,7 +63,7 @@ func (m *MockWebSocketConn) LocalAddr() net.Addr {
 	return &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1), Port: 8080}
 }
 
-// RemoteAddr implements websocket.Conn  
+// RemoteAddr implements websocket.Conn
 func (m *MockWebSocketConn) RemoteAddr() net.Addr {
 	return &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1), Port: 31337}
 }
@@ -72,15 +72,15 @@ func (m *MockWebSocketConn) RemoteAddr() net.Addr {
 func (m *MockWebSocketConn) WriteMessage(messageType int, data []byte) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	
+
 	if m.Closed {
 		return websocket.ErrCloseSent
 	}
-	
+
 	if m.WriteError != nil {
 		return m.WriteError
 	}
-	
+
 	select {
 	case m.WriteMessages <- data:
 		return nil
@@ -94,7 +94,7 @@ func (m *MockWebSocketConn) ReadMessage() (messageType int, p []byte, err error)
 	if m.ReadError != nil {
 		return 0, nil, m.ReadError
 	}
-	
+
 	select {
 	case msg, ok := <-m.ReadMessages:
 		if !ok {
@@ -116,11 +116,11 @@ func (m *MockWebSocketConn) NextWriter(messageType int) (w io.WriteCloser, err e
 func (m *MockWebSocketConn) WriteControl(messageType int, data []byte, deadline time.Time) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	
+
 	if m.Closed {
 		return websocket.ErrCloseSent
 	}
-	
+
 	return m.WriteError
 }
 
@@ -136,7 +136,7 @@ func (m *MockWebSocketConn) ReadJSON(v interface{}) error {
 	if err != nil {
 		return err
 	}
-	
+
 	return json.Unmarshal(msg, v)
 }
 
@@ -146,7 +146,7 @@ func (m *MockWebSocketConn) WriteJSON(v interface{}) error {
 	if err != nil {
 		return err
 	}
-	
+
 	return m.WriteMessage(websocket.TextMessage, msg)
 }
 
