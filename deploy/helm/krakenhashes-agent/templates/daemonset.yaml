@@ -48,6 +48,10 @@ spec:
       affinity:
         {{- toYaml . | nindent 8 }}
       {{- end }}
+      {{- if .Values.initPermissions.enabled }}
+      initContainers:
+        {{- include "krakenhashes-agent.initContainers" . | nindent 8 }}
+      {{- end }}
       containers:
         {{- include "krakenhashes-agent.agentContainer" (dict "root" . "ephemeral" false) | nindent 8 }}
         {{- if .Values.vpn.enabled }}

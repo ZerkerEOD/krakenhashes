@@ -63,17 +63,18 @@ The chart creates a `Cluster` (and optional `ScheduledBackup`); the backend read
 `DB_*` from the operator-managed `<release>-db-app` Secret and the `<release>-db-rw`
 Service automatically.
 
-### After first start (self-signed mode): fix the certificate SANs
+### Certificate SANs (self-signed mode)
 
-In self-signed mode (the default, which **keeps per-agent mTLS**) the server seeds its
-first certificate's SANs from the pod's own hostname/IP. Agents dial the Service name,
-which is not yet in the cert, so the TLS handshake fails until you add it:
+In self-signed mode (the default, which **keeps per-agent mTLS**) the server's cert must
+carry every name an agent dials. The chart **auto-seeds the agent Service DNS names** into
+the first certificate (via `KH_ADDITIONAL_DNS_NAMES`), so **in-cluster agents work out of
+the box**. You only need to add a name the chart cannot know at install time, typically an
+**off-cluster/VPN address**:
 
-1. Open the UI → **Admin → Settings → Server Certificate**.
-2. Add the agent-facing name(s):
-   - in-cluster: `kh-krakenhashes-server-agent.krakenhashes.svc.cluster.local`
-   - off-cluster: the **private/VPN** address agents dial (public IPs are rejected).
-3. Reissue the leaf (the CA is never regenerated, so agents keep trusting it).
+1. At install, prefer `--set config.additionalDnsNames={vpn.example.internal}` (and
+   `--set config.additionalIpAddresses={10.0.0.5}` for private IPs; public IPs are rejected).
+2. Or after first boot: UI → **Admin → Settings → Server Certificate**, add the name, and
+   reissue the leaf (the CA is never regenerated, so agents keep trusting it).
 
 ### Browser TLS for the UI
 

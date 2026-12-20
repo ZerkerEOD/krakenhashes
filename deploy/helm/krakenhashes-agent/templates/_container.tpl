@@ -7,6 +7,33 @@ Call with a dict: {"root": ., "ephemeral": true|false}.
 - name: agent
   image: {{ include "krakenhashes-agent.image" $ }}
   imagePullPolicy: {{ $.Values.image.pullPolicy }}
+  {{- if not .ephemeral }}
+  # Stable (non-ephemeral) agents are configured by FLAGS, not the process
+  # environment. By design the agent reads the environment only in ephemeral
+  # mode; otherwise it reads a .env file, which a pod has none of. Flags are the
+  # highest-precedence source and work in every mode. kubelet resolves $(VAR)
+  # from the env below, so the claim code still comes from the Secret and never
+  # appears in the pod spec. (The ephemeral pool sets KH_EPHEMERAL=true and is
+  # env-driven, so it needs no args.)
+  args:
+    - --host
+    - $(KH_HOST):$(KH_PORT)
+    - --claim
+    - $(KH_CLAIM_CODE)
+    - --config-dir
+    - $(KH_CONFIG_DIR)
+    - --data-dir
+    - $(KH_DATA_DIR)
+    {{- if not $.Values.backend.useTLS }}
+    - --tls=false
+    {{- end }}
+    {{- with $.Values.extraArgs }}
+    {{- toYaml . | nindent 4 }}
+    {{- end }}
+  {{- else if $.Values.extraArgs }}
+  args:
+    {{- toYaml $.Values.extraArgs | nindent 4 }}
+  {{- end }}
   env:
     {{- include "krakenhashes-agent.env" (dict "root" $ "ephemeral" .ephemeral) | nindent 4 }}
   resources:
@@ -29,6 +56,29 @@ Call with a dict: {"root": ., "ephemeral": true|false}.
   securityContext:
     {{- toYaml $.Values.securityContext | nindent 4 }}
   {{- end }}
+{{- end }}
+
+{{/*
+Init container that makes the mounted config/data dirs writable by the agent.
+The image runs as uid 1000 (user "krakenhashes"), but hostPath and emptyDir
+mounts are created root-owned, so without this the agent cannot create its
+binaries/wordlists/cert dirs. Call with root context. Returns the container item.
+*/}}
+{{- define "krakenhashes-agent.initContainers" -}}
+- name: fix-permissions
+  image: {{ include "krakenhashes-agent.image" . }}
+  imagePullPolicy: {{ .Values.image.pullPolicy }}
+  command:
+    - sh
+    - -c
+    - chown -R 1000:1000 {{ .Values.paths.configDir }} {{ .Values.paths.dataDir }}
+  securityContext:
+    runAsUser: 0
+  volumeMounts:
+    - name: config
+      mountPath: {{ .Values.paths.configDir }}
+    - name: data
+      mountPath: {{ .Values.paths.dataDir }}
 {{- end }}
 
 {{/*

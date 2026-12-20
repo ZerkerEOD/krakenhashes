@@ -73,6 +73,17 @@ config:
   # slash). Needed for correct SSO redirect URLs. Example: https://kh.example.local
   externalUrl: ""
 
+  # Extra SANs seeded into the self-signed server cert on FIRST boot (self-signed
+  # mode only; ignored in provided/certbot mode). In-cluster agents verify the
+  # backend by its Service DNS name, so those names are added AUTOMATICALLY when
+  # autoCertDnsNames is true. Add any extra hostnames an off-cluster/VPN agent or
+  # the browser dials here, and any IPs under additionalIpAddresses (public IPs
+  # are rejected by the backend). After first boot the SANs become DB-authoritative
+  # (Admin -> Settings -> Server Certificate).
+  autoCertDnsNames: true
+  additionalDnsNames: []
+  additionalIpAddresses: []
+
   dataDir: /var/lib/krakenhashes
   configDir: /etc/krakenhashes
   shareDir: /var/lib/krakenhashes-share

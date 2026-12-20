@@ -24,6 +24,25 @@ data:
 
   # --- TLS ---
   KH_TLS_MODE: {{ .Values.config.tlsMode | quote }}
+  {{- if eq .Values.config.tlsMode "self-signed" }}
+  {{- $names := list }}
+  {{- if .Values.config.autoCertDnsNames }}
+  {{- $svc := printf "%s-agent" (include "krakenhashes-server.fullname" .) }}
+  {{- $ns := .Release.Namespace }}
+  {{- $names = concat $names (list $svc (printf "%s.%s" $svc $ns) (printf "%s.%s.svc" $svc $ns) (printf "%s.%s.svc.cluster.local" $svc $ns)) }}
+  {{- end }}
+  {{- with .Values.config.additionalDnsNames }}
+  {{- $names = concat $names . }}
+  {{- end }}
+  {{- if $names }}
+  # Agent Service DNS names (auto) + config.additionalDnsNames, so in-cluster
+  # agents can verify the backend's self-signed cert on first boot.
+  KH_ADDITIONAL_DNS_NAMES: {{ $names | uniq | join "," | quote }}
+  {{- end }}
+  {{- with .Values.config.additionalIpAddresses }}
+  KH_ADDITIONAL_IP_ADDRESSES: {{ join "," . | quote }}
+  {{- end }}
+  {{- end }}
   {{- if eq .Values.config.tlsMode "certbot" }}
   KH_CERTBOT_DOMAIN: {{ .Values.config.certbot.domain | quote }}
   KH_CERTBOT_EMAIL: {{ .Values.config.certbot.email | quote }}

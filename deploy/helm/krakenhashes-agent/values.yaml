@@ -52,12 +52,24 @@ paths:
   configDir: /app/config
   dataDir: /app/data
 
+# A small root initContainer chowns the mounted config/data dirs to the agent's
+# uid (the image runs as uid 1000). Needed because hostPath/emptyDir mounts are
+# created root-owned, so the non-root agent cannot write to them. Disable only if
+# your PodSecurity policy forbids root initContainers and you make the mounted
+# dirs writable by uid 1000 another way.
+initPermissions:
+  enabled: true
+
 podAnnotations: {}
 podLabels: {}
 podSecurityContext: {}
 securityContext: {}
 resources: {}
 extraEnv: []
+# Extra command-line flags appended to the agent. Stable (non-ephemeral) agents
+# are configured by flags, so this is the place to pass agent options such as
+# "--test-mode" or "--hashcat-params=-O -w 3". Each item is one argument.
+extraArgs: []
 
 # ---------------------------------------------------------------------------
 # Stable-identity pool: DaemonSet on tagged nodes.
