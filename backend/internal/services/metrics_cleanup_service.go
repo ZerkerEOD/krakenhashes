@@ -188,6 +188,6 @@ func (s *MetricsCleanupService) isAggregationEnabled(ctx context.Context) (bool,
 	if setting.Value == nil {
 		return true, nil // Default to enabled
 	}
-	
+
 	return *setting.Value == "true", nil
 }

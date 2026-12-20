@@ -60,7 +60,8 @@
     "retry": "ジョブを再試行",
     "delete": "ジョブを削除",
     "save": "保存",
-    "cancel": "キャンセル"
+    "cancel": "キャンセル",
+    "clone": "ジョブを複製"
   },
   "validation": {
     "priorityRange": "優先度は0～{{max}}の間である必要があります",
@@ -237,7 +238,8 @@
     "virtualNodeKeyspace": "仮想ノード",
     "virtualNodeKeyspaceHint": "Johnは配布のためにジョブをこの数の仮想ノードに分割します。候補数は下の実効キースペースです",
     "candidates": "候補",
-    "splittingVirtualNodes": "仮想ノード"
+    "splittingVirtualNodes": "仮想ノード",
+    "clone": "複製"
   },
   "common": {
     "id": "ID",

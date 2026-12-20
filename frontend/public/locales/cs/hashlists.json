@@ -268,6 +268,23 @@
       "maxAgentsHelper": "Maximální počet agentů (0 = neomezeno)",
       "allowHighPriorityOverride": "Povolit přepsání vysokou prioritou",
       "additionalArgsPlaceholder": "např. -w 4 -O --force"
+    },
+    "cloneTitle": "Klonovat úlohu „{{source}}\" pro „{{name}}\"",
+    "cloneNotice": "Předvyplněno z úlohy „{{source}}\". Zkontrolujte nastavení níže a odešlete pro vytvoření nové úlohy.",
+    "cloneTabs": {
+      "newJob": "Nová úloha",
+      "preset": "Přednastavená úloha"
+    },
+    "preset": {
+      "nameLabel": "Název přednastavené úlohy",
+      "nameHelper": "Uloženo jako opakovaně použitelná přednastavená úloha, použitelná na jakémkoli seznamu hashů",
+      "nameRequired": "Název přednastavené úlohy je povinný",
+      "associationBlocked": "Asociační útoky nelze uložit jako přednastavenou úlohu: asociační seznam slov je vázán na konkrétní seznam hashů.",
+      "clientRefsDropped": "Wordlisty a potfilie klienta nelze do přednastavené úlohy uložit a při ukládání budou vynechány.",
+      "submit": "Uložit přednastavenou úlohu",
+      "loadingSaving": "Ukládání přednastavené úlohy...",
+      "successSaved": "Přednastavená úloha byla úspěšně uložena",
+      "droppedLead": "Tyto prostředky úlohy nebylo možné do přednastavené úlohy uložit:"
     }
   },
   "confirmDelete": {

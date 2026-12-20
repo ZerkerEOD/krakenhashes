@@ -10,7 +10,7 @@ import (
 
 func TestNewMonitor(t *testing.T) {
 	dataDir := t.TempDir()
-	
+
 	monitor, err := NewMonitor(dataDir)
 	require.NoError(t, err)
 	assert.NotNil(t, monitor)
@@ -46,7 +46,7 @@ func TestMonitor_DeviceManagement(t *testing.T) {
 	}
 
 	assert.NotNil(t, result)
-	
+
 	// Get devices after detection
 	devices = monitor.GetDevices()
 	assert.Len(t, devices, len(result.Devices))
@@ -155,7 +155,7 @@ func TestMonitor_ConcurrentAccess(t *testing.T) {
 
 	// Run concurrent operations
 	done := make(chan bool, 3)
-	
+
 	// Concurrent reads
 	go func() {
 		for i := 0; i < 100; i++ {

@@ -143,12 +143,12 @@ func (h *Handler) HandleAddWordlist(w http.ResponseWriter, r *http.Request) {
 	// Variables to collect form fields
 	var (
 		name, description, wordlistType, format, tagsStr string
-		fileName string
-		destFile *os.File
-		destPath string
-		fileNamePath string
-		md5Hash string
-		fileSize int64
+		fileName                                         string
+		destFile                                         *os.File
+		destPath                                         string
+		fileNamePath                                     string
+		md5Hash                                          string
+		fileSize                                         int64
 	)
 
 	// Register handlers for form fields
@@ -239,7 +239,11 @@ func (h *Handler) HandleAddWordlist(w http.ResponseWriter, r *http.Request) {
 		debug.Info("HandleAddWordlist: Using sanitized filename with subdirectory: %s", fileNamePath)
 
 		// Get the destination path for the wordlist file
-		destPath = h.manager.GetWordlistPath(fileNamePath, wordlistType)
+		destPath, err = h.manager.GetWordlistPath(fileNamePath, wordlistType)
+		if err != nil {
+			debug.Error("HandleAddWordlist: rejected wordlist path %q: %v", fileNamePath, err)
+			return fmt.Errorf("invalid wordlist filename: %w", err)
+		}
 
 		// Create the destination directory if it doesn't exist
 		destDir := filepath.Dir(destPath)
@@ -259,7 +263,7 @@ func (h *Handler) HandleAddWordlist(w http.ResponseWriter, r *http.Request) {
 		// Stream file and calculate MD5 simultaneously
 		hasher := md5.New()
 		writer := io.MultiWriter(destFile, hasher)
-		
+
 		// Use 32KB buffer for streaming to minimize memory usage
 		bytesWritten, err := io.CopyBuffer(writer, r, make([]byte, 32*1024))
 		if err != nil {
@@ -365,7 +369,7 @@ func (h *Handler) HandleAddWordlist(w http.ResponseWriter, r *http.Request) {
 				"duplicate": true,
 				"success":   true,
 			})
-				return
+			return
 		}
 
 		// If the MD5 hash is different, update the existing wordlist
@@ -735,7 +739,12 @@ func (h *Handler) HandleDownloadWordlist(w http.ResponseWriter, r *http.Request)
 	}
 
 	// Get file path
-	filePath := h.manager.GetWordlistPath(wordlist.FileName, wordlist.WordlistType)
+	filePath, err := h.manager.GetWordlistPath(wordlist.FileName, wordlist.WordlistType)
+	if err != nil {
+		debug.Error("Refusing to download wordlist ID %d: %v", id, err)
+		httputil.RespondWithError(w, http.StatusBadRequest, "Invalid wordlist file path")
+		return
+	}
 	debug.Info("Downloading wordlist ID %d, filename: %s, path: %s", id, wordlist.FileName, filePath)
 
 	// Check if file exists
@@ -758,7 +767,7 @@ func (h *Handler) HandleDownloadWordlist(w http.ResponseWriter, r *http.Request)
 
 	// Log before serving
 	debug.Info("About to serve file from path: %s", filePath)
-	
+
 	// Serve file
 	http.ServeFile(w, r, filePath)
 
@@ -814,7 +823,12 @@ func (h *Handler) HandleRefreshWordlist(w http.ResponseWriter, r *http.Request) 
 		debug.Info("Refreshing metadata for regular wordlist %d", id)
 
 		// Get file path
-		filePath := h.manager.GetWordlistPath(wordlist.FileName, wordlist.WordlistType)
+		filePath, err := h.manager.GetWordlistPath(wordlist.FileName, wordlist.WordlistType)
+		if err != nil {
+			debug.Error("Failed to resolve wordlist path for ID %d: %v", id, err)
+			httputil.RespondWithError(w, http.StatusBadRequest, "Invalid wordlist file path")
+			return
+		}
 
 		// Check if file exists
 		fileInfo, err := os.Stat(filePath)

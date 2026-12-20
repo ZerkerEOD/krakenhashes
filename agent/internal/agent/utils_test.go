@@ -101,7 +101,7 @@ func TestGetConfigDir_DirectoryCreation(t *testing.T) {
 	// Test that getConfigDir creates the directory if it doesn't exist
 	baseDir := t.TempDir()
 	nonExistentDir := filepath.Join(baseDir, "new", "cert", "directory")
-	
+
 	t.Setenv("KH_CERT_DIR", nonExistentDir)
 
 	// Directory shouldn't exist yet
@@ -135,10 +135,10 @@ func TestGetConfigDir_PermissionError(t *testing.T) {
 
 	// Call getConfigDir - it should try to create the directory but fail
 	configDir := getConfigDir()
-	
+
 	// Should return the intended path even if creation failed
 	assert.Equal(t, certPath, configDir)
-	
+
 	// Directory should not exist due to permission error
 	_, err = os.Stat(certPath)
 	assert.True(t, os.IsNotExist(err))
@@ -147,16 +147,16 @@ func TestGetConfigDir_PermissionError(t *testing.T) {
 func TestGetConfigDir_HomeDirFallback(t *testing.T) {
 	// Test fallback when home directory is not available
 	// This is tricky to test without mocking, so we'll test the logic indirectly
-	
+
 	// Clear KH_CERT_DIR to trigger default behavior
 	t.Setenv("KH_CERT_DIR", "")
-	
+
 	configDir := getConfigDir()
 	assert.NotEmpty(t, configDir)
-	
+
 	// Should contain .krakenhashes
 	assert.Contains(t, configDir, ".krakenhashes")
-	
+
 	// Should be an absolute path
 	assert.True(t, filepath.IsAbs(configDir))
 }
@@ -164,16 +164,16 @@ func TestGetConfigDir_HomeDirFallback(t *testing.T) {
 func TestGetConfigDir_CurrentWorkingDirectory(t *testing.T) {
 	// Test relative path resolution
 	t.Setenv("KH_CERT_DIR", "relative/path")
-	
+
 	// Get current working directory
 	cwd, err := os.Getwd()
 	require.NoError(t, err)
-	
+
 	configDir := getConfigDir()
-	
+
 	// Should be absolute path
 	assert.True(t, filepath.IsAbs(configDir))
-	
+
 	// Should be based on current working directory
 	expectedPath := filepath.Join(cwd, "relative/path")
 	assert.Equal(t, expectedPath, configDir)
@@ -241,13 +241,13 @@ func TestGetConfigDir_NestedPaths(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Setenv("KH_CERT_DIR", tt.path)
-			
+
 			cwd, err := os.Getwd()
 			require.NoError(t, err)
-			
+
 			configDir := getConfigDir()
 			expectedPath := tt.expected(cwd)
-			
+
 			// Clean both paths for comparison
 			assert.Equal(t, filepath.Clean(expectedPath), filepath.Clean(configDir))
 		})
@@ -259,27 +259,27 @@ func TestGetConfigDir_SymbolicLinks(t *testing.T) {
 	baseDir := t.TempDir()
 	actualDir := filepath.Join(baseDir, "actual")
 	linkDir := filepath.Join(baseDir, "link")
-	
+
 	// Create actual directory
 	err := os.MkdirAll(actualDir, 0700)
 	require.NoError(t, err)
-	
+
 	// Create symbolic link
 	err = os.Symlink(actualDir, linkDir)
 	if err != nil {
 		t.Skip("Cannot create symbolic links on this system")
 	}
-	
+
 	t.Setenv("KH_CERT_DIR", linkDir)
-	
+
 	configDir := getConfigDir()
 	assert.Equal(t, linkDir, configDir)
-	
+
 	// Verify we can write to the directory
 	testFile := filepath.Join(configDir, "test.txt")
 	err = os.WriteFile(testFile, []byte("test"), 0600)
 	assert.NoError(t, err)
-	
+
 	// File should exist in the actual directory
 	actualFile := filepath.Join(actualDir, "test.txt")
 	assert.FileExists(t, actualFile)
@@ -289,7 +289,7 @@ func TestGetConfigDir_SymbolicLinks(t *testing.T) {
 func BenchmarkGetConfigDir(b *testing.B) {
 	tempDir := b.TempDir()
 	os.Setenv("KH_CERT_DIR", tempDir)
-	
+
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
 		_ = getConfigDir()
@@ -299,7 +299,7 @@ func BenchmarkGetConfigDir(b *testing.B) {
 func BenchmarkGetConfigDir_NoEnv(b *testing.B) {
 	// Benchmark without environment variable (uses home directory)
 	os.Unsetenv("KH_CERT_DIR")
-	
+
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
 		_ = getConfigDir()

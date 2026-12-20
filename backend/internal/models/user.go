@@ -13,39 +13,39 @@ import (
 
 // User represents a user in the system
 type User struct {
-	ID                  uuid.UUID  `json:"id" db:"id"`
-	Username            string     `json:"username" db:"username"`
-	FirstName           string     `json:"firstName,omitempty"`
-	LastName            string     `json:"lastName,omitempty"`
-	Email               string     `json:"email" db:"email"`
-	PasswordHash        string     `json:"-" db:"password_hash"`
-	Role                string     `json:"role" db:"role"`
-	Teams               []Team     `json:"teams,omitempty"`
-	CreatedAt           time.Time  `json:"created_at" db:"created_at"`
-	UpdatedAt           time.Time  `json:"updated_at" db:"updated_at"`
-	MFAEnabled          bool       `json:"mfa_enabled" db:"mfa_enabled"`
-	MFAType             []string   `json:"mfa_type" db:"mfa_type"`
-	MFASecret           string     `json:"-" db:"mfa_secret"`
-	BackupCodes         []string   `json:"-" db:"backup_codes"`
-	PreferredMFAMethod  string     `json:"preferred_mfa_method" db:"preferred_mfa_method"`
-	LastPasswordChange  time.Time  `json:"last_password_change" db:"last_password_change"`
-	FailedLoginAttempts int        `json:"failed_login_attempts" db:"failed_login_attempts"`
-	LastFailedAttempt   *time.Time `json:"last_failed_attempt" db:"last_failed_attempt"`
-	AccountLocked       bool       `json:"account_locked" db:"account_locked"`
-	AccountLockedUntil  *time.Time `json:"account_locked_until" db:"account_locked_until"`
-	AccountEnabled      bool       `json:"account_enabled" db:"account_enabled"`
-	LastLogin           *time.Time `json:"last_login" db:"last_login"`
-	DisabledReason         *string    `json:"disabled_reason" db:"disabled_reason"`
-	DisabledAt             *time.Time `json:"disabled_at" db:"disabled_at"`
-	DisabledBy             *uuid.UUID `json:"disabled_by" db:"disabled_by"`
-	NotifyOnJobCompletion  bool       `json:"notify_on_job_completion" db:"notify_on_job_completion"`
-	APIKey                 string     `json:"-" db:"api_key"`
-	APIKeyCreatedAt        *time.Time `json:"api_key_created_at,omitempty" db:"api_key_created_at"`
-	APIKeyLastUsed         *time.Time `json:"api_key_last_used,omitempty" db:"api_key_last_used"`
+	ID                    uuid.UUID  `json:"id" db:"id"`
+	Username              string     `json:"username" db:"username"`
+	FirstName             string     `json:"firstName,omitempty"`
+	LastName              string     `json:"lastName,omitempty"`
+	Email                 string     `json:"email" db:"email"`
+	PasswordHash          string     `json:"-" db:"password_hash"`
+	Role                  string     `json:"role" db:"role"`
+	Teams                 []Team     `json:"teams,omitempty"`
+	CreatedAt             time.Time  `json:"created_at" db:"created_at"`
+	UpdatedAt             time.Time  `json:"updated_at" db:"updated_at"`
+	MFAEnabled            bool       `json:"mfa_enabled" db:"mfa_enabled"`
+	MFAType               []string   `json:"mfa_type" db:"mfa_type"`
+	MFASecret             string     `json:"-" db:"mfa_secret"`
+	BackupCodes           []string   `json:"-" db:"backup_codes"`
+	PreferredMFAMethod    string     `json:"preferred_mfa_method" db:"preferred_mfa_method"`
+	LastPasswordChange    time.Time  `json:"last_password_change" db:"last_password_change"`
+	FailedLoginAttempts   int        `json:"failed_login_attempts" db:"failed_login_attempts"`
+	LastFailedAttempt     *time.Time `json:"last_failed_attempt" db:"last_failed_attempt"`
+	AccountLocked         bool       `json:"account_locked" db:"account_locked"`
+	AccountLockedUntil    *time.Time `json:"account_locked_until" db:"account_locked_until"`
+	AccountEnabled        bool       `json:"account_enabled" db:"account_enabled"`
+	LastLogin             *time.Time `json:"last_login" db:"last_login"`
+	DisabledReason        *string    `json:"disabled_reason" db:"disabled_reason"`
+	DisabledAt            *time.Time `json:"disabled_at" db:"disabled_at"`
+	DisabledBy            *uuid.UUID `json:"disabled_by" db:"disabled_by"`
+	NotifyOnJobCompletion bool       `json:"notify_on_job_completion" db:"notify_on_job_completion"`
+	APIKey                string     `json:"-" db:"api_key"`
+	APIKeyCreatedAt       *time.Time `json:"api_key_created_at,omitempty" db:"api_key_created_at"`
+	APIKeyLastUsed        *time.Time `json:"api_key_last_used,omitempty" db:"api_key_last_used"`
 	// SSO auth overrides (NULL = use global setting, true/false = override)
-	LocalAuthOverride  *bool   `json:"local_auth_override,omitempty" db:"local_auth_override"`
-	SSOAuthOverride    *bool   `json:"sso_auth_override,omitempty" db:"sso_auth_override"`
-	AuthOverrideNotes  *string `json:"auth_override_notes,omitempty" db:"auth_override_notes"`
+	LocalAuthOverride *bool   `json:"local_auth_override,omitempty" db:"local_auth_override"`
+	SSOAuthOverride   *bool   `json:"sso_auth_override,omitempty" db:"sso_auth_override"`
+	AuthOverrideNotes *string `json:"auth_override_notes,omitempty" db:"auth_override_notes"`
 	// Computed fields (from subqueries, not stored in users table)
 	LastAuthProvider *string `json:"last_auth_provider,omitempty" db:"last_auth_provider"`
 	// Soft delete

@@ -257,6 +257,23 @@
       "maxAgentsHelper": "Número máximo de agentes (0 = ilimitado)",
       "allowHighPriorityOverride": "Permitir Override de Alta Prioridade",
       "additionalArgsPlaceholder": "ex: -w 4 -O --force"
+    },
+    "cloneTitle": "Clonar o job \"{{source}}\" para \"{{name}}\"",
+    "cloneNotice": "Pré-preenchido a partir do job \"{{source}}\". Revise as configurações abaixo e envie para criar o novo job.",
+    "cloneTabs": {
+      "newJob": "Novo job",
+      "preset": "Predefinido"
+    },
+    "preset": {
+      "nameLabel": "Nome do predefinido",
+      "nameHelper": "Salvo como predefinido reutilizável, utilizável em qualquer hashlist",
+      "nameRequired": "O nome do predefinido é obrigatório",
+      "associationBlocked": "Ataques de associação não podem ser salvos como predefinidos: a wordlist de associação é específica de uma única hashlist.",
+      "clientRefsDropped": "Wordlists e potfiles específicos do cliente não podem ser salvos em um predefinido e serão descartados ao salvar.",
+      "submit": "Salvar predefinido",
+      "loadingSaving": "Salvando predefinido...",
+      "successSaved": "Predefinido salvo com sucesso",
+      "droppedLead": "Estes recursos do job não puderam ser salvos no predefinido:"
     }
   },
   "confirmDelete": {

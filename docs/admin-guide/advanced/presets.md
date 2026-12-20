@@ -76,6 +76,54 @@ steps.
 See [Choosing a cracking engine](../../user-guide/jobs-workflows.md#choosing-a-cracking-engine) for
 the user-facing walkthrough.
 
+### Creating a Preset from a Cloned Job
+
+Instead of rebuilding a known-good attack by hand, you can save the configuration of a past job as a
+reusable preset. Any job can be cloned, and in clone mode the dialog offers two outcomes:
+
+- **New Job**: recreate the job against a hashlist (the default, available to all users).
+- **Preset**: save the job's attack configuration as a named preset (admin only).
+
+To save a cloned job as a preset:
+
+1. Open the **Clone** action on a job, from either the Jobs list row action or the job's detail page.
+2. Switch to the **Preset** tab. This tab is shown to administrators only.
+3. Review and adjust the prefilled attack configuration. The same fields as a hand-built preset are
+   editable here.
+4. Enter a **Preset Name**. It is defaulted from the source job name and is required.
+5. Click **Save Preset**. On success you are taken to the Preset Jobs list, and the new preset is
+   immediately usable on any hashlist.
+
+<screenshot: Clone dialog with the Preset tab selected and a preset name entered>
+
+**What carries over**
+
+The attack configuration is copied verbatim: attack mode, mask, wordlists, rules, increment settings,
+custom charsets, hex charset, engine and engine options, and binary version. The source hashlist,
+client, priority, and agent limits are not part of a reusable preset; a preset is bound to a hashlist
+only when it is run.
+
+**What cannot be saved**
+
+Some job resources are specific to a single hashlist and cannot live in a reusable preset:
+
+- **Association attacks (mode 9)** cannot be saved. The association wordlist is tied to one hashlist,
+  so the Preset tab blocks the save with an explanation.
+- **Client wordlists, client potfiles, and pre-filtered (ephemeral) wordlists** are dropped. Each
+  dropped resource is listed in a warning after the preset is saved, and the Preset tab shows an
+  advance notice when the source job uses any of them.
+- If removing those resources would leave the attack with nothing to run, for example a straight
+  attack whose only wordlist was client-specific, the save is rejected.
+
+**Duplicate detection**
+
+Before creating the preset, the server compares it against existing presets on the fields that
+define an attack: attack mode, mask, the wordlist and rule sets (order-insensitive), increment
+settings, charsets, hex charset, engine and engine options, and binary version. Name, priority,
+agent limits, chunk size, hash type, and scheduling fields are ignored. If an equivalent preset
+already exists, the save is rejected and the matching preset is named, so you reuse it rather than
+create a near-duplicate.
+
 ### High Priority Override Feature
 
 The **Allow High Priority Override** option gives a preset job special privileges in the scheduling system:

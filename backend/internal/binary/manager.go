@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/ZerkerEOD/krakenhashes/backend/pkg/debug"
+	"github.com/ZerkerEOD/krakenhashes/backend/pkg/egress"
 )
 
 const (
@@ -351,9 +352,16 @@ func (m *manager) DownloadBinary(ctx context.Context, version *BinaryVersion) er
 		return nil
 	}
 
-	// Create HTTP client with timeout
-	client := &http.Client{
+	// Create HTTP client with timeout; redirects re-validated by the egress
+	// policy so a permitted source URL cannot bounce into loopback space.
+	client := egress.SecureClient(&http.Client{
 		Timeout: 30 * time.Minute, // Long timeout for large files
+	})
+
+	// Egress policy: SourceURL is admin-configured; refuse loopback and
+	// link-local targets (including the cloud-metadata endpoint).
+	if err := egress.ValidateOutboundURL(version.SourceURL); err != nil {
+		return fmt.Errorf("binary source URL rejected by egress policy: %w", err)
 	}
 
 	// Create request with context

@@ -237,14 +237,14 @@ func TestConnection_Reconnection(t *testing.T) {
 	defer server.Close()
 
 	wsURL := "ws" + server.URL[4:] + "/ws"
-	
+
 	// Test multiple connection attempts
 	var lastErr error
 	for i := 0; i < maxAttempts; i++ {
 		ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
 		_, _, lastErr = websocket.DefaultDialer.DialContext(ctx, wsURL, nil)
 		cancel()
-		
+
 		if lastErr == nil {
 			break
 		}
@@ -257,8 +257,8 @@ func TestConnection_Reconnection(t *testing.T) {
 
 func TestConnection_ErrorHandling(t *testing.T) {
 	tests := []struct {
-		name      string
-		err       error
+		name        string
+		err         error
 		shouldRetry bool
 	}{
 		{

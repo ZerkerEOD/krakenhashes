@@ -20,7 +20,7 @@ COPY frontend/ ./
 RUN npm run build
 
 # Build stage for backend
-FROM golang:1.25-alpine AS backend-builder
+FROM golang:1.26-alpine AS backend-builder
 ARG COMMIT_SHA
 ARG BUILD_TYPE
 WORKDIR /app/backend
@@ -160,6 +160,12 @@ ENV KH_IN_DOCKER=TRUE \
 
 # Expose ports
 EXPOSE 443 1337 31337
+
+# Liveness: the backend's public health endpoint. Covers the backend process;
+# nginx failures surface through the frontend, supervisord restarts crashed
+# programs either way.
+HEALTHCHECK --interval=30s --timeout=5s --start-period=120s --retries=5 \
+    CMD curl -sf http://localhost:1337/api/health || exit 1
 
 # Set entrypoint
 ENTRYPOINT ["/entrypoint.sh"]

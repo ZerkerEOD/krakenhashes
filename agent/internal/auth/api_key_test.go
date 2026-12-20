@@ -78,10 +78,10 @@ func TestSaveAgentKey(t *testing.T) {
 func TestSaveAgentKey_DirectoryCreation(t *testing.T) {
 	baseDir := t.TempDir()
 	nestedDir := filepath.Join(baseDir, "nested", "config", "dir")
-	
+
 	err := SaveAgentKey(nestedDir, "test-key", "test-agent")
 	assert.NoError(t, err)
-	
+
 	// Verify directory was created
 	info, err := os.Stat(nestedDir)
 	require.NoError(t, err)
@@ -93,13 +93,13 @@ func TestSaveAgentKey_PermissionError(t *testing.T) {
 	if os.Geteuid() == 0 {
 		t.Skip("Cannot test permission errors as root")
 	}
-	
+
 	// Create a directory with no write permissions
 	baseDir := t.TempDir()
 	readOnlyDir := filepath.Join(baseDir, "readonly")
 	err := os.Mkdir(readOnlyDir, 0500)
 	require.NoError(t, err)
-	
+
 	err = SaveAgentKey(readOnlyDir, "test-key", "test-agent")
 	assert.Error(t, err)
 	assert.Contains(t, err.Error(), "failed to write key file")
@@ -107,12 +107,12 @@ func TestSaveAgentKey_PermissionError(t *testing.T) {
 
 func TestLoadAgentKey(t *testing.T) {
 	tests := []struct {
-		name       string
-		setupFunc  func(configDir string) error
-		wantAPIKey string
+		name        string
+		setupFunc   func(configDir string) error
+		wantAPIKey  string
 		wantAgentID string
-		wantErr    bool
-		errMsg     string
+		wantErr     bool
+		errMsg      string
 	}{
 		{
 			name: "successful load",
@@ -200,12 +200,12 @@ func TestLoadAgentKey(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			configDir := t.TempDir()
-			
+
 			if tt.setupFunc != nil {
 				err := tt.setupFunc(configDir)
 				require.NoError(t, err)
 			}
-			
+
 			apiKey, agentID, err := LoadAgentKey(configDir)
 			if tt.wantErr {
 				assert.Error(t, err)
@@ -252,15 +252,15 @@ func TestSaveAndLoadAgentKey_RoundTrip(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			configDir := t.TempDir()
-			
+
 			// Save
 			err := SaveAgentKey(configDir, tt.apiKey, tt.agentID)
 			require.NoError(t, err)
-			
+
 			// Load
 			loadedAPIKey, loadedAgentID, err := LoadAgentKey(configDir)
 			require.NoError(t, err)
-			
+
 			// Verify
 			assert.Equal(t, tt.apiKey, loadedAPIKey)
 			assert.Equal(t, tt.agentID, loadedAgentID)
@@ -272,21 +272,21 @@ func TestFilePermissions(t *testing.T) {
 	if os.Geteuid() == 0 {
 		t.Skip("File permission tests behave differently as root")
 	}
-	
+
 	configDir := t.TempDir()
-	
+
 	// Save a key
 	err := SaveAgentKey(configDir, "test-key", "test-agent")
 	require.NoError(t, err)
-	
+
 	// Check file permissions are exactly 0600
 	keyPath := filepath.Join(configDir, KeyFile)
 	info, err := os.Stat(keyPath)
 	require.NoError(t, err)
-	
+
 	// Verify only owner can read/write
 	assert.Equal(t, os.FileMode(0600), info.Mode().Perm())
-	
+
 	// Verify directory permissions are 0700
 	dirInfo, err := os.Stat(configDir)
 	require.NoError(t, err)

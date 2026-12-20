@@ -333,6 +333,28 @@ func SanitizeFilename(filename string) string {
 	return sanitized
 }
 
+// JoinUnderBase joins path elements onto base and guarantees the result stays
+// inside base. filepath.Join alone cleans the result but happily resolves
+// "../.." out of the base directory; this refuses such paths instead, so
+// client- or database-supplied name components can never cause a write or
+// read outside the intended tree.
+func JoinUnderBase(base string, elems ...string) (string, error) {
+	baseAbs, err := filepath.Abs(filepath.Clean(base))
+	if err != nil {
+		return "", fmt.Errorf("resolve base directory %q: %w", base, err)
+	}
+	joined := filepath.Join(append([]string{baseAbs}, elems...)...)
+	joinedAbs, err := filepath.Abs(joined)
+	if err != nil {
+		return "", fmt.Errorf("resolve path %q: %w", joined, err)
+	}
+	if joinedAbs != baseAbs &&
+		!strings.HasPrefix(joinedAbs, baseAbs+string(filepath.Separator)) {
+		return "", fmt.Errorf("path %q escapes base directory %q", joined, base)
+	}
+	return joinedAbs, nil
+}
+
 // ExtractBaseNameWithoutExt extracts the base filename without extension(s)
 // It handles multi-part extensions like .v2.dive.rule by removing only the final extension
 func ExtractBaseNameWithoutExt(filename string) string {

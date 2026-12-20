@@ -43,15 +43,15 @@ func isPrivilegedSID(sid string) bool {
 	}
 	switch ridOf(sid) {
 	case 512, // Domain Admins
-		519,                     // Enterprise Admins
-		518,                     // Schema Admins
-		516,                     // Domain Controllers
-		517,                     // Cert Publishers
-		520,                     // Group Policy Creator Owners
-		526,                     // Key Admins
-		527,                     // Enterprise Key Admins
-		544,                     // BUILTIN\Administrators
-		548, 549, 550, 551:      // Operators (Account/Server/Print/Backup)
+		519,                // Enterprise Admins
+		518,                // Schema Admins
+		516,                // Domain Controllers
+		517,                // Cert Publishers
+		520,                // Group Policy Creator Owners
+		526,                // Key Admins
+		527,                // Enterprise Key Admins
+		544,                // BUILTIN\Administrators
+		548, 549, 550, 551: // Operators (Account/Server/Print/Backup)
 		return true
 	}
 	return false

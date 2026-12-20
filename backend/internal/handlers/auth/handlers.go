@@ -566,7 +566,10 @@ func (h *Handler) RefreshTokenHandler(w http.ResponseWriter, r *http.Request) {
 
 			// Revoke oldest session's token
 			if oldestSession != nil && oldestSession.TokenID != nil {
-				debug.Info("Revoking oldest session (token: %s) due to max concurrent sessions limit for user: %s",
+				// TokenID is the database row identifier, not the JWT secret
+				// itself -- logging it is safe and code scanners flag the
+				// "token" name unless the log says "id".
+				debug.Info("Revoking oldest session (token id: %s) due to max concurrent sessions limit for user: %s",
 					oldestSession.TokenID, userID)
 				if err := h.db.RevokeToken(*oldestSession.TokenID, "max_sessions_exceeded"); err != nil {
 					debug.Error("Failed to revoke oldest token: %v", err)

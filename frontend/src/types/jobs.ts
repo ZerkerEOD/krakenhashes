@@ -285,3 +285,53 @@ export interface SchedulingDiagnostic {
 export interface JobDetailResponse {
   job: JobDetail;
 }
+
+// --- Job cloning (GH #156) ---
+
+/**
+ * The custom_job field set of the POST /api/hashlists/{id}/create-job payload,
+ * as returned by GET /api/jobs/{id}/clone-source. Field-for-field the shape the
+ * create dialog submits, so it can prefill the form directly.
+ */
+export interface JobCloneSourceCustomJob {
+  name: string;
+  attack_mode: number;
+  wordlist_ids: string[];
+  rule_ids: string[];
+  mask: string;
+  custom_charsets?: Record<string, string> | null;
+  custom_charset_file_ids?: Record<string, string> | null;
+  priority: number;
+  max_agents: number;
+  binary_version: string;
+  allow_high_priority_override: boolean;
+  chunk_size_seconds: number;
+  increment_mode: 'off' | 'increment' | 'increment_inverse';
+  increment_min?: number;
+  increment_max?: number;
+  association_wordlist_id?: string;
+  hex_charset: boolean;
+  additional_args?: string | null;
+  cloud_burst_enabled: boolean;
+  cloud_max_instances?: number | null;
+  cloud_allow_community_hosts: boolean;
+  engine: string;
+  engine_options?: { john_compute?: string };
+}
+
+/** GET /api/jobs/{id}/clone-source response. */
+export interface JobCloneSource {
+  job_id: string;
+  job_name: string;
+  /** Where the configuration came from; a preset/workflow job clones as an equivalent custom job. */
+  source_kind: 'custom' | 'preset' | 'workflow';
+  /** Hashlist context the create dialog needs (its props don't appear on JobSummary). */
+  hashlist: {
+    id: number;
+    name: string;
+    hash_type_id: number;
+    has_mixed_work_factors: boolean;
+    total_hashes: number;
+  };
+  custom_job: JobCloneSourceCustomJob;
+}

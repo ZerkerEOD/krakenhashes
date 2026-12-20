@@ -311,7 +311,7 @@ func TestDuplicateSIDDoesNotDropEnabledAccount(t *testing.T) {
 
 	// Both orderings must yield the enabled, privileged gMSA account.
 	orders := map[string]string{
-		"enabled-first": `{"meta":{"type":"users","count":2,"version":6},"data":[` + enabledUser + `,` + disabledUser + `]}`,
+		"enabled-first":  `{"meta":{"type":"users","count":2,"version":6},"data":[` + enabledUser + `,` + disabledUser + `]}`,
 		"disabled-first": `{"meta":{"type":"users","count":2,"version":6},"data":[` + disabledUser + `,` + enabledUser + `]}`,
 	}
 	for name, usersDoc := range orders {

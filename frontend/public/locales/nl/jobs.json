@@ -60,7 +60,8 @@
     "retry": "Taak opnieuw uitvoeren",
     "delete": "Taak verwijderen",
     "save": "Opslaan",
-    "cancel": "Annuleren"
+    "cancel": "Annuleren",
+    "clone": "Taak klonen"
   },
   "validation": {
     "priorityRange": "Prioriteit moet tussen 0 en {{max}} liggen",
@@ -238,7 +239,8 @@
     "virtualNodeKeyspace": "Virtuele knooppunten",
     "virtualNodeKeyspaceHint": "John splitst de taak in dit aantal virtuele knooppunten voor distributie; het aantal kandidaten is de Effectieve Keyspace hieronder",
     "candidates": "Kandidaten",
-    "splittingVirtualNodes": "Virtuele knooppunten"
+    "splittingVirtualNodes": "Virtuele knooppunten",
+    "clone": "Klonen"
   },
   "common": {
     "id": "ID",

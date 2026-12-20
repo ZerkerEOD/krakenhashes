@@ -235,6 +235,23 @@
       "maxAgentsHelper": "最大エージェント数（0 = 無制限）",
       "allowHighPriorityOverride": "高優先度のオーバーライドを許可",
       "additionalArgsPlaceholder": "例：-w 4 -O --force"
+    },
+    "cloneTitle": "ジョブ「{{source}}」を「{{name}}」へ複製",
+    "cloneNotice": "ジョブ「{{source}}」から事前入力しました。設定を確認し、送信して新しいジョブを作成してください。",
+    "cloneTabs": {
+      "newJob": "新しいジョブ",
+      "preset": "プリセット"
+    },
+    "preset": {
+      "nameLabel": "プリセット名",
+      "nameHelper": "再利用可能なプリセットとして保存され、任意のハッシュリストで使用できます",
+      "nameRequired": "プリセット名は必須です",
+      "associationBlocked": "アソシエーション攻撃はプリセットとして保存できません。アソシエーションワードリストは特定のハッシュリストに固有のものです。",
+      "clientRefsDropped": "クライアント固有のワードリストとポットファイルはプリセットに保存できず、保存時に除外されます。",
+      "submit": "プリセットを保存",
+      "loadingSaving": "プリセットを保存中...",
+      "successSaved": "プリセットを保存しました",
+      "droppedLead": "次のジョブリソースはプリセットに保存できませんでした:"
     }
   },
   "confirmDelete": {

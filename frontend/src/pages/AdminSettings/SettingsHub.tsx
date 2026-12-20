@@ -137,7 +137,7 @@ const SettingsHub: React.FC = () => {
                   </ListItemIcon>
                   <ListItemText
                     primary={t(c.titleKey) as string}
-                    secondary={t(`hub.attention.${a.messageKey}`, a.params) as string}
+                    secondary={t(`hub.attention.${a.messageKey}`, a.params ?? {}) as string}
                   />
                   <ChevronRightIcon color="action" />
                 </ListItemButton>

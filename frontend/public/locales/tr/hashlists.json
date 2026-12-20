@@ -246,6 +246,23 @@
       "maxAgentsHelper": "Maksimum ajan sayısı (0 = sınırsız)",
       "allowHighPriorityOverride": "Yüksek Öncelik Geçersiz Kılmaya İzin Ver",
       "additionalArgsPlaceholder": "örneğin, -w 4 -O --force"
+    },
+    "cloneTitle": "\"{{name}}\" için \"{{source}}\" işini klonla",
+    "cloneNotice": "\"{{source}}\" işinden önceden dolduruldu. Yeni işi oluşturmak için aşağıdaki ayarları gözden geçirin ve gönderin.",
+    "cloneTabs": {
+      "newJob": "Yeni İş",
+      "preset": "Ön Tanımlı"
+    },
+    "preset": {
+      "nameLabel": "Ön Tanımlı Adı",
+      "nameHelper": "Yeniden kullanılabilir ön tanımlı olarak kaydedilir, her hash listinde kullanılabilir",
+      "nameRequired": "Ön tanımlı adı zorunludur",
+      "associationBlocked": "İlişki saldırıları ön tanımlı olarak kaydedilemez: ilişki kelime listesi tek bir hash listine özeldir.",
+      "clientRefsDropped": "Müşteriye özel kelime listeleri ve potfile dosyaları ön tanımlıya kaydedilemez ve kaydedilirken çıkarılır.",
+      "submit": "Ön Tanımlıyı Kaydet",
+      "loadingSaving": "Ön tanımlı kaydediliyor...",
+      "successSaved": "Ön tanımlı başarıyla kaydedildi",
+      "droppedLead": "Bu iş kaynakları ön tanımlıya kaydedilemedi:"
     }
   },
   "confirmDelete": {

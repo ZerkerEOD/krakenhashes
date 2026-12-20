@@ -97,7 +97,7 @@ func (h *NotificationPreferencesHandler) UpdateNotificationPreferences(w http.Re
 			})
 			return
 		}
-		
+
 		debug.Error("Failed to update notification preferences for user %s: %v", userID, err)
 		http.Error(w, "Failed to update notification preferences", http.StatusInternalServerError)
 		return

@@ -60,7 +60,8 @@
     "retry": "Znovu spustit úlohu",
     "delete": "Smazat úlohu",
     "save": "Uložit",
-    "cancel": "Zrušit"
+    "cancel": "Zrušit",
+    "clone": "Klonovat úlohu"
   },
   "validation": {
     "priorityRange": "Priorita musí být mezi 0 a {{max}}",
@@ -240,7 +241,8 @@
     "virtualNodeKeyspace": "Virtuální uzly",
     "virtualNodeKeyspaceHint": "John rozděluje úlohu do tohoto počtu virtuálních uzlů pro distribuci; počet kandidátů je Efektivní keyspace níže",
     "candidates": "Kandidáti",
-    "splittingVirtualNodes": "Virtuální uzly"
+    "splittingVirtualNodes": "Virtuální uzly",
+    "clone": "Klonovat"
   },
   "common": {
     "id": "ID",

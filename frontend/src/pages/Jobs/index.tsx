@@ -22,9 +22,10 @@ import { keepPreviousData, useQueryClient } from '@tanstack/react-query';
 import type { GridRowId } from '@mui/x-data-grid';
 import LoopbackSessionsPanel from '../../components/jobs/LoopbackSessionsPanel';
 import JobsDataTable from '../../components/jobs/JobsDataTable';
+import CreateJobDialog from '../../components/hashlist/CreateJobDialog';
 import { PageHeader, useConfirm, useToast } from '../../components/ui';
-import { api, archiveJob, unarchiveJob } from '../../services/api';
-import { JobSummary, PaginationInfo } from '../../types/jobs';
+import { api, archiveJob, unarchiveJob, getJobCloneSource } from '../../services/api';
+import { JobSummary, PaginationInfo, JobCloneSource } from '../../types/jobs';
 import { useTeamFilter } from '../../contexts/TeamFilterContext';
 import { usePolling } from '../../contexts/PollingContext';
 import { useLiveQuery } from '../../hooks/useLiveQuery';
@@ -85,6 +86,24 @@ const Jobs: React.FC = () => {
   const [selected, setSelected] = useState<GridRowId[]>([]);
   const [bulkBusy, setBulkBusy] = useState(false);
   const debouncedSearch = useDebounce(search, 400);
+
+  // Clone state (GH #156): a row action fetches the job's attack config and
+  // opens the create dialog prefilled on the Custom tab; the user confirms there.
+  const [cloneSource, setCloneSource] = useState<JobCloneSource | null>(null);
+  const [cloneDialogOpen, setCloneDialogOpen] = useState(false);
+  const handleCloneJob = async (job: JobSummary) => {
+    try {
+      const source = await getJobCloneSource(job.id);
+      setCloneSource(source);
+      setCloneDialogOpen(true);
+    } catch (err) {
+      toast.error(getErrorMessage(err) || (t('tooltips.cloneFailed') as string));
+    }
+  };
+  const closeCloneDialog = () => {
+    setCloneDialogOpen(false);
+    setCloneSource(null);
+  };
 
   const params = useMemo(() => {
     const p: Record<string, string> = { page: String(page + 1), page_size: String(pageSize) };
@@ -221,6 +240,7 @@ const Jobs: React.FC = () => {
         error={query.error}
         onRetry={() => void query.refetch()}
         onChanged={() => void refresh()}
+        onCloneJob={(job) => void handleCloneJob(job)}
         tableKey="jobs"
         pagination={{
           mode: 'server',
@@ -302,6 +322,20 @@ const Jobs: React.FC = () => {
           </>
         )}
       />
+
+      {/* Clone dialog (GH #156): create dialog prefilled from the source job's config. */}
+      {cloneDialogOpen && cloneSource && (
+        <CreateJobDialog
+          open={cloneDialogOpen}
+          onClose={closeCloneDialog}
+          hashlistId={cloneSource.hashlist.id}
+          hashlistName={cloneSource.hashlist.name}
+          hashTypeId={cloneSource.hashlist.hash_type_id}
+          hasMixedWorkFactors={cloneSource.hashlist.has_mixed_work_factors}
+          totalHashes={cloneSource.hashlist.total_hashes}
+          cloneSource={cloneSource}
+        />
+      )}
     </Box>
   );
 };

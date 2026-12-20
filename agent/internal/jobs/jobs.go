@@ -1809,7 +1809,9 @@ func (jm *JobManager) monitorJobProgress(ctx context.Context, jobExecution *JobE
 					if progress.TimeRemaining != nil {
 						taskProgress.TimeRemaining = *progress.TimeRemaining
 					}
-					console.Progress(console.FormatTaskProgress(taskProgress))
+					// The formatted line can contain a literal % (e.g. "99.00%"),
+					// so pass it as an argument rather than as the format string.
+					console.Progress("%s", console.FormatTaskProgress(taskProgress))
 				} else if progress.Status == "completed" {
 					// NOTE: Success message is now logged AFTER cleanup to prevent race condition
 					// See the cleanup section below where console.Success is called

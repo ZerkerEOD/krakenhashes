@@ -17,8 +17,8 @@ type MessageType string
 
 const (
 	// Critical message types that must be buffered
-	MessageTypeJobProgress MessageType = "job_progress"
-	MessageTypeHashcatOutput MessageType = "hashcat_output"
+	MessageTypeJobProgress     MessageType = "job_progress"
+	MessageTypeHashcatOutput   MessageType = "hashcat_output"
 	MessageTypeBenchmarkResult MessageType = "benchmark_result"
 )
 
@@ -42,18 +42,18 @@ type MessageBuffer struct {
 // NewMessageBuffer creates a new message buffer instance
 func NewMessageBuffer(dataDir string, agentID int) (*MessageBuffer, error) {
 	bufferPath := filepath.Join(dataDir, "message_buffer.json")
-	
+
 	mb := &MessageBuffer{
 		filePath: bufferPath,
 		agentID:  agentID,
 		messages: make([]BufferedMessage, 0),
 	}
-	
+
 	// Load existing buffer if it exists
 	if err := mb.LoadFromDisk(); err != nil {
 		debug.Warning("Failed to load existing buffer (will start fresh): %v", err)
 	}
-	
+
 	return mb, nil
 }
 
@@ -61,13 +61,13 @@ func NewMessageBuffer(dataDir string, agentID int) (*MessageBuffer, error) {
 func (mb *MessageBuffer) Add(msgType MessageType, payload interface{}) error {
 	mb.mu.Lock()
 	defer mb.mu.Unlock()
-	
+
 	// Convert payload to JSON
 	payloadBytes, err := json.Marshal(payload)
 	if err != nil {
 		return fmt.Errorf("failed to marshal payload: %w", err)
 	}
-	
+
 	msg := BufferedMessage{
 		ID:        uuid.New().String(),
 		Type:      msgType,
@@ -75,16 +75,16 @@ func (mb *MessageBuffer) Add(msgType MessageType, payload interface{}) error {
 		Timestamp: time.Now().UTC(),
 		AgentID:   mb.agentID,
 	}
-	
+
 	mb.messages = append(mb.messages, msg)
-	
+
 	// Persist to disk
 	if err := mb.saveToDiskLocked(); err != nil {
 		// Remove the message if we can't persist it
 		mb.messages = mb.messages[:len(mb.messages)-1]
 		return fmt.Errorf("failed to persist buffer: %w", err)
 	}
-	
+
 	debug.Info("Buffered message %s of type %s (total buffered: %d)", msg.ID, msgType, len(mb.messages))
 	return nil
 }
@@ -93,7 +93,7 @@ func (mb *MessageBuffer) Add(msgType MessageType, payload interface{}) error {
 func (mb *MessageBuffer) GetAll() []BufferedMessage {
 	mb.mu.RLock()
 	defer mb.mu.RUnlock()
-	
+
 	// Return a copy to prevent external modification
 	result := make([]BufferedMessage, len(mb.messages))
 	copy(result, mb.messages)
@@ -104,14 +104,14 @@ func (mb *MessageBuffer) GetAll() []BufferedMessage {
 func (mb *MessageBuffer) Clear() error {
 	mb.mu.Lock()
 	defer mb.mu.Unlock()
-	
+
 	mb.messages = make([]BufferedMessage, 0)
-	
+
 	// Remove the file
 	if err := os.Remove(mb.filePath); err != nil && !os.IsNotExist(err) {
 		return fmt.Errorf("failed to remove buffer file: %w", err)
 	}
-	
+
 	debug.Info("Cleared message buffer")
 	return nil
 }
@@ -120,15 +120,15 @@ func (mb *MessageBuffer) Clear() error {
 func (mb *MessageBuffer) RemoveMessages(ids []string) error {
 	mb.mu.Lock()
 	defer mb.mu.Unlock()
-	
+
 	idMap := make(map[string]bool)
 	for _, id := range ids {
 		idMap[id] = true
 	}
-	
+
 	newMessages := make([]BufferedMessage, 0, len(mb.messages))
 	removed := 0
-	
+
 	for _, msg := range mb.messages {
 		if !idMap[msg.ID] {
 			newMessages = append(newMessages, msg)
@@ -136,14 +136,14 @@ func (mb *MessageBuffer) RemoveMessages(ids []string) error {
 			removed++
 		}
 	}
-	
+
 	mb.messages = newMessages
-	
+
 	// Persist changes
 	if err := mb.saveToDiskLocked(); err != nil {
 		return fmt.Errorf("failed to persist buffer after removal: %w", err)
 	}
-	
+
 	debug.Info("Removed %d messages from buffer (%d remaining)", removed, len(mb.messages))
 	return nil
 }
@@ -152,7 +152,7 @@ func (mb *MessageBuffer) RemoveMessages(ids []string) error {
 func (mb *MessageBuffer) LoadFromDisk() error {
 	mb.mu.Lock()
 	defer mb.mu.Unlock()
-	
+
 	data, err := os.ReadFile(mb.filePath)
 	if err != nil {
 		if os.IsNotExist(err) {
@@ -161,17 +161,17 @@ func (mb *MessageBuffer) LoadFromDisk() error {
 		}
 		return fmt.Errorf("failed to read buffer file: %w", err)
 	}
-	
+
 	if len(data) == 0 {
 		// Empty file, nothing to load
 		return nil
 	}
-	
+
 	var messages []BufferedMessage
 	if err := json.Unmarshal(data, &messages); err != nil {
 		return fmt.Errorf("failed to unmarshal buffer: %w", err)
 	}
-	
+
 	mb.messages = messages
 	debug.Info("Loaded %d messages from buffer", len(messages))
 	return nil
@@ -193,24 +193,24 @@ func (mb *MessageBuffer) saveToDiskLocked() error {
 		}
 		return nil
 	}
-	
+
 	data, err := json.MarshalIndent(mb.messages, "", "  ")
 	if err != nil {
 		return fmt.Errorf("failed to marshal buffer: %w", err)
 	}
-	
+
 	// Write to temp file first for atomicity
 	tempFile := mb.filePath + ".tmp"
 	if err := os.WriteFile(tempFile, data, 0600); err != nil {
 		return fmt.Errorf("failed to write temp buffer file: %w", err)
 	}
-	
+
 	// Atomic rename
 	if err := os.Rename(tempFile, mb.filePath); err != nil {
 		os.Remove(tempFile) // Clean up temp file
 		return fmt.Errorf("failed to rename buffer file: %w", err)
 	}
-	
+
 	return nil
 }
 
@@ -225,8 +225,8 @@ func (mb *MessageBuffer) Count() int {
 func IsCriticalMessage(msgType string) bool {
 	switch MessageType(msgType) {
 	case MessageTypeJobProgress,
-	     MessageTypeHashcatOutput,
-	     MessageTypeBenchmarkResult:
+		MessageTypeHashcatOutput,
+		MessageTypeBenchmarkResult:
 		return true
 	default:
 		return false
@@ -236,13 +236,13 @@ func IsCriticalMessage(msgType string) bool {
 // HasCrackedHashes checks if a job progress message contains crack information
 func HasCrackedHashes(payload json.RawMessage) bool {
 	var progress struct {
-		CrackedCount int      `json:"cracked_count"`
+		CrackedCount  int      `json:"cracked_count"`
 		CrackedHashes []string `json:"cracked_hashes"`
 	}
-	
+
 	if err := json.Unmarshal(payload, &progress); err != nil {
 		return false
 	}
-	
+
 	return progress.CrackedCount > 0 || len(progress.CrackedHashes) > 0
 }

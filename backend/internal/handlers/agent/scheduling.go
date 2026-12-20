@@ -255,7 +255,7 @@ func (h *SchedulingHandler) BulkUpdateSchedules(w http.ResponseWriter, r *http.R
 			http.Error(w, "Failed to update schedules", http.StatusInternalServerError)
 			return
 		}
-		
+
 		updatedSchedules = append(updatedSchedules, *schedule)
 	}
 

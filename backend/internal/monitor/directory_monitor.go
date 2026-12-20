@@ -461,8 +461,11 @@ func (m *DirectoryMonitor) reconcileMissingWordlists(ctx context.Context, seen m
 		present := seen[key]
 		if !present {
 			// Confirm the file really is gone before flagging.
-			if _, statErr := os.Stat(m.wordlistManager.GetWordlistPath(w.FileName, w.WordlistType)); statErr == nil {
-				present = true
+			path, pathErr := m.wordlistManager.GetWordlistPath(w.FileName, w.WordlistType)
+			if pathErr == nil {
+				if _, statErr := os.Stat(path); statErr == nil {
+					present = true
+				}
 			}
 		}
 

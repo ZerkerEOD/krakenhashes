@@ -977,7 +977,7 @@ func (s *adminPresetJobService) getWordlistWordCount(ctx context.Context, wordli
 		return 0
 	}
 	for _, wl := range wordlists {
-		if wl.ID == int(wordlistID) {
+		if int64(wl.ID) == wordlistID {
 			return wl.WordCount
 		}
 	}
@@ -1059,7 +1059,7 @@ func (s *adminPresetJobService) resolveWordlistPath(ctx context.Context, wordlis
 	}
 
 	for _, wl := range wordlists {
-		if wl.ID == int(wordlistID) {
+		if int64(wl.ID) == wordlistID {
 			// The Name field already contains the relative path from wordlists directory
 			// e.g., "general/crackstation.txt"
 			path := filepath.Join(storagepaths.WordlistsRoot(), wl.Name)
@@ -1110,7 +1110,7 @@ func (s *adminPresetJobService) resolveRulePath(ctx context.Context, ruleIDStr s
 	}
 
 	for _, rule := range rules {
-		if rule.ID == int(ruleID) {
+		if int64(rule.ID) == ruleID {
 			// The Name field already contains the relative path from rules directory
 			// e.g., "hashcat/_nsakey.v2.dive.rule"
 			path := filepath.Join(storagepaths.RulesRoot(), rule.Name)

@@ -1153,6 +1153,27 @@ func (fs *FileSync) ExtractBinary7z(archivePath, targetDir string) error {
 // the Ripper (jumbo) binaries as .zip. The two code paths are deliberately
 // parallel rather than merged so the long-standing 7z behaviour below stays
 // byte-for-byte what it was.
+/*
+ * safeArchivePath joins a target directory with an archive entry's relative
+ * path and refuses anything that would land outside the target.
+ *
+ * Archive entry names are attacker-adjacent data: they come from a file the
+ * backend distributes, but a compromised or MITM'd source (or simply a
+ * malformed archive) must not be able to write through ../ sequences or
+ * absolute paths. filepath.Join alone cleans the result but happily resolves
+ * "../.." out of the target, so the containment check is explicit.
+ */
+func safeArchivePath(targetDir, relPath string) (string, error) {
+	if filepath.IsAbs(relPath) || filepath.VolumeName(relPath) != "" {
+		return "", fmt.Errorf("archive entry %q is not a relative path", relPath)
+	}
+	cleanRel := filepath.Clean(relPath)
+	if cleanRel == ".." || strings.HasPrefix(cleanRel, ".."+string(filepath.Separator)) {
+		return "", fmt.Errorf("archive entry %q escapes the extraction target", relPath)
+	}
+	return filepath.Join(targetDir, cleanRel), nil
+}
+
 func (fs *FileSync) extractTo(archivePath, targetDir string) error {
 	if isZipArchiveName(archivePath) {
 		return fs.extractZipTo(archivePath, targetDir)
@@ -1186,7 +1207,11 @@ func (fs *FileSync) extractTo(archivePath, targetDir string) error {
 			continue
 		}
 
-		outPath := filepath.Join(targetDir, archiveRelPath(file.Name, commonPrefix, hasCommonPrefix))
+		outPath, err := safeArchivePath(targetDir, archiveRelPath(file.Name, commonPrefix, hasCommonPrefix))
+		if err != nil {
+			debug.Error("Rejected unsafe archive entry %q in %s: %v", file.Name, archivePath, err)
+			return fmt.Errorf("unsafe archive entry %q: %w", file.Name, err)
+		}
 
 		if err := os.MkdirAll(filepath.Dir(outPath), 0750); err != nil {
 			debug.Error("Failed to create directory for %s: %v", outPath, err)
@@ -1272,7 +1297,11 @@ func (fs *FileSync) extractZipTo(archivePath, targetDir string) error {
 			continue
 		}
 
-		outPath := filepath.Join(targetDir, archiveRelPath(file.Name, commonPrefix, hasCommonPrefix))
+		outPath, err := safeArchivePath(targetDir, archiveRelPath(file.Name, commonPrefix, hasCommonPrefix))
+		if err != nil {
+			debug.Error("Rejected unsafe archive entry %q in %s: %v", file.Name, archivePath, err)
+			return fmt.Errorf("unsafe archive entry %q: %w", file.Name, err)
+		}
 
 		if err := os.MkdirAll(filepath.Dir(outPath), 0750); err != nil {
 			debug.Error("Failed to create directory for %s: %v", outPath, err)

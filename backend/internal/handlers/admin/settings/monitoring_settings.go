@@ -50,11 +50,11 @@ func (h *MonitoringSettingsHandler) GetMonitoringSettings(w http.ResponseWriter,
 
 	settings := MonitoringSettings{
 		// Set defaults in case settings don't exist
-		MetricsRetentionRealtimeDays: 7,    // 7 days of real-time data
-		MetricsRetentionDailyDays:    30,   // 30 days of daily aggregates
-		MetricsRetentionWeeklyDays:   365,  // 1 year of weekly aggregates
-		EnableAggregation:             true,
-		AggregationInterval:           "daily",
+		MetricsRetentionRealtimeDays: 7,   // 7 days of real-time data
+		MetricsRetentionDailyDays:    30,  // 30 days of daily aggregates
+		MetricsRetentionWeeklyDays:   365, // 1 year of weekly aggregates
+		EnableAggregation:            true,
+		AggregationInterval:          "daily",
 	}
 
 	// Retrieve each setting
@@ -131,8 +131,8 @@ func (h *MonitoringSettingsHandler) UpdateMonitoringSettings(w http.ResponseWrit
 		"metrics_retention_realtime_days": strconv.Itoa(settings.MetricsRetentionRealtimeDays),
 		"metrics_retention_daily_days":    strconv.Itoa(settings.MetricsRetentionDailyDays),
 		"metrics_retention_weekly_days":   strconv.Itoa(settings.MetricsRetentionWeeklyDays),
-		"enable_aggregation":               strconv.FormatBool(settings.EnableAggregation),
-		"aggregation_interval":             settings.AggregationInterval,
+		"enable_aggregation":              strconv.FormatBool(settings.EnableAggregation),
+		"aggregation_interval":            settings.AggregationInterval,
 	}
 
 	var failedKeys []string

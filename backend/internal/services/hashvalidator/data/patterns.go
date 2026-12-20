@@ -17,10 +17,10 @@ package data
 // that fail RE2 compilation are skipped at package init by the validator,
 // with a log line so we can audit gaps.
 type RawPattern struct {
-	HashcatMode      int
-	Name             string
-	Pattern          string
-	CaseInsensitive  bool
+	HashcatMode     int
+	Name            string
+	Pattern         string
+	CaseInsensitive bool
 }
 
 // RawPatterns is the full vendored list. Multiple entries may share a hashcat

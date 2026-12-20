@@ -14,7 +14,7 @@ COPY frontend/ ./
 RUN npm run build
 
 # Build stage for agents (all platforms)
-FROM golang:1.25-alpine AS agent-builder
+FROM golang:1.26-alpine AS agent-builder
 RUN apk add --no-cache make jq
 
 # Set up parent directory and copy versions.json first
@@ -29,7 +29,7 @@ COPY agent/ ./
 RUN make clean && make build-all
 
 # Build stage for backend
-FROM golang:1.25-alpine AS backend-builder
+FROM golang:1.26-alpine AS backend-builder
 WORKDIR /app/backend
 # Install jq for version extraction
 RUN apk add --no-cache jq
@@ -142,6 +142,12 @@ ENV KH_IN_DOCKER=TRUE \
 
 # Expose ports
 EXPOSE 443 1337 31337 80
+
+# Liveness: the backend's public health endpoint. Covers the backend process;
+# nginx failures surface through the frontend, supervisord restarts crashed
+# programs either way.
+HEALTHCHECK --interval=30s --timeout=5s --start-period=120s --retries=5 \
+    CMD curl -sf http://localhost:1337/api/health || exit 1
 
 # Set entrypoint
 ENTRYPOINT ["/entrypoint.sh"]

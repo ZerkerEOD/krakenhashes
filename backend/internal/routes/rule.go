@@ -112,7 +112,7 @@ func SetupRuleRoutes(r *mux.Router, sqlDB *sql.DB, cfg *config.Config, agentServ
 
 		// Call the handler with the updated context
 		handler.HandleAddRule(w, r.WithContext(ctx))
-		
+
 		// After successful upload, trigger keyspace recalculation for affected preset jobs
 		go func() {
 			// Log that recalculation should happen

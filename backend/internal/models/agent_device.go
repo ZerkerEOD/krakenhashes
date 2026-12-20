@@ -68,12 +68,12 @@ func (r RuntimeOptions) Value() (driver.Value, error) {
 
 // RuntimeOption represents one backend's view of the device
 type RuntimeOption struct {
-	Backend     string `json:"backend"`       // "CUDA", "HIP", "OpenCL"
-	DeviceID    int    `json:"device_id"`     // Hashcat device ID for this backend
+	Backend     string `json:"backend"`   // "CUDA", "HIP", "OpenCL"
+	DeviceID    int    `json:"device_id"` // Hashcat device ID for this backend
 	Processors  int    `json:"processors"`
-	Clock       int    `json:"clock"`         // MHz
-	MemoryTotal int64  `json:"memory_total"`  // MB
-	MemoryFree  int64  `json:"memory_free"`   // MB
+	Clock       int    `json:"clock"`        // MHz
+	MemoryTotal int64  `json:"memory_total"` // MB
+	MemoryFree  int64  `json:"memory_free"`  // MB
 	PCIAddress  string `json:"pci_address"`
 }
 
@@ -91,12 +91,12 @@ type PhysicalDeviceDetectionResult struct {
 
 // PhysicalDevice represents one physical GPU with multiple runtime options
 type PhysicalDevice struct {
-	Index           int              `json:"index"`            // 0-based position (stable ID)
-	Name            string           `json:"name"`             // "GTX 1080 Ti"
-	Type            string           `json:"type"`             // "GPU" or "CPU"
-	Enabled         bool             `json:"enabled"`          // Overall enable/disable
-	RuntimeOptions  []RuntimeOption  `json:"runtime_options"`  // Available backends
-	SelectedRuntime string           `json:"selected_runtime"` // "CUDA", "HIP", or "OpenCL"
+	Index           int             `json:"index"`            // 0-based position (stable ID)
+	Name            string          `json:"name"`             // "GTX 1080 Ti"
+	Type            string          `json:"type"`             // "GPU" or "CPU"
+	Enabled         bool            `json:"enabled"`          // Overall enable/disable
+	RuntimeOptions  []RuntimeOption `json:"runtime_options"`  // Available backends
+	SelectedRuntime string          `json:"selected_runtime"` // "CUDA", "HIP", or "OpenCL"
 }
 
 // Device represents a compute device detected by hashcat (legacy)

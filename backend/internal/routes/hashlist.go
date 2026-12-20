@@ -27,6 +27,7 @@ import (
 	clientsvc "github.com/ZerkerEOD/krakenhashes/backend/internal/services/client"
 	retentionsvc "github.com/ZerkerEOD/krakenhashes/backend/internal/services/retention"
 	"github.com/ZerkerEOD/krakenhashes/backend/pkg/debug"
+	"github.com/ZerkerEOD/krakenhashes/backend/pkg/fsutil"
 	"github.com/google/uuid"
 	"github.com/gorilla/mux"
 	"github.com/lib/pq"
@@ -695,7 +696,12 @@ func (h *hashlistHandler) handleUploadHashlist(w http.ResponseWriter, r *http.Re
 		SanitizeFilenameSimple(strings.ReplaceAll(strings.ToLower(name), " ", "_")),
 		filepath.Ext(header.Filename),
 	)
-	hashlistPath := filepath.Join(h.dataDir, filename)
+	hashlistPath, err := fsutil.JoinUnderBase(h.dataDir, filename)
+	if err != nil {
+		debug.Error("Rejected hashlist filename %q: %v", filename, err)
+		jsonError(w, "Invalid hashlist filename", http.StatusBadRequest)
+		return
+	}
 
 	// Create the destination file
 	dst, err := os.Create(hashlistPath)
@@ -891,7 +897,14 @@ func (h *hashlistHandler) handleLinkedHashlistUpload(w http.ResponseWriter, r *h
 		SanitizeFilenameSimple(strings.ReplaceAll(strings.ToLower(baseName), " ", "_")),
 		filepath.Ext(header.Filename),
 	)
-	hashlistPath := filepath.Join(h.dataDir, filename)
+	hashlistPath, err := fsutil.JoinUnderBase(h.dataDir, filename)
+	if err != nil {
+		debug.Error("Rejected hashlist filename %q: %v", filename, err)
+		h.updateHashlistStatus(ctx, lmHashlist.ID, models.HashListStatusError, "Invalid hashlist filename")
+		h.updateHashlistStatus(ctx, ntlmHashlist.ID, models.HashListStatusError, "Invalid hashlist filename")
+		jsonError(w, "Invalid hashlist filename", http.StatusBadRequest)
+		return
+	}
 
 	// Reset file position to beginning
 	file.Seek(0, 0)

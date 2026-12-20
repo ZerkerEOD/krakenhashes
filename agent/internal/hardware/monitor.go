@@ -193,11 +193,11 @@ func (m *Monitor) HasPreferredBinary() bool {
 func (m *Monitor) GetDevices() []types.Device {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
-	
+
 	// Return a copy to prevent concurrent modification
 	devices := make([]types.Device, len(m.devices))
 	copy(devices, m.devices)
-	
+
 	return devices
 }
 
@@ -205,7 +205,7 @@ func (m *Monitor) GetDevices() []types.Device {
 func (m *Monitor) UpdateDeviceStatus(deviceID int, enabled bool) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	
+
 	found := false
 	for i := range m.devices {
 		if m.devices[i].ID == deviceID {
@@ -214,11 +214,11 @@ func (m *Monitor) UpdateDeviceStatus(deviceID int, enabled bool) error {
 			break
 		}
 	}
-	
+
 	if !found {
 		return fmt.Errorf("device with ID %d not found", deviceID)
 	}
-	
+
 	return nil
 }
 
@@ -226,7 +226,7 @@ func (m *Monitor) UpdateDeviceStatus(deviceID int, enabled bool) error {
 func (m *Monitor) GetEnabledDeviceFlags() string {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
-	
+
 	return BuildDeviceFlags(m.devices)
 }
 
@@ -234,12 +234,12 @@ func (m *Monitor) GetEnabledDeviceFlags() string {
 func (m *Monitor) HasEnabledDevices() bool {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
-	
+
 	for _, device := range m.devices {
 		if device.Enabled {
 			return true
 		}
 	}
-	
+
 	return false
 }

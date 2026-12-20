@@ -3223,7 +3223,7 @@ func (s *JobExecutionService) getWordlistWordCount(ctx context.Context, wordlist
 		return 0
 	}
 	for _, wl := range wordlists {
-		if wl.ID == int(wordlistID) {
+		if int64(wl.ID) == wordlistID {
 			return wl.WordCount
 		}
 	}

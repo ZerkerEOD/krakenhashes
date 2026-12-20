@@ -18,6 +18,7 @@ import {
   LoopbackSession,
 } from '../types/adminJobs';
 import { AgentSchedule, AgentScheduleDTO, AgentSchedulingInfo } from '../types/scheduling';
+import type { JobCloneSource } from '../types/jobs';
 import { AgentWithTask, RevokedAgent } from '../types/agent';
 
 // Use relative URLs for API endpoints to work through nginx proxy
@@ -26,12 +27,14 @@ const API_URL = '';
 
 // Debug logging for API calls
 const logApiCall = (method: string, url: string, data?: any) => {
-  console.debug(`[API] ${method} ${url}`, data || '');
+  // Interpolate via arguments, not the format string: a URL containing a
+  // literal % would otherwise be interpreted as a printf verb.
+  console.debug('[API]', method, url, data || '');
 };
 
 // Debug logging for API responses
 const logApiResponse = (method: string, url: string, response: any) => {
-  console.debug(`[API] Response from ${method} ${url}:`, response);
+  console.debug('[API] Response from', method, url, response);
 };
 
 // Debug logging for API errors
@@ -626,6 +629,16 @@ export const toggleAgentScheduling = async (agentId: number, enabled: boolean, t
 };
 
 // --- Job Details ---
+
+// Get a job's attack configuration in create-form custom_job shape, for
+// prefilling the create-job dialog (GH #156). No job is created by this call.
+export const getJobCloneSource = async (id: string): Promise<JobCloneSource> => {
+  const url = `/api/jobs/${id}/clone-source`;
+  logApiCall('GET', url);
+  const response = await api.get<JobCloneSource>(url);
+  logApiResponse('GET', url, response.data);
+  return response.data;
+};
 
 // Get detailed job information including tasks
 export const getJobDetails = async (id: string): Promise<any> => {

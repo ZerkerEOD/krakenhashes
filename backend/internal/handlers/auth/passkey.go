@@ -138,9 +138,9 @@ func (h *Handler) BeginPasskeyRegistration(w http.ResponseWriter, r *http.Reques
 	excludeCredentials := make([]protocol.CredentialDescriptor, len(webAuthnUser.Credentials))
 	for i, cred := range webAuthnUser.Credentials {
 		excludeCredentials[i] = protocol.CredentialDescriptor{
-			Type:            protocol.PublicKeyCredentialType,
-			CredentialID:    cred.ID,
-			Transport:       cred.Transport,
+			Type:         protocol.PublicKeyCredentialType,
+			CredentialID: cred.ID,
+			Transport:    cred.Transport,
 		}
 	}
 
@@ -149,9 +149,9 @@ func (h *Handler) BeginPasskeyRegistration(w http.ResponseWriter, r *http.Reques
 		webAuthnUser,
 		webauthn.WithExclusions(excludeCredentials),
 		webauthn.WithAuthenticatorSelection(protocol.AuthenticatorSelection{
-			AuthenticatorAttachment: "",  // Allow any authenticator
-			ResidentKey:            protocol.ResidentKeyRequirementDiscouraged,
-			UserVerification:       protocol.VerificationDiscouraged,
+			AuthenticatorAttachment: "", // Allow any authenticator
+			ResidentKey:             protocol.ResidentKeyRequirementDiscouraged,
+			UserVerification:        protocol.VerificationDiscouraged,
 		}),
 	)
 	if err != nil {
