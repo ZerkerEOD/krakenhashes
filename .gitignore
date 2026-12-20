@@ -94,8 +94,8 @@ backend/certs/
 # Go binaries
 agent/agent
 agent/main
-agent/krakenhashes-agent
-agent/krakenhashes-launcher
+agent/krakenhashes-agent*
+agent/krakenhashes-launcher*
 
 # Logs
 logs/
