@@ -57,6 +57,53 @@ Each labeled node runs one agent. Its identity (`agent.key`, certs) persists on 
 `hostPath`, so pod restarts and image rolls reuse the same agent — no new rows accumulate.
 Remove a node from the pool with `kubectl label node gpu-node-1 krakenhashes.io/agent-`.
 
+## How autoscaling works
+
+The two pools scale on different signals, and they are built to work together:
+
+- The **stable (DaemonSet) pool** is your baseline, always-on capacity. It scales with node
+  labels and is never autoscaled.
+- The **ephemeral pool** scales with demand on top of that baseline, and collapses to zero
+  when there is nothing to do.
+
+### The demand signal
+
+Every scheduler cycle, the backend already works out which jobs want more agents and how much
+capacity is sitting idle. It publishes that as a single gauge:
+
+```
+krakenhashes_agents_desired = max(0, jobs_starving - agents_idle_onprem)
+```
+
+* `jobs_starving`: distinct jobs that want another agent and are still below their
+  `max_agents` cap.
+* `agents_idle_onprem`: on-prem agents left idle after this cycle's allocation.
+
+Subtracting idle on-prem capacity is the important part. The gauge counts only the agents
+wanted *beyond* what your existing fleet can already absorb, so your stable DaemonSet nodes
+are always used first and burst pods are requested only when the fixed fleet cannot keep up.
+When the fleet catches up or the queue drains, the gauge falls to 0.
+
+### Two layers scale
+
+1. **Pods.** KEDA's `ScaledObject` reads the gauge through Prometheus and scales the ephemeral
+   Deployment between `minReplicas` (0) and `maxReplicas`. A value above `threshold` scales
+   up; a value of 0 scales to zero after `cooldownPeriod` (default 5 minutes).
+2. **Nodes.** If a new agent pod cannot be scheduled because no GPU node is free, the Cluster
+   Autoscaler or Karpenter provisions a GPU node for it and reclaims the node once it is idle.
+   This is cluster infrastructure, not part of the chart.
+
+End to end: work arrives, the gauge rises, KEDA adds pods, the node autoscaler adds GPU nodes
+if needed, the jobs run, the queue drains, pods scale back to zero, and idle nodes are
+reclaimed.
+
+!!! note "The Prometheus metric ships inside the backend image"
+    `krakenhashes_agents_desired` and its sibling gauges are served by the backend only when
+    the server is run with `metrics.enabled=true` **and** its image was built from this
+    deployment's backend code. On an older backend image the `/metrics` endpoint will not
+    carry these gauges yet; use the **PostgreSQL trigger** fallback (below) until you are on an
+    image that serves them.
+
 ## Ephemeral pool — autoscaled burst
 
 ```bash

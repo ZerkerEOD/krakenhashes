@@ -141,8 +141,13 @@ This exposes, on a dedicated unauthenticated listener (default `:9090`, Service
 | `krakenhashes_jobs_starving` | Distinct jobs wanting another agent and below `max_agents`. |
 | `krakenhashes_agents_idle_onprem` | On-prem agents left idle after allocation. |
 
+!!! note
+    These gauges are served only by a backend image built from this deployment's code. On an
+    older image the `/metrics` endpoint will not carry them; the agent chart's **PostgreSQL
+    trigger** is the autoscaling fallback until you are on an image that serves them.
+
 See [Agent Kubernetes Deployment](../../agent-guide/kubernetes-deployment.md) for the KEDA
-`ScaledObject` side.
+`ScaledObject` side, including [how autoscaling works](../../agent-guide/kubernetes-deployment.md#how-autoscaling-works).
 
 ## Restricting access (NetworkPolicy)
 
