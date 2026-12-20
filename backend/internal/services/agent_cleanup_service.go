@@ -85,9 +85,17 @@ func (s *AgentCleanupService) ReapStaleEphemeralAgents(ctx context.Context, hear
 
 	reaped := 0
 	for _, id := range ids {
-		if err := s.agentRepo.Delete(ctx, id); err != nil {
+		// DeleteStaleEphemeral re-checks heartbeat freshness under a row lock in
+		// the same transaction, so an agent that reconnected after the scan is
+		// skipped (deleted=false) rather than wrongly removed.
+		deleted, err := s.agentRepo.DeleteStaleEphemeral(ctx, id, cutoff)
+		if err != nil {
 			debug.Error("Failed to reap stale ephemeral agent %d: %v", id, err)
 			// Continue with the rest; a single failure must not strand the sweep.
+			continue
+		}
+		if !deleted {
+			// Agent refreshed its heartbeat between the scan and the delete.
 			continue
 		}
 		// WARNING level so this destructive lifecycle event is auditable in

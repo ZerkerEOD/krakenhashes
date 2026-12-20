@@ -65,13 +65,15 @@ mounts are created root-owned, so without this the agent cannot create its
 binaries/wordlists/cert dirs. Call with root context. Returns the container item.
 */}}
 {{- define "krakenhashes-agent.initContainers" -}}
+{{- $uid := .Values.securityContext.runAsUser | default .Values.podSecurityContext.runAsUser | default 1000 -}}
+{{- $gid := .Values.securityContext.runAsGroup | default .Values.podSecurityContext.runAsGroup | default .Values.podSecurityContext.fsGroup | default 1000 -}}
 - name: fix-permissions
   image: {{ include "krakenhashes-agent.image" . }}
   imagePullPolicy: {{ .Values.image.pullPolicy }}
   command:
     - sh
     - -c
-    - chown -R 1000:1000 {{ .Values.paths.configDir }} {{ .Values.paths.dataDir }}
+    - chown -R {{ $uid }}:{{ $gid }} {{ .Values.paths.configDir }} {{ .Values.paths.dataDir }}
   securityContext:
     runAsUser: 0
   volumeMounts:

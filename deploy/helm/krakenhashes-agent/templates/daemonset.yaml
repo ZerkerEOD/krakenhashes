@@ -61,7 +61,9 @@ spec:
         - name: config
           {{- if .Values.daemonset.hostPath.enabled }}
           hostPath:
-            path: {{ .Values.daemonset.hostPath.configDir }}/{{ .Release.Name }}
+            # Scoped by namespace AND release so two same-named releases in
+            # different namespaces never share a node's identity/credentials.
+            path: {{ .Values.daemonset.hostPath.configDir }}/{{ .Release.Namespace }}/{{ .Release.Name }}
             type: DirectoryOrCreate
           {{- else }}
           emptyDir: {}
@@ -69,7 +71,7 @@ spec:
         - name: data
           {{- if .Values.daemonset.hostPath.enabled }}
           hostPath:
-            path: {{ .Values.daemonset.hostPath.dataDir }}/{{ .Release.Name }}
+            path: {{ .Values.daemonset.hostPath.dataDir }}/{{ .Release.Namespace }}/{{ .Release.Name }}
             type: DirectoryOrCreate
           {{- else }}
           emptyDir: {}

@@ -65,6 +65,9 @@ config:
   #   certbot     -> in-pod ACME. Not recommended on k8s; mTLS also disabled.
   tlsMode: self-signed
 
+  # These three are the image's FIXED container ports (nginx proxies 443 -> 31337,
+  # bootstrap 1337; the chart rejects other values). To expose different EXTERNAL
+  # ports, change services.ui.port / services.agent.port / services.bootstrap.port.
   httpsPort: 31337   # backend HTTPS API + agent WSS/mTLS
   httpPort: 1337     # plain HTTP: /ca.crt bootstrap + cert renewal
   frontendPort: 443  # nginx UI (HTTPS)
@@ -85,6 +88,9 @@ config:
   additionalIpAddresses: []
 
   dataDir: /var/lib/krakenhashes
+  # configDir is FIXED to /etc/krakenhashes: the backend and nginx read the CA +
+  # server certs from /etc/krakenhashes/certs regardless of this value, so the
+  # chart rejects any other setting (the config PVC mounts here).
   configDir: /etc/krakenhashes
   shareDir: /var/lib/krakenhashes-share
 
@@ -245,11 +251,14 @@ postgresql:
       schedule: "0 0 2 * * *"
 
 probes:
-  # Backend bind to :31337 is gated on the potfile bloom-filter load, which can
-  # take several minutes on large potfiles. Give startup plenty of headroom.
+  # Probes hit /api/health, which nginx proxies to the BACKEND on :31337 (not
+  # nginx's own static /health). So readiness/liveness track the backend itself:
+  # a hung or not-yet-bound backend fails the probe instead of passing on nginx
+  # alone. Backend bind to :31337 is gated on the potfile bloom-filter load, which
+  # can take several minutes on large potfiles, so startup has generous headroom.
   startup:
     enabled: true
-    path: /health
+    path: /api/health
     port: 443
     scheme: HTTPS
     periodSeconds: 10
@@ -257,7 +266,7 @@ probes:
     timeoutSeconds: 5
   liveness:
     enabled: true
-    path: /health
+    path: /api/health
     port: 443
     scheme: HTTPS
     periodSeconds: 20
@@ -265,7 +274,7 @@ probes:
     timeoutSeconds: 5
   readiness:
     enabled: true
-    path: /health
+    path: /api/health
     port: 443
     scheme: HTTPS
     periodSeconds: 15

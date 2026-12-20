@@ -14,6 +14,7 @@ spec:
   ingress:
     # Agent + bootstrap ports: only from allowed agent pods / namespaces / CIDRs.
     - from:
+        {{- if or .Values.networkPolicy.agentNamespaceSelector .Values.networkPolicy.agentPodSelector .Values.networkPolicy.allowedCidrs }}
         {{- if or .Values.networkPolicy.agentNamespaceSelector .Values.networkPolicy.agentPodSelector }}
         - {{- if .Values.networkPolicy.agentNamespaceSelector }}
           namespaceSelector:
@@ -27,6 +28,11 @@ spec:
         {{- range .Values.networkPolicy.allowedCidrs }}
         - ipBlock:
             cidr: {{ . | quote }}
+        {{- end }}
+        {{- else }}
+        # No selectors/CIDRs configured: restrict to pods in THIS namespace. An
+        # empty from: would otherwise match EVERY source (all namespaces).
+        - podSelector: {}
         {{- end }}
       ports:
         - protocol: TCP

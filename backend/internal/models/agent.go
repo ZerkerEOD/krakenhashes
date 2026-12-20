@@ -333,6 +333,7 @@ func (a Agent) MarshalJSON() ([]byte, error) {
 		StorageTier                   string            `json:"storageTier"`
 		NetworkShareID                *uuid.UUID        `json:"networkShareId,omitempty"`
 		NetworkShareMountPath         string            `json:"networkShareMountPath"`
+		Ephemeral                     bool              `json:"ephemeral"`
 	}
 
 	temp := AgentJSON{
@@ -383,6 +384,7 @@ func (a Agent) MarshalJSON() ([]byte, error) {
 		StorageTier:                   a.StorageTier,
 		NetworkShareID:                a.NetworkShareID,
 		NetworkShareMountPath:         a.NetworkShareMountPath,
+		Ephemeral:                     a.Ephemeral,
 	}
 
 	return json.Marshal(temp)

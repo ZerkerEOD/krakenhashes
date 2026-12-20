@@ -624,6 +624,15 @@ func (c *Cycle) RunOnce(ctx context.Context) (res CycleResult, retErr error) {
 	}
 	res.UnitsSchedulable = len(units)
 	if len(units) == 0 {
+		// No schedulable work, but connected idle on-prem agents must still be
+		// counted so the autoscale gauge (agents_idle_onprem) is accurate on an
+		// empty cycle. Demand stays zero because nothing is starving. Without
+		// this, the deferred publish runs with an empty agent set and every idle
+		// cycle wrongly exports idle_onprem=0.
+		if agentInfos, err = c.getIdleAgents(ctx); err != nil {
+			return res, fmt.Errorf("cycle: get idle agents (no-work path): %w", err)
+		}
+		res.IdleAgents = len(agentInfos)
 		return res, nil
 	}
 

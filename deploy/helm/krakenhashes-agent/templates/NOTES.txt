@@ -11,9 +11,13 @@ Backend: {{ .Values.backend.host }}:{{ .Values.backend.port }} (WSS) / :{{ .Valu
 Pools enabled:
 {{- if .Values.daemonset.enabled }}
   - STABLE (DaemonSet): one agent per node labelled {{ range $k, $v := .Values.daemonset.nodeSelector }}{{ $k }}={{ $v }} {{ end }}
-      Add a node:    kubectl label node <node> {{ range $k, $v := .Values.daemonset.nodeSelector }}{{ $k }}={{ $v }}{{ end }}
-      Remove a node: kubectl label node <node> {{ range $k, $v := .Values.daemonset.nodeSelector }}{{ $k }}-{{ end }}
-      Identity persists on the node ({{ .Values.daemonset.hostPath.configDir }}/{{ .Release.Name }}), so restarts reuse the agent (no row churn).
+      Add a node:    kubectl label node <node> {{ range $k, $v := .Values.daemonset.nodeSelector }}{{ $k }}={{ $v }} {{ end }}
+      Remove a node: kubectl label node <node> {{ range $k, $v := .Values.daemonset.nodeSelector }}{{ $k }}- {{ end }}
+  {{- if .Values.daemonset.hostPath.enabled }}
+      Identity persists on the node ({{ .Values.daemonset.hostPath.configDir }}/{{ .Release.Namespace }}/{{ .Release.Name }}), so restarts reuse the agent (no row churn).
+  {{- else }}
+      NOTE: daemonset.hostPath is disabled, so identity lives in an emptyDir. A replacement pod re-registers as a NEW agent (and the old stable row is not reaped). Enable daemonset.hostPath for stable identity.
+  {{- end }}
 {{- end }}
 {{- if .Values.ephemeral.enabled }}
   - EPHEMERAL (Deployment): disposable agents (KH_EPHEMERAL=true)
@@ -21,7 +25,7 @@ Pools enabled:
       Autoscaled by KEDA ({{ .Values.ephemeral.autoscaling.trigger }}): {{ .Values.ephemeral.autoscaling.minReplicas }}..{{ .Values.ephemeral.autoscaling.maxReplicas }} replicas.
       Requires KEDA installed. Each pod registers a NEW agent row - run the backend stale-agent reaper.
   {{- else }}
-      Fixed at {{ .Values.ephemeral.replicas }} replicas (scale with: kubectl scale deploy/{{ include "krakenhashes-agent.fullname" . }}-ephemeral --replicas=N).
+      Fixed at {{ .Values.ephemeral.replicas }} replicas (scale with: kubectl -n {{ .Release.Namespace }} scale deploy/{{ include "krakenhashes-agent.fullname" . }}-ephemeral --replicas=N).
   {{- end }}
 {{- end }}
 

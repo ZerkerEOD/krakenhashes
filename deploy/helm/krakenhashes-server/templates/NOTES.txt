@@ -24,14 +24,24 @@ first start: it binds the agent port only after loading the potfile bloom filter
 {{- end }}
 
 {{- if eq .Values.config.tlsMode "self-signed" }}
+{{- if .Values.config.autoCertDnsNames }}
 
-!! IMPORTANT (self-signed mode): on first boot the server seeds its certificate
-   SANs from the POD's own hostname/IP. Agents dialing the Service name above will
+   Self-signed mode: the agent Service DNS names are auto-added to the certificate
+   SANs on first boot, so IN-CLUSTER agents (dialing the Service name above) verify
+   TLS out of the box. Add any name the chart cannot know at install time - typically
+   an OFF-CLUSTER / VPN address an external agent dials - via config.additionalDnsNames,
+   or Admin -> Settings -> Server Certificate, then reissue the leaf. Public IPs are
+   rejected by design.
+{{- else }}
+
+!! IMPORTANT (self-signed, autoCertDnsNames=false): the certificate SANs are seeded
+   from the POD's own hostname/IP only. Agents dialing the Service name above will
    FAIL the TLS handshake until you add that name to the cert SANs:
+     config.additionalDnsNames at install, or
      Admin -> Settings -> Server Certificate -> add
        {{ include "krakenhashes-server.fullname" . }}-agent.{{ .Release.Namespace }}.svc.cluster.local
-     (and any private/VPN address off-cluster agents use), then reissue the leaf.
-   Public IPs are rejected by design.
+     then reissue the leaf. Public IPs are rejected by design.
+{{- end }}
 {{- else }}
 
    TLS mode is "{{ .Values.config.tlsMode }}": per-agent mTLS is DISABLED; agents use

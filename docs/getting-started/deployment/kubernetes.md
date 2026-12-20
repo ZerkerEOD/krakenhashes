@@ -153,11 +153,18 @@ See [Agent Kubernetes Deployment](../../agent-guide/kubernetes-deployment.md) fo
 
 ```bash
 --set networkPolicy.enabled=true \
---set networkPolicy.agentNamespaceSelector.kubernetes\.io/metadata\.name=krakenhashes
+--set 'networkPolicy.agentNamespaceSelector.matchLabels.kubernetes\.io/metadata\.name=krakenhashes'
 ```
 
-Allows the agent/bootstrap ports only from the selected agent pods/namespaces (plus any
-`networkPolicy.allowedCidrs`), keeps the UI (and metrics, if enabled) reachable.
+The value must sit under `matchLabels` (it renders into a `namespaceSelector`), and the whole
+`--set` argument must be single-quoted so the shell keeps the `\.` escapes for Helm. Allows the
+agent/bootstrap ports only from the selected agent pods/namespaces (plus any
+`networkPolicy.allowedCidrs`), and keeps the UI (and metrics, if enabled) reachable.
+
+!!! warning
+    If you enable `networkPolicy` but leave the selectors and `allowedCidrs` empty, the chart
+    restricts the agent ports to pods in the server's **own namespace**. Do not rely on a
+    malformed selector (e.g. missing `matchLabels`): the API server may drop it and widen access.
 
 ## Upgrades
 

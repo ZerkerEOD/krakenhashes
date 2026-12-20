@@ -25,21 +25,27 @@ server, or a different one.
 ## Connecting to the backend
 
 The agent uses a single host for both the WSS port and the plain-HTTP CA-bootstrap port, so
-both resolve to the server's `-agent` Service:
+both resolve to the server's `-agent` Service. Its name is
+`<server-release>-krakenhashes-server-agent` — so a server installed as release `kh` (as in
+the [server guide](../getting-started/deployment/kubernetes.md)) is reached at:
 
 ```yaml
 backend:
-  host: krakenhashes-server-agent.krakenhashes.svc.cluster.local
+  host: kh-krakenhashes-server-agent.krakenhashes.svc.cluster.local
   port: 31337       # WSS / mTLS
   httpPort: 1337    # CA fetch + cert renew
   useTLS: true
 ```
 
+Confirm the exact name with `kubectl -n <namespace> get svc | grep agent`.
+
 !!! note "Certificate SANs"
-    In self-signed mode the server must list the address agents dial in its certificate
-    SANs. After the server's first boot, add the `-agent` Service DNS name (and any
-    private/VPN address off-cluster agents use) in **Admin → Settings → Server Certificate**
-    and reissue the leaf.
+    In self-signed mode the server's certificate must list the address agents dial. The
+    server chart **auto-adds the agent Service DNS names** on first boot
+    (`config.autoCertDnsNames`), so in-cluster agents work out of the box. Add any name the
+    chart cannot know — typically an off-cluster/VPN address — via the server's
+    `config.additionalDnsNames` at install, or in **Admin → Settings → Server Certificate**
+    (then reissue the leaf).
 
 ## Stable pool — tagged nodes
 
@@ -48,7 +54,7 @@ backend:
 kubectl label node gpu-node-1 krakenhashes.io/agent=true
 
 helm install agents deploy/helm/krakenhashes-agent -n krakenhashes \
-  --set backend.host=krakenhashes-server-agent.krakenhashes.svc.cluster.local \
+  --set backend.host=kh-krakenhashes-server-agent.krakenhashes.svc.cluster.local \
   --set enrollment.claimCode='YOUR-CONTINUOUS-VOUCHER' \
   --set gpu.vendor=nvidia
 ```

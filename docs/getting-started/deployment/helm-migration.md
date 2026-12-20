@@ -11,7 +11,11 @@ valid) and encrypted secrets stay decryptable.
    (`ca.crt`, `ca.key`, `server.crt`, `server.key`, `client.crt`, `client.key`). The
    self-signed provider only adopts an existing identity when **all six** are present;
    otherwise it mints a brand-new CA and every agent must re-enroll.
-2. **`KH_ENCRYPTION_KEY`** — or stored SSO/cloud/VPN secrets become undecryptable.
+2. **The active encryption key** — or stored SSO/cloud/VPN secrets become undecryptable.
+   The server resolves it in this order: `KH_ENCRYPTION_KEY` (env), the legacy
+   `SSO_ENCRYPTION_KEY` (env), then the file `<config>/secrets/encryption.key` (generated on
+   first boot). Most compose installs that never set the env var have it in
+   `config/secrets/encryption.key` — carry over **whichever one is actually in use**.
 3. **`JWT_SECRET`** — so existing sessions/refresh tokens stay valid.
 4. **The database** and the **data directory** contents.
 
@@ -22,14 +26,33 @@ valid) and encrypted secrets stay decryptable.
 Run the app on Kubernetes while pointing at your **current** Postgres (or a fresh
 dump/restore). No database topology change, no agent re-enrollment.
 
-**1. Export from the compose host** (config dir is typically `./config`, data `./data`):
+**1. Quiesce and export from the compose host** (config dir is typically `./config`, data
+`./data`). Stop the compose **backend** first: it keeps new writes from being lost during
+cutover, and it releases the Postgres advisory lock so the Helm backend can become active
+(two backends cannot hold it at once).
 
 ```bash
-pg_dump -Fc -h <db-host> -U krakenhashes krakenhashes > kh.dump
+docker compose stop backend        # or: docker compose down  (quiesce before cutover)
+
 ls config/certs    # confirm the six files
+# Secrets: JWT_SECRET from .env; for the encryption key use the env value if set,
+# otherwise the generated file:
+grep -E '^(JWT_SECRET|KH_ENCRYPTION_KEY|SSO_ENCRYPTION_KEY)=' .env
+cat config/secrets/encryption.key 2>/dev/null   # the key when no env var was set
+
+# Data directory (wordlists, rules, binaries, hashlists, potfile, branding) — always:
 tar czf kh-data.tgz -C ./data .
-# Note the JWT_SECRET and KH_ENCRYPTION_KEY values from your .env
 ```
+
+!!! warning "Reusing your current database? Do not dump-and-restore it."
+    Stage 1 can point Helm straight at your **existing** Postgres (recommended). In that case
+    there is nothing to dump or restore — skip the `pg_dump` here and the restore in step 3.
+    Take a dump **only** when migrating to a **separate/fresh** database (now that writes are
+    stopped, it is a consistent snapshot):
+
+    ```bash
+    pg_dump -Fc -h <db-host> -U krakenhashes krakenhashes > kh.dump   # fresh-DB migration only
+    ```
 
 **2. Create the Kubernetes secrets:**
 
@@ -52,11 +75,16 @@ kubectl -n krakenhashes create secret generic kh-db \
   --from-literal=DB_PASSWORD="$OLD_DB_PASSWORD"
 ```
 
-**3. Restore the database** into your target Postgres (existing/managed, or a fresh DB):
+**3. Restore the database — fresh-database migration only**, into a **separate/empty** target:
 
 ```bash
 pg_restore -h <target-db> -U krakenhashes -d krakenhashes --clean --if-exists kh.dump
 ```
+
+!!! danger "Never restore over the database you are reusing"
+    `--clean --if-exists` DROPS existing objects before restoring. Running it against the
+    Postgres you are **reusing** wipes live data. Skip this step entirely when Helm points at
+    your current database.
 
 **4. Install the chart, reusing the carried-over material:**
 
@@ -69,20 +97,28 @@ helm install kh deploy/helm/krakenhashes-server -n krakenhashes \
   --set postgresql.external.existingSecret=kh-db
 ```
 
-An init-container seeds the six cert files into the config volume (non-destructively), so
-the server adopts the existing CA. Add the new Service DNS name to the certificate SANs
-(Admin → Settings → Server Certificate) so agents dialing it pass the TLS handshake — see
-[Kubernetes Deployment](kubernetes.md#ui-ingress-cert-manager).
+An init-container seeds the six cert files into the config volume (non-destructively), so the
+server adopts the existing CA and **existing agents reconnect without re-enrolling**. The chart
+also auto-adds the new agent Service DNS name to the certificate SANs for new in-cluster agents.
+Keep the backend reachable at the address existing agents already dial (that name is already in
+the carried-over cert); add any additional address via `config.additionalDnsNames` or
+Admin → Settings → Server Certificate.
 
-**5. Load the data directory** into the data PVC:
+**5. Load the data directory** into the data PVC, then restart the backend:
 
 ```bash
 POD=$(kubectl -n krakenhashes get pod -l app.kubernetes.io/name=krakenhashes-server -o name)
 kubectl -n krakenhashes cp kh-data.tgz "${POD#pod/}:/tmp/kh-data.tgz" -c krakenhashes
 kubectl -n krakenhashes exec "$POD" -c krakenhashes -- sh -c 'tar xzf /tmp/kh-data.tgz -C /var/lib/krakenhashes && rm /tmp/kh-data.tgz'
+
+# The backend builds its potfile bloom filter once at startup, so restart it to pick up the
+# restored potfile (otherwise duplicate checks miss the restored entries until the next restart):
+kubectl -n krakenhashes rollout restart deploy/kh-krakenhashes-server
 ```
 
-Existing agents (systemd/Docker) keep connecting throughout.
+Once the k8s backend is reachable at the address they use, existing agents (systemd/Docker)
+reconnect automatically — expect a brief gap during cutover while they move from the stopped
+compose backend to the Helm one.
 
 ### Stage 2 — move agents at your pace
 

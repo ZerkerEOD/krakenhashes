@@ -113,6 +113,16 @@ ephemeral:
 
   # KEDA-driven autoscaling (requires KEDA installed). Scales this Deployment on a
   # backend "demand" signal, with scale-to-zero.
+  #
+  # KNOWN LIMITATION: the demand gauge (krakenhashes_agents_desired) counts only the
+  # ADDITIONAL agents wanted; it does NOT count ephemeral workers already running a
+  # task. When the queue drains the gauge falls to 0 even if an ephemeral pod is
+  # still finishing a job, so after cooldownPeriod KEDA can scale that pod away and
+  # interrupt the task. The task is not lost (the agent stops it on shutdown and the
+  # backend recovers + re-dispatches the work), but it is restarted. Mitigation: set
+  # cooldownPeriod comfortably ABOVE your longest expected task/chunk duration. A
+  # busy-worker-aware scale-in guard (a metric that includes occupied workers) is a
+  # tracked follow-up.
   autoscaling:
     enabled: false
     minReplicas: 0

@@ -10,6 +10,14 @@ spec:
   {{- if not .Values.ephemeral.autoscaling.enabled }}
   replicas: {{ .Values.ephemeral.replicas }}
   {{- end }}
+  # maxSurge: 0 so a rollout never needs a second GPU to schedule a surge pod
+  # (each agent pod holds a GPU); the old pod releases its GPU first. maxUnavailable:1
+  # permits the brief gap this requires at low replica counts.
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 0
+      maxUnavailable: 1
   selector:
     matchLabels:
       {{- include "krakenhashes-agent.selectorLabels" . | nindent 6 }}

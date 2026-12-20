@@ -9,14 +9,16 @@ Expand the name of the chart.
 Fully qualified app name.
 */}}
 {{- define "krakenhashes-server.fullname" -}}
+{{/* Truncate to 55, not 63, so derived resource names (e.g. "-metrics", 8 chars)
+     stay within the 63-char Kubernetes name limit and Service DNS/cert SANs match. */}}
 {{- if .Values.fullnameOverride }}
-{{- .Values.fullnameOverride | trunc 63 | trimSuffix "-" }}
+{{- .Values.fullnameOverride | trunc 55 | trimSuffix "-" }}
 {{- else }}
 {{- $name := default .Chart.Name .Values.nameOverride }}
 {{- if contains $name .Release.Name }}
-{{- .Release.Name | trunc 63 | trimSuffix "-" }}
+{{- .Release.Name | trunc 55 | trimSuffix "-" }}
 {{- else }}
-{{- printf "%s-%s" .Release.Name $name | trunc 63 | trimSuffix "-" }}
+{{- printf "%s-%s" .Release.Name $name | trunc 55 | trimSuffix "-" }}
 {{- end }}
 {{- end }}
 {{- end }}

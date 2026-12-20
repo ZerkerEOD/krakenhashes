@@ -19,24 +19,21 @@ spec:
           port: 53
         - protocol: TCP
           port: 53
-    # Backend agent + bootstrap ports (narrowed by port; to all destinations
-    # unless extraEgressCidrs restricts them).
-    {{- if .Values.networkPolicy.extraEgressCidrs }}
-    - to:
-        {{- range .Values.networkPolicy.extraEgressCidrs }}
-        - ipBlock:
-            cidr: {{ . | quote }}
-        {{- end }}
+    # Backend agent + bootstrap ports. ALWAYS allowed to any destination
+    # (narrowed by port) so backend connectivity can never be cut off, whatever
+    # extra egress CIDRs are configured.
+    - to: []
       ports:
         - protocol: TCP
           port: {{ .Values.backend.port }}
         - protocol: TCP
           port: {{ .Values.backend.httpPort }}
-    {{- else }}
-    - ports:
-        - protocol: TCP
-          port: {{ .Values.backend.port }}
-        - protocol: TCP
-          port: {{ .Values.backend.httpPort }}
+    {{- with .Values.networkPolicy.extraEgressCidrs }}
+    # Additional egress destinations (e.g. an off-cluster VPN endpoint).
+    - to:
+        {{- range . }}
+        - ipBlock:
+            cidr: {{ . | quote }}
+        {{- end }}
     {{- end }}
 {{- end }}

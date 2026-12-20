@@ -161,18 +161,28 @@ Goal: move to Kubernetes **without re-enrolling agents or losing stored secrets*
 these four things and existing agents reconnect automatically (the CA is pinned; mTLS certs
 stay valid) and encrypted secrets stay decryptable.
 
-### 3.1 Export from the running compose host
+### 3.1 Quiesce and export from the running compose host
+
+Stop the compose **backend** first: it keeps new writes from being lost at cutover and releases
+the Postgres advisory lock so the Helm backend can become active (two backends cannot hold it).
 
 ```bash
-# Database
-pg_dump -Fc -h <db> -U krakenhashes krakenhashes > kh.dump
+docker compose stop backend        # quiesce before cutover
 
-# App secrets + CA/server/client certs from the config dir (/etc/krakenhashes on the host,
-# e.g. ./config). Grab JWT_SECRET + KH_ENCRYPTION_KEY from the .env, and all six cert files.
+# CA/server/client certs from the config dir (/etc/krakenhashes on the host, e.g. ./config):
 ls config/certs   # ca.crt ca.key server.crt server.key client.crt client.key
 
-# Data dir (wordlists, rules, binaries, hashlists, potfile, branding)
+# Secrets: JWT_SECRET from .env; the encryption key is KH_ENCRYPTION_KEY (or legacy
+# SSO_ENCRYPTION_KEY) if set in .env, otherwise config/secrets/encryption.key. Carry over
+# whichever is ACTUALLY in use, or stored SSO/cloud/VPN secrets become undecryptable.
+grep -E '^(JWT_SECRET|KH_ENCRYPTION_KEY|SSO_ENCRYPTION_KEY)=' .env
+cat config/secrets/encryption.key 2>/dev/null
+
+# Data dir (wordlists, rules, binaries, hashlists, potfile, branding) — always:
 tar czf kh-data.tgz -C ./data .
+
+# Database dump — ONLY when migrating to a separate/fresh DB (NOT when reusing yours):
+pg_dump -Fc -h <db> -U krakenhashes krakenhashes > kh.dump
 ```
 
 ### 3.2 Create the Kubernetes secrets
@@ -201,8 +211,16 @@ kubectl -n krakenhashes create secret generic kh-db \
 
 ### 3.3 Restore the database
 
-Point `postgresql.mode=external` at your existing/managed Postgres, **or** `pg_restore`
-`kh.dump` into a fresh DB (including a CloudNativePG cluster) before the app starts.
+Reusing your current Postgres (recommended)? Point `postgresql.mode=external` at it and
+**restore nothing** — the data is already there. Migrating to a fresh DB (including a
+CloudNativePG cluster)? `pg_restore` the dump into the **empty** target before the app starts:
+
+```bash
+pg_restore -h <db> -U krakenhashes -d krakenhashes --clean --if-exists kh.dump
+```
+
+> **Danger:** `--clean` DROPS existing objects before restoring. Never run it against the
+> database you are reusing — it wipes live data.
 
 ### 3.4 Install, reusing the carried-over material
 
@@ -215,9 +233,19 @@ helm install kh ./krakenhashes-server --namespace krakenhashes \
   --set postgresql.external.existingSecret=kh-db
 ```
 
-Then load the data dir into the data PVC (`kubectl cp kh-data.tgz` into the pod and extract,
-or restore onto the PV out-of-band). Existing agents keep connecting; new SANs (the Service
-name) are added via the admin UI as in step 1.
+Then load the data dir into the data PVC and restart the backend so it rebuilds the potfile
+bloom filter from the restored data (it is built once at startup):
+
+```bash
+POD=$(kubectl -n krakenhashes get pod -l app.kubernetes.io/name=krakenhashes-server -o name)
+kubectl -n krakenhashes cp kh-data.tgz "${POD#pod/}:/tmp/kh-data.tgz" -c krakenhashes
+kubectl -n krakenhashes exec "$POD" -c krakenhashes -- sh -c 'tar xzf /tmp/kh-data.tgz -C /var/lib/krakenhashes && rm /tmp/kh-data.tgz'
+kubectl -n krakenhashes rollout restart deploy/kh-krakenhashes-server
+```
+
+The chart auto-adds the agent Service DNS name to the cert SANs, so keep the backend reachable
+at the address existing agents already dial (already in the carried-over cert). Existing agents
+reconnect after a brief cutover gap.
 
 ---
 

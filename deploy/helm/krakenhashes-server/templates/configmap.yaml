@@ -1,3 +1,22 @@
+{{- /*
+  These values are FIXED by the combined image (nginx listens on 443 and proxies
+  to the backend on 31337; the bootstrap HTTP server is 1337; the backend and
+  nginx read certs from /etc/krakenhashes/certs). Changing them here moves only
+  one side and silently breaks the proxy / cert adoption, so reject the override.
+  To expose different EXTERNAL ports, change services.*.port (not these).
+*/ -}}
+{{- if ne .Values.config.configDir "/etc/krakenhashes" }}
+{{- fail "config.configDir is fixed to /etc/krakenhashes by the image (backend + nginx read certs there). Do not override it." }}
+{{- end }}
+{{- if ne (.Values.config.httpsPort | int) 31337 }}
+{{- fail "config.httpsPort is fixed to 31337 by the image's nginx proxy. Change services.agent.port for external exposure instead." }}
+{{- end }}
+{{- if ne (.Values.config.httpPort | int) 1337 }}
+{{- fail "config.httpPort is fixed to 1337 by the image. Change services.bootstrap.port for external exposure instead." }}
+{{- end }}
+{{- if ne (.Values.config.frontendPort | int) 443 }}
+{{- fail "config.frontendPort is fixed to 443 by the image's nginx. Change services.ui.port for external exposure instead." }}
+{{- end }}
 apiVersion: v1
 kind: ConfigMap
 metadata:

@@ -179,6 +179,7 @@ func (r *AgentRepository) GetByID(ctx context.Context, id int) (*models.Agent, e
 		&agent.UpdateLastAttemptAt,
 		&agent.StorageTier,
 		&agent.NetworkShareMountPath,
+		&agent.Ephemeral,
 		&createdByUser.ID,
 		&createdByUser.Username,
 		&createdByUser.Email,
@@ -368,15 +369,67 @@ func (r *AgentRepository) GetStaleEphemeralAgentIDs(ctx context.Context, olderTh
 
 // Delete deletes an agent and its related records
 func (r *AgentRepository) Delete(ctx context.Context, id int) error {
-	// Start a transaction
 	tx, err := r.db.BeginTx(ctx, nil)
 	if err != nil {
 		return fmt.Errorf("failed to start transaction: %w", err)
 	}
 	defer tx.Rollback()
 
+	if err := r.deleteAgentTx(ctx, tx, id); err != nil {
+		return err
+	}
+
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("failed to commit transaction: %w", err)
+	}
+	return nil
+}
+
+// DeleteStaleEphemeral deletes the agent ONLY if it is still a stale on-prem
+// ephemeral agent (ephemeral, no cloud instance, last_heartbeat older than
+// olderThan). It locks the row FOR UPDATE and re-checks freshness inside the
+// same transaction, so an agent that reconnected and refreshed its heartbeat
+// after the stale-ID scan is NOT deleted. Returns false (no error) when the
+// agent no longer qualifies, so the reaper can skip it. This closes the
+// time-of-check/time-of-use window between GetStaleEphemeralAgentIDs and Delete.
+func (r *AgentRepository) DeleteStaleEphemeral(ctx context.Context, id int, olderThan time.Time) (bool, error) {
+	tx, err := r.db.BeginTx(ctx, nil)
+	if err != nil {
+		return false, fmt.Errorf("failed to start transaction: %w", err)
+	}
+	defer tx.Rollback()
+
+	// Lock the row and re-verify it is still a stale ephemeral agent. A
+	// concurrent heartbeat refresh blocks on this lock; if it landed first the
+	// WHERE no longer matches and we skip the delete.
+	var ok bool
+	err = tx.QueryRowContext(ctx, `
+		SELECT true FROM agents
+		WHERE id = $1
+		  AND ephemeral = true
+		  AND cloud_instance_id IS NULL
+		  AND last_heartbeat < $2
+		FOR UPDATE`, id, olderThan).Scan(&ok)
+	if err == sql.ErrNoRows {
+		return false, nil
+	} else if err != nil {
+		return false, fmt.Errorf("failed to lock stale ephemeral agent %d: %w", id, err)
+	}
+
+	if err := r.deleteAgentTx(ctx, tx, id); err != nil {
+		return false, err
+	}
+	if err := tx.Commit(); err != nil {
+		return false, fmt.Errorf("failed to commit stale ephemeral delete: %w", err)
+	}
+	return true, nil
+}
+
+// deleteAgentTx removes an agent and all its dependent records inside tx. The
+// caller owns the transaction (begin / commit / rollback).
+func (r *AgentRepository) deleteAgentTx(ctx context.Context, tx *sql.Tx, id int) error {
 	// Delete agent benchmarks
-	_, err = tx.ExecContext(ctx, `DELETE FROM agent_benchmarks WHERE agent_id = $1`, id)
+	_, err := tx.ExecContext(ctx, `DELETE FROM agent_benchmarks WHERE agent_id = $1`, id)
 	if err != nil {
 		return fmt.Errorf("failed to delete agent benchmarks: %w", err)
 	}
@@ -458,11 +511,6 @@ func (r *AgentRepository) Delete(ctx context.Context, id int) error {
 		return fmt.Errorf("agent not found: %d", id)
 	}
 
-	// Commit the transaction
-	if err := tx.Commit(); err != nil {
-		return fmt.Errorf("failed to commit transaction: %w", err)
-	}
-
 	return nil
 }
 
@@ -540,6 +588,7 @@ func (r *AgentRepository) List(ctx context.Context, filters map[string]interface
 			&agent.UpdateLastAttemptAt,
 			&agent.StorageTier,
 			&agent.NetworkShareMountPath,
+			&agent.Ephemeral,
 			&createdByUser.ID,
 			&createdByUser.Username,
 			&createdByUser.Email,
@@ -612,6 +661,7 @@ func (r *AgentRepository) GetByOwnerID(ctx context.Context, ownerID uuid.UUID) (
 			a.updated_at, a.api_key, a.api_key_created_at, a.api_key_last_used,
 			a.metadata, a.owner_id, a.extra_parameters, a.is_enabled,
 			a.consecutive_failures, a.scheduling_enabled, a.schedule_timezone,
+			a.ephemeral,
 			u.id, u.username, u.email, u.role
 		FROM agents a
 		JOIN users u ON a.created_by_id = u.id
@@ -655,6 +705,7 @@ func (r *AgentRepository) GetByOwnerID(ctx context.Context, ownerID uuid.UUID) (
 			&agent.ConsecutiveFailures,
 			&agent.SchedulingEnabled,
 			&agent.ScheduleTimezone,
+			&agent.Ephemeral,
 			&createdByUser.ID,
 			&createdByUser.Username,
 			&createdByUser.Email,
@@ -829,6 +880,7 @@ func (r *AgentRepository) GetByAPIKey(ctx context.Context, apiKey string) (*mode
 		&agent.RetiredAt,
 		&agent.StorageTier,
 		&agent.NetworkShareMountPath,
+		&agent.Ephemeral,
 		&createdByUser.ID,
 		&createdByUser.Username,
 		&createdByUser.Email,
