@@ -453,14 +453,16 @@ func (e *JohnExecutor) emitStatus(process *HashcatProcess, st johnStatus) {
 		effectiveKeyspace = totalKeyspace
 	}
 
-	// GuessCount is parsed as int64; CrackedCount is int. Clamp instead of
-	// truncating so a bogus count from a corrupted status line cannot wrap on
-	// 32-bit builds. A session realistically cracks far fewer than MaxInt32.
-	cracked := int(st.GuessCount)
+	// GuessCount is parsed as int64; CrackedCount is int. Clamp before the
+	// narrowing conversion so a bogus count from a corrupted status line cannot
+	// wrap on 32-bit builds. A session realistically cracks far fewer than MaxInt32.
+	var cracked int
 	if st.GuessCount > math.MaxInt32 {
 		cracked = math.MaxInt32
 	} else if st.GuessCount < 0 {
 		cracked = 0
+	} else {
+		cracked = int(st.GuessCount)
 	}
 
 	progress := &JobProgress{
