@@ -14,6 +14,15 @@ Two charts deploy KrakenHashes on Kubernetes:
 > HA. The database tier **can** be made HA independently (CloudNativePG). Scaling and
 > autoscaling apply to **agents**, not the backend.
 
+> **These charts are versioned with the application and are not published to a Helm/OCI
+> registry** (no `helm repo add`). Deploy from a checkout of the repo, using the copy that
+> **matches the server image you run** (`git checkout v<version>`), and `git pull` before an
+> upgrade. The commands below are run from this `deploy/helm/` directory (chart paths like
+> `./krakenhashes-server`); from the repo root use `deploy/helm/krakenhashes-server` instead.
+> Each chart's `values.yaml`
+> ([server](./krakenhashes-server/values.yaml) · [agent](./krakenhashes-agent/values.yaml)) is
+> the canonical, always-current reference for every value and default.
+
 ---
 
 ## Prerequisites
@@ -163,11 +172,12 @@ stay valid) and encrypted secrets stay decryptable.
 
 ### 3.1 Quiesce and export from the running compose host
 
-Stop the compose **backend** first: it keeps new writes from being lost at cutover and releases
-the Postgres advisory lock so the Helm backend can become active (two backends cannot hold it).
+Stop the compose app (the `krakenhashes` service) first: it keeps new writes from being lost at
+cutover and releases the Postgres advisory lock so the Helm backend can become active (two
+backends cannot hold it).
 
 ```bash
-docker compose stop backend        # quiesce before cutover
+docker compose stop krakenhashes   # quiesce before cutover
 
 # CA/server/client certs from the config dir (/etc/krakenhashes on the host, e.g. ./config):
 ls config/certs   # ca.crt ca.key server.crt server.key client.crt client.key
@@ -237,15 +247,27 @@ Then load the data dir into the data PVC and restart the backend so it rebuilds 
 bloom filter from the restored data (it is built once at startup):
 
 ```bash
+# Wait for the server pod to come up before copying into it (the pod name below does
+# not resolve until the rollout has created a running pod):
+kubectl -n krakenhashes rollout status deploy/kh-krakenhashes-server --timeout=600s
+
 POD=$(kubectl -n krakenhashes get pod -l app.kubernetes.io/name=krakenhashes-server -o name)
 kubectl -n krakenhashes cp kh-data.tgz "${POD#pod/}:/tmp/kh-data.tgz" -c krakenhashes
 kubectl -n krakenhashes exec "$POD" -c krakenhashes -- sh -c 'tar xzf /tmp/kh-data.tgz -C /var/lib/krakenhashes && rm /tmp/kh-data.tgz'
 kubectl -n krakenhashes rollout restart deploy/kh-krakenhashes-server
 ```
 
-The chart auto-adds the agent Service DNS name to the cert SANs, so keep the backend reachable
-at the address existing agents already dial (already in the carried-over cert). Existing agents
-reconnect after a brief cutover gap.
+Existing agents reconnect after a brief cutover gap — their dial address is already in the
+carried-over cert, so keep the backend reachable there.
+
+> **Reusing an existing database?** The certificate SAN list lives in the database and is
+> authoritative once the database exists, so the chart's auto-seed of the agent Service DNS name
+> only runs on a **fresh** database — on a reused one the old SAN list carries over unchanged.
+> New **in-cluster** agents dial the new `<release>-agent.<namespace>.svc.cluster.local` name,
+> which is not in that list yet. In **Admin → Settings → Server Certificate**, **add** the new
+> name (and any new VPN/off-cluster address) **without removing** the addresses the current
+> fleet already dials, then reissue the leaf (the CA is never regenerated). Keep both the old
+> and new addresses so nothing drops during cutover.
 
 ---
 

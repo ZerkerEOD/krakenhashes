@@ -22,6 +22,26 @@ server, or a different one.
 - For autoscaling: [KEDA](https://keda.sh) and a Prometheus that scrapes the backend
   metrics (enable `metrics.enabled=true` on the server chart).
 
+## Get the charts
+
+The charts live **in the KrakenHashes repository** under
+[`deploy/helm/`](https://github.com/ZerkerEOD/krakenhashes/tree/master/deploy/helm) and are
+versioned with the application — they are **not** on a Helm/OCI registry, so deploy from a
+checkout, using the copy that **matches your server version**, and pull the latest before an
+upgrade:
+
+```bash
+git clone https://github.com/ZerkerEOD/krakenhashes.git
+cd krakenhashes
+git checkout v3.3.1   # the release tag matching your server; omit to track the latest dev
+# Run the helm commands below from the repo root (chart path deploy/helm/krakenhashes-agent).
+```
+
+The [agent chart](https://github.com/ZerkerEOD/krakenhashes/tree/master/deploy/helm/krakenhashes-agent)'s
+[`values.yaml`](https://github.com/ZerkerEOD/krakenhashes/blob/master/deploy/helm/krakenhashes-agent/values.yaml)
+is the canonical, always-current reference for every value and default (or run
+`helm show values deploy/helm/krakenhashes-agent`).
+
 ## Connecting to the backend
 
 The agent uses a single host for both the WSS port and the plain-HTTP CA-bootstrap port, so

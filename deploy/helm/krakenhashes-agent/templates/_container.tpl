@@ -50,8 +50,13 @@ Call with a dict: {"root": ., "ephemeral": true|false}.
       mountPath: /dev/dri
     {{- end }}
   {{- if and (eq $.Values.gpu.vendor "amd") $.Values.gpu.amdMountDevices }}
+  # Direct /dev/kfd + /dev/dri access needs a privileged container. Merge
+  # privileged:true WITH the configured securityContext so runAsUser/runAsGroup
+  # (and anything else set) are preserved: otherwise this container would run as
+  # the image's default uid while the fix-permissions init container chowns the
+  # mounts to the configured uid, and the agent could not write to them.
   securityContext:
-    privileged: true
+    {{- toYaml (merge (dict "privileged" true) (deepCopy $.Values.securityContext)) | nindent 4 }}
   {{- else if $.Values.securityContext }}
   securityContext:
     {{- toYaml $.Values.securityContext | nindent 4 }}

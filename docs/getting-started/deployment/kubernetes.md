@@ -33,6 +33,30 @@ database, and especially **autoscaled, tagged-node agents**. For a single-host i
     - [cert-manager](https://cert-manager.io) — for a trusted browser cert on the UI Ingress.
     - [KEDA](https://keda.sh) + Prometheus — for agent autoscaling.
 
+## Get the charts
+
+The Helm charts live **in the KrakenHashes repository** under
+[`deploy/helm/`](https://github.com/ZerkerEOD/krakenhashes/tree/master/deploy/helm). They are
+versioned with the application and are **not** published to a Helm/OCI registry, so there is no
+`helm repo add` — you deploy from a checkout of the repo. Always use the copy that **matches the
+server image you are running**, and pull the latest before an upgrade:
+
+```bash
+git clone https://github.com/ZerkerEOD/krakenhashes.git
+cd krakenhashes
+git checkout v3.3.1   # the release tag matching your server image; omit to track the latest dev
+# Run every helm command on this page from the repo root — the chart paths
+# (deploy/helm/krakenhashes-server) are relative to it. For an upgrade, `git pull` first.
+```
+
+!!! tip "Canonical values reference"
+    The complete, always-current list of every value and its default is each chart's
+    `values.yaml` in the repo — treat it as the reference:
+    [server `values.yaml`](https://github.com/ZerkerEOD/krakenhashes/blob/master/deploy/helm/krakenhashes-server/values.yaml)
+    ·
+    [agent `values.yaml`](https://github.com/ZerkerEOD/krakenhashes/blob/master/deploy/helm/krakenhashes-agent/values.yaml).
+    View them for the version you checked out with `helm show values deploy/helm/krakenhashes-server`.
+
 ## Required secrets
 
 Generate and keep these stable for the life of the install:

@@ -116,13 +116,21 @@ ephemeral:
   #
   # KNOWN LIMITATION: the demand gauge (krakenhashes_agents_desired) counts only the
   # ADDITIONAL agents wanted; it does NOT count ephemeral workers already running a
-  # task. When the queue drains the gauge falls to 0 even if an ephemeral pod is
-  # still finishing a job, so after cooldownPeriod KEDA can scale that pod away and
-  # interrupt the task. The task is not lost (the agent stops it on shutdown and the
-  # backend recovers + re-dispatches the work), but it is restarted. Mitigation: set
-  # cooldownPeriod comfortably ABOVE your longest expected task/chunk duration. A
-  # busy-worker-aware scale-in guard (a metric that includes occupied workers) is a
-  # tracked follow-up.
+  # task. When the queue drains the gauge falls, so KEDA can scale a pod away while it
+  # is still finishing a job and interrupt the task. The task is not lost (the agent
+  # stops it on shutdown and the backend recovers + re-dispatches the work), but it is
+  # restarted.
+  #   Note what cooldownPeriod actually covers: it ONLY delays the final scale-to-ZERO
+  #   transition (last replica -> 0). Nonzero scale-in (e.g. 5 -> 2 replicas) is
+  #   governed by the underlying HPA KEDA creates (its stabilizationWindowSeconds),
+  #   NOT by cooldownPeriod. So raising cooldownPeriod protects only the last busy pod
+  #   as the pool empties; in a multi-replica burst a busy pod can still be scaled in
+  #   earlier. Mitigations: keep maxReplicas modest, set the HPA scale-down
+  #   stabilization window on the generated HPA if you need slower nonzero scale-in,
+  #   and set cooldownPeriod comfortably ABOVE your longest expected task/chunk
+  #   duration to protect the scale-to-zero step. A busy-worker-aware scale-in guard
+  #   (a metric that includes occupied workers) is the real fix and is a tracked
+  #   follow-up.
   autoscaling:
     enabled: false
     minReplicas: 0

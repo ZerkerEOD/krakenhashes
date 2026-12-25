@@ -5,6 +5,15 @@ re-enrolling agents or losing stored secrets**. The key is preserving four thing
 and existing agents reconnect automatically (the CA is pinned and their mTLS certs stay
 valid) and encrypted secrets stay decryptable.
 
+!!! note "Get the charts first"
+    The Helm charts live in the repository under
+    [`deploy/helm/`](https://github.com/ZerkerEOD/krakenhashes/tree/master/deploy/helm) and are
+    **not** on a Helm registry — clone the repo and check out the version you are migrating to,
+    then run the `helm` commands below from the repo root (chart path
+    `deploy/helm/krakenhashes-server`). See
+    [Get the charts](kubernetes.md#get-the-charts) for the full step and the `values.yaml`
+    reference.
+
 ## What must be preserved
 
 1. **Internal CA + server + client certs** — all six files in `/etc/krakenhashes/certs`
@@ -27,12 +36,12 @@ Run the app on Kubernetes while pointing at your **current** Postgres (or a fres
 dump/restore). No database topology change, no agent re-enrollment.
 
 **1. Quiesce and export from the compose host** (config dir is typically `./config`, data
-`./data`). Stop the compose **backend** first: it keeps new writes from being lost during
-cutover, and it releases the Postgres advisory lock so the Helm backend can become active
-(two backends cannot hold it at once).
+`./data`). Stop the compose app (the `krakenhashes` service) first: it keeps new writes from
+being lost during cutover, and it releases the Postgres advisory lock so the Helm backend can
+become active (two backends cannot hold it at once).
 
 ```bash
-docker compose stop backend        # or: docker compose down  (quiesce before cutover)
+docker compose stop krakenhashes   # or: docker compose down  (quiesce before cutover)
 
 ls config/certs    # confirm the six files
 # Secrets: JWT_SECRET from .env; for the encryption key use the env value if set,
@@ -98,15 +107,29 @@ helm install kh deploy/helm/krakenhashes-server -n krakenhashes \
 ```
 
 An init-container seeds the six cert files into the config volume (non-destructively), so the
-server adopts the existing CA and **existing agents reconnect without re-enrolling**. The chart
-also auto-adds the new agent Service DNS name to the certificate SANs for new in-cluster agents.
-Keep the backend reachable at the address existing agents already dial (that name is already in
-the carried-over cert); add any additional address via `config.additionalDnsNames` or
-Admin → Settings → Server Certificate.
+server adopts the existing CA and **existing agents reconnect without re-enrolling** — their
+dial address is already in the carried-over certificate, so keep the backend reachable there.
+
+!!! warning "Reusing an existing database? Add the new k8s address to the SANs manually — keep the old ones"
+    The certificate SAN list is stored in the database and is authoritative once the database
+    exists. The chart's auto-seed of the agent Service DNS name
+    (`config.autoCertDnsNames` / `config.additionalDnsNames`) only applies on the **first boot
+    of a fresh database**, so on a **reused** database it does **not** run — the old
+    deployment's SAN list carries over unchanged. Existing agents still validate, but new
+    **in-cluster** agents that dial the new `<release>-agent.<namespace>.svc.cluster.local`
+    name will fail the handshake until you add it. In **Admin → Settings → Server Certificate**,
+    **add** that name (and any new VPN/off-cluster address) to the existing list **without
+    removing** the addresses the current fleet already dials, then reissue the leaf (the CA is
+    never regenerated, so every agent keeps trusting it). Preserve both the old and the new
+    addresses so nothing drops during cutover.
 
 **5. Load the data directory** into the data PVC, then restart the backend:
 
 ```bash
+# Wait for the server pod to exist and come up before copying into it (the pod name
+# below does not resolve until the rollout has created a running pod):
+kubectl -n krakenhashes rollout status deploy/kh-krakenhashes-server --timeout=600s
+
 POD=$(kubectl -n krakenhashes get pod -l app.kubernetes.io/name=krakenhashes-server -o name)
 kubectl -n krakenhashes cp kh-data.tgz "${POD#pod/}:/tmp/kh-data.tgz" -c krakenhashes
 kubectl -n krakenhashes exec "$POD" -c krakenhashes -- sh -c 'tar xzf /tmp/kh-data.tgz -C /var/lib/krakenhashes && rm /tmp/kh-data.tgz'
@@ -118,7 +141,7 @@ kubectl -n krakenhashes rollout restart deploy/kh-krakenhashes-server
 
 Once the k8s backend is reachable at the address they use, existing agents (systemd/Docker)
 reconnect automatically — expect a brief gap during cutover while they move from the stopped
-compose backend to the Helm one.
+compose instance to the Helm one.
 
 ### Stage 2 — move agents at your pace
 
