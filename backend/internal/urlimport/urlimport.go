@@ -1,0 +1,298 @@
+// Package urlimport implements the server-side fetch half of "Import from
+// URL" (GH #157): download a resource over http(s) into a temp file with
+// egress-policy enforcement, streaming size accounting, and optional
+// checksum verification. The downloaded temp file is handed to the caller,
+// which runs the same dedupe/store pipeline used for multipart uploads.
+package urlimport
+
+import (
+	"context"
+	"crypto/md5"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"os"
+	"strings"
+	"time"
+
+	"github.com/ZerkerEOD/krakenhashes/backend/pkg/egress"
+)
+
+const (
+	// MaxImportBytes caps the size of a single imported file. There is no
+	// global upload size cap today; this mirrors that stance while keeping a
+	// runaway/misconfigured URL from filling the data volume. 5 GiB leaves
+	// room for SecLists / rockyou-scale wordlists.
+	MaxImportBytes = int64(5) << 30
+
+	// ImportTimeout bounds a whole download (connect + body). Generous by
+	// design: multi-GB fetches over slow links must survive. Matches the
+	// agent-side DownloadTimeoutMinutes=60 precedent.
+	ImportTimeout = 60 * time.Minute
+
+	// maxRedirectHops caps redirect chains on top of egress.SecureClient's
+	// own per-client limit (kept in sync with it).
+	maxRedirectHops = 10
+)
+
+// Sentinel errors callers can match on.
+var (
+	// ErrTooLarge means the response exceeded MaxImportBytes (either declared
+	// up front via Content-Length or observed while streaming).
+	ErrTooLarge = errors.New("download exceeds the maximum import size")
+
+	// ErrChecksumMismatch means an expected digest was supplied and the
+	// downloaded content did not match it. The temp file is deleted before
+	// this is returned (fail closed).
+	ErrChecksumMismatch = errors.New("downloaded file checksum does not match the expected value")
+
+	// ErrEmptyBody means the server returned a successful status with no
+	// content; storing a zero-byte resource would only confuse downstream
+	// verification.
+	ErrEmptyBody = errors.New("URL returned an empty body")
+)
+
+// FetchOptions tunes a single FetchToTempFile call. Zero values fall back to
+// the package defaults.
+type FetchOptions struct {
+	// MaxBytes overrides MaxImportBytes for this fetch.
+	MaxBytes int64
+
+	// Timeout overrides ImportTimeout for this fetch.
+	Timeout time.Duration
+
+	// ExpectedMD5 / ExpectedSHA256, when non-empty (lowercase hex), are
+	// verified against the downloaded bytes after the transfer completes.
+	// On mismatch the temp file is removed and ErrChecksumMismatch returned.
+	ExpectedMD5    string
+	ExpectedSHA256 string
+
+	// OnProgress, when non-nil, is invoked after each chunk with the running
+	// byte count and the Content-Length-derived total (0 = unknown).
+	OnProgress func(downloaded, total int64)
+}
+
+// FetchResult describes a completed, checksum-verified download. TempPath is
+// owned by the caller: it must be consumed or removed.
+type FetchResult struct {
+	TempPath    string
+	Size        int64
+	MD5         string // lowercase hex of the downloaded bytes
+	SHA256      string // lowercase hex of the downloaded bytes
+	FinalURL    string // post-redirect URL the body came from
+	ContentType string
+}
+
+// statusError converts a non-2xx response into an error carrying the status.
+type statusError struct {
+	Code int
+	Body string
+}
+
+func (e *statusError) Error() string {
+	snippet := e.Body
+	if len(snippet) > 200 {
+		snippet = snippet[:200]
+	}
+	return fmt.Sprintf("unexpected HTTP status %d: %s", e.Code, strings.TrimSpace(snippet))
+}
+
+// httpClient returns a client with the egress-validated redirect policy.
+//
+// NOTE (deliberate policy, owner decision 2026-12-26 for GH #157): the egress
+// policy intentionally ALLOWS private/RFC1918/ULA destinations for
+// user-supplied import URLs — self-hosted KrakenHashes instances routinely
+// pull wordlists/rules from internal mirrors (LAN Nexus/file servers,
+// self-hosted Git). Only loopback, link-local (including the cloud metadata
+// endpoint 169.254.169.254), unspecified, and multicast addresses are
+// blocked, via egress.ValidateOutboundURL and egress.SecureClient on every
+// redirect hop. Do not "harden" this by rejecting private ranges; that would
+// break the intended self-hosted use case.
+func httpClient(timeout time.Duration) *http.Client {
+	return egress.SecureClient(&http.Client{Timeout: timeout})
+}
+
+// FetchToTempFile downloads rawURL into a temp file and returns its details.
+// Every hop (initial URL and each redirect) is validated by the egress
+// policy. Size is enforced while streaming — Content-Length is only trusted
+// for an early-out, never as the authority. A non-nil checksum expectation
+// in opts is verified after the transfer and fails closed.
+func FetchToTempFile(ctx context.Context, rawURL string, opts FetchOptions) (*FetchResult, error) {
+	maxBytes := opts.MaxBytes
+	if maxBytes <= 0 {
+		maxBytes = MaxImportBytes
+	}
+	timeout := opts.Timeout
+	if timeout <= 0 {
+		timeout = ImportTimeout
+	}
+
+	if err := egress.ValidateOutboundURL(rawURL); err != nil {
+		return nil, fmt.Errorf("URL rejected by egress policy: %w", err)
+	}
+
+	dlCtx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+
+	req, err := http.NewRequestWithContext(dlCtx, http.MethodGet, rawURL, nil)
+	if err != nil {
+		return nil, fmt.Errorf("invalid URL: %w", err)
+	}
+	// Identify ourselves; some hosts 403 default Go user agents.
+	req.Header.Set("User-Agent", "KrakenHashes-Importer/1.0")
+
+	resp, err := httpClient(timeout).Do(req)
+	if err != nil {
+		// Redirect-policy rejections bubble up wrapped inside *url.Error with
+		// the SecureClient message ("... rejected by egress policy") intact.
+		return nil, fmt.Errorf("download failed: %w", err)
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode < 200 || resp.StatusCode > 299 {
+		body, _ := io.ReadAll(io.LimitReader(resp.Body, 2048))
+		return nil, &statusError{Code: resp.StatusCode, Body: string(body)}
+	}
+
+	// Early-out when the server declares an oversized transfer up front.
+	// Content-Length remains untrusted for correctness: the authoritative cap
+	// is enforced per-chunk below.
+	if resp.ContentLength > maxBytes {
+		return nil, fmt.Errorf("%w (Content-Length %d > limit %d)", ErrTooLarge, resp.ContentLength, maxBytes)
+	}
+
+	tmp, err := os.CreateTemp("", "kh_import_*.part")
+	if err != nil {
+		return nil, fmt.Errorf("failed to create temp file: %w", err)
+	}
+	tmpPath := tmp.Name()
+	cleanup := func() {
+		tmp.Close()
+		os.Remove(tmpPath)
+	}
+
+	md5Hasher := md5.New()
+	shaHasher := sha256.New()
+	counting := &progressWriter{
+		total:      resp.ContentLength,
+		onProgress: opts.OnProgress,
+	}
+
+	// Single pass: temp file + digests + byte accounting. Abort as soon as
+	// the running size passes the cap so a lying/absent Content-Length cannot
+	// exhaust disk.
+	var copied int64
+	if copied, err = copyWithLimit(io.MultiWriter(tmp, md5Hasher, shaHasher, counting), resp.Body, maxBytes); err != nil {
+		cleanup()
+		return nil, err
+	}
+	if copied == 0 {
+		cleanup()
+		return nil, ErrEmptyBody
+	}
+
+	result := &FetchResult{
+		TempPath:    tmpPath,
+		Size:        copied,
+		MD5:         hex.EncodeToString(md5Hasher.Sum(nil)),
+		SHA256:      hex.EncodeToString(shaHasher.Sum(nil)),
+		FinalURL:    resp.Request.URL.String(),
+		ContentType: resp.Header.Get("Content-Type"),
+	}
+
+	// Fail closed on checksum mismatch: remove the download before returning.
+	if err := verifyChecksum(result, opts); err != nil {
+		cleanup()
+		return nil, err
+	}
+
+	if err := tmp.Close(); err != nil {
+		os.Remove(tmpPath)
+		return nil, fmt.Errorf("failed to finalize temp file: %w", err)
+	}
+
+	return result, nil
+}
+
+// copyWithLimit copies r into w, aborting with ErrTooLarge once more than
+// maxBytes bytes have flowed.
+func copyWithLimit(w io.Writer, r io.Reader, maxBytes int64) (int64, error) {
+	var copied int64
+	buf := make([]byte, 32*1024)
+	for {
+		n, rerr := r.Read(buf)
+		if n > 0 {
+			if copied+int64(n) > maxBytes {
+				return copied, fmt.Errorf("%w (limit %d)", ErrTooLarge, maxBytes)
+			}
+			if _, werr := w.Write(buf[:n]); werr != nil {
+				return copied, werr
+			}
+			copied += int64(n)
+		}
+		if rerr == io.EOF {
+			return copied, nil
+		}
+		if rerr != nil {
+			return copied, rerr
+		}
+	}
+}
+
+// progressWriter forwards running byte totals to the optional callback.
+type progressWriter struct {
+	written    int64
+	total      int64 // Content-Length, 0 = unknown
+	onProgress func(downloaded, total int64)
+}
+
+func (p *progressWriter) Write(b []byte) (int, error) {
+	n := len(b)
+	p.written += int64(n)
+	if p.onProgress != nil {
+		p.onProgress(p.written, p.total)
+	}
+	return n, nil
+}
+
+// verifyChecksum validates user-supplied expectations against the finished
+// download. Expectations are normalized to lowercase hex before comparison;
+// malformed values are rejected rather than silently passing.
+func verifyChecksum(res *FetchResult, opts FetchOptions) error {
+	wantMD5 := strings.ToLower(strings.TrimSpace(opts.ExpectedMD5))
+	if wantMD5 != "" {
+		if !isHexHash(wantMD5, md5.Size) {
+			return fmt.Errorf("expected_md5 is not a valid MD5 hash")
+		}
+		if wantMD5 != res.MD5 {
+			return fmt.Errorf("%w: expected md5 %s, got %s", ErrChecksumMismatch, wantMD5, res.MD5)
+		}
+	}
+
+	wantSHA := strings.ToLower(strings.TrimSpace(opts.ExpectedSHA256))
+	if wantSHA != "" {
+		if !isHexHash(wantSHA, sha256.Size) {
+			return fmt.Errorf("expected_sha256 is not a valid SHA-256 hash")
+		}
+		if wantSHA != res.SHA256 {
+			return fmt.Errorf("%w: expected sha256 %s, got %s", ErrChecksumMismatch, wantSHA, res.SHA256)
+		}
+	}
+	return nil
+}
+
+// isHexHash reports whether s is exactly hexLen lowercase hex characters.
+func isHexHash(s string, byteLen int) bool {
+	if len(s) != byteLen*2 {
+		return false
+	}
+	for _, c := range s {
+		if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')) {
+			return false
+		}
+	}
+	return true
+}

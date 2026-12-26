@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/ZerkerEOD/krakenhashes/backend/internal/models"
+	"github.com/ZerkerEOD/krakenhashes/backend/internal/urlimport"
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 )
@@ -105,7 +106,7 @@ func addRuleRequest(t *testing.T, ruleType, fileName, body string) *http.Request
 // [section] header is rejected with 400 and never reaches the database.
 func TestHandleAddRule_JohnRejectsSectionHeader(t *testing.T) {
 	m := &fakeRuleManager{baseDir: t.TempDir()}
-	h := NewHandler(m, nil)
+	h := NewHandler(m, nil, urlimport.NewRegistry())
 
 	req := addRuleRequest(t, "john", "bad.rule", "[List.Rules:Wordlist]\nc\nu\n")
 	rr := httptest.NewRecorder()
@@ -121,7 +122,7 @@ func TestHandleAddRule_JohnRejectsSectionHeader(t *testing.T) {
 // counter — blank lines and # comments are NOT counted.
 func TestHandleAddRule_JohnAcceptedAndCounted(t *testing.T) {
 	m := &fakeRuleManager{baseDir: t.TempDir()}
-	h := NewHandler(m, nil)
+	h := NewHandler(m, nil, urlimport.NewRegistry())
 
 	// 5 lines: "c", blank, "# comment", "u", "l" -> John counts c,u,l = 3
 	req := addRuleRequest(t, "john", "good.rule", "c\n\n# comment\nu\nl\n")
@@ -139,7 +140,7 @@ func TestHandleAddRule_JohnAcceptedAndCounted(t *testing.T) {
 // any other rule (the [section] check never runs for hashcat).
 func TestHandleAddRule_HashcatUnchanged(t *testing.T) {
 	m := &fakeRuleManager{baseDir: t.TempDir()}
-	h := NewHandler(m, nil)
+	h := NewHandler(m, nil, urlimport.NewRegistry())
 
 	// Non-# lines (hashcat counts blank lines too): "c", blank, "[List.Rules:Wordlist]", "u" = 4
 	req := addRuleRequest(t, "hashcat", "hc.rule", "c\n\n# comment\n[List.Rules:Wordlist]\nu\n")
@@ -158,7 +159,7 @@ func TestHandleAddRule_HashcatUnchanged(t *testing.T) {
 // "Rule type is required" check, so it is not exercised here).
 func TestHandleAddRule_HashcatBracketAllowed(t *testing.T) {
 	m := &fakeRuleManager{baseDir: t.TempDir()}
-	h := NewHandler(m, nil)
+	h := NewHandler(m, nil, urlimport.NewRegistry())
 
 	req := addRuleRequest(t, "hashcat", "hc2.rule", "[anything]\n")
 	rr := httptest.NewRecorder()

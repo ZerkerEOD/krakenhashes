@@ -9,7 +9,6 @@ import (
 	"mime"
 	"net/http"
 	"os"
-	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -17,8 +16,8 @@ import (
 	"github.com/ZerkerEOD/krakenhashes/backend/internal/config"
 	"github.com/ZerkerEOD/krakenhashes/backend/internal/models"
 	"github.com/ZerkerEOD/krakenhashes/backend/internal/rule"
+	"github.com/ZerkerEOD/krakenhashes/backend/internal/urlimport"
 	"github.com/ZerkerEOD/krakenhashes/backend/pkg/debug"
-	"github.com/ZerkerEOD/krakenhashes/backend/pkg/fsutil"
 	"github.com/ZerkerEOD/krakenhashes/backend/pkg/httputil"
 	"github.com/google/uuid"
 	"github.com/gorilla/mux"
@@ -29,13 +28,17 @@ import (
 type Handler struct {
 	manager rule.Manager
 	config  *config.Config
+	imports *urlimport.Registry
 }
 
-// NewHandler creates a new rule management handler
-func NewHandler(manager rule.Manager, cfg *config.Config) *Handler {
+// NewHandler creates a new rule management handler. imports tracks background
+// URL-import lifecycles (GH #157); pass a shared registry to scope imports
+// across resource types.
+func NewHandler(manager rule.Manager, cfg *config.Config, imports *urlimport.Registry) *Handler {
 	return &Handler{
 		manager: manager,
 		config:  cfg,
+		imports: imports,
 	}
 }
 
@@ -239,8 +242,7 @@ func (h *Handler) HandleAddRule(w http.ResponseWriter, r *http.Request) {
 		md5Hash                                  string
 		fileSize                                 int64
 		ruleCount                                int64
-		destPath                                 string
-		fileNamePath                             string
+		tempPath                                 string
 	)
 
 	// Register handlers for form fields
@@ -289,15 +291,15 @@ func (h *Handler) HandleAddRule(w http.ResponseWriter, r *http.Request) {
 		fileName = header.FileName()
 		debug.Info("HandleAddRule: Processing file: %s", fileName)
 
-		// Create a temporary file to store the content
-		// We'll move it to the correct location after we have the rule_type
+		// Stream to a temp file; finalizeRule moves it into the rule tree
+		// after normalization/validation/dedupe (pipeline shared with URL
+		// import).
 		tempFile, err := os.CreateTemp("", "rule_upload_*.tmp")
 		if err != nil {
 			debug.Error("HandleAddRule: Failed to create temp file: %v", err)
 			return fmt.Errorf("failed to create temp file: %w", err)
 		}
-		tempPath := tempFile.Name()
-		defer tempFile.Close()
+		tempPath = tempFile.Name()
 
 		// Create a tee reader to count rules while streaming
 		hasher := md5.New()
@@ -307,6 +309,7 @@ func (h *Handler) HandleAddRule(w http.ResponseWriter, r *http.Request) {
 		// Stream file to temp location and calculate MD5 simultaneously
 		bytesWritten, err := io.CopyBuffer(writer, r, make([]byte, 32*1024))
 		if err != nil {
+			tempFile.Close()
 			os.Remove(tempPath)
 			debug.Error("HandleAddRule: Failed to stream file: %v", err)
 			return fmt.Errorf("failed to save file: %w", err)
@@ -316,8 +319,13 @@ func (h *Handler) HandleAddRule(w http.ResponseWriter, r *http.Request) {
 		md5Hash = fmt.Sprintf("%x", hasher.Sum(nil))
 		fileSize = bytesWritten
 		ruleCount = lineCounter.count
-		destPath = tempPath // Store temp path for now
 		debug.Info("HandleAddRule: File streamed to temp location: %d bytes, MD5: %s, Rules: %d", bytesWritten, md5Hash, ruleCount)
+
+		if err := tempFile.Close(); err != nil {
+			os.Remove(tempPath)
+			debug.Error("HandleAddRule: Failed to close temp file: %v", err)
+			return fmt.Errorf("failed to close temp file: %w", err)
+		}
 
 		return nil
 	})
@@ -326,8 +334,8 @@ func (h *Handler) HandleAddRule(w http.ResponseWriter, r *http.Request) {
 	if err := parser.Parse(r.Body); err != nil {
 		debug.Error("HandleAddRule: Failed to parse multipart form: %v", err)
 		// Clean up partial file if it was created
-		if destPath != "" {
-			os.Remove(destPath)
+		if tempPath != "" {
+			os.Remove(tempPath)
 		}
 		httputil.RespondWithError(w, http.StatusBadRequest, fmt.Sprintf("Failed to process upload: %v", err))
 		return
@@ -335,146 +343,13 @@ func (h *Handler) HandleAddRule(w http.ResponseWriter, r *http.Request) {
 
 	// Check if file was actually uploaded
 	if fileName == "" {
+		if tempPath != "" {
+			os.Remove(tempPath)
+		}
 		debug.Error("HandleAddRule: No file provided in multipart form")
 		httputil.RespondWithError(w, http.StatusBadRequest, "No file provided")
 		return
 	}
-
-	// Normalize rule file — strip duplicate empty lines.
-	// hashcat treats empty lines as passthrough rules (:); multiples are redundant.
-	if destPath != "" {
-		normalized, normErr := fsutil.NormalizeRuleFile(destPath)
-		if normErr != nil {
-			debug.Warning("HandleAddRule: Failed to normalize rule file: %v", normErr)
-		} else if normalized {
-			debug.Info("HandleAddRule: Normalized rule file, recalculating metadata")
-			// Recalculate MD5 hash from normalized file
-			f, openErr := os.Open(destPath)
-			if openErr == nil {
-				hasher := md5.New()
-				bytesWritten, copyErr := io.Copy(hasher, f)
-				f.Close()
-				if copyErr == nil {
-					md5Hash = fmt.Sprintf("%x", hasher.Sum(nil))
-					fileSize = bytesWritten
-				}
-			}
-			// Recount rules from normalized file
-			newCount, countErr := fsutil.CountHashcatRules(destPath)
-			if countErr == nil {
-				ruleCount = newCount
-			}
-			debug.Info("HandleAddRule: Post-normalization: %d bytes, MD5: %s, Rules: %d", fileSize, md5Hash, ruleCount)
-		}
-	}
-
-	// Check if rule_type was provided
-	if ruleType == "" {
-		// Clean up temp file
-		if destPath != "" {
-			os.Remove(destPath)
-		}
-		debug.Error("HandleAddRule: Rule type is required")
-		httputil.RespondWithError(w, http.StatusBadRequest, "Rule type is required")
-		return
-	}
-
-	// Engine-aware rule handling.
-	// A John rule file is the BODY of a SINGLE john.conf rule section: it must NOT
-	// contain [section] headers (the agent wraps the body in a section header at
-	// run time), and John counts rules differently from hashcat. These checks run
-	// ONLY for rule_type=john; hashcat uploads (and counting) are byte-identical to
-	// before — they still use the inline counter / fsutil.CountHashcatRules above
-	// and never see the [section] check.
-	if ruleType == string(models.RuleTypeJohn) {
-		hasSection, secErr := fsutil.RuleFileHasSectionHeader(destPath)
-		if secErr != nil {
-			os.Remove(destPath)
-			debug.Error("HandleAddRule: Failed to scan John rule file for section headers: %v", secErr)
-			httputil.RespondWithError(w, http.StatusInternalServerError, "Failed to validate rule file")
-			return
-		}
-		if hasSection {
-			os.Remove(destPath)
-			debug.Warning("HandleAddRule: Rejected John rule upload containing a [section] header")
-			httputil.RespondWithError(w, http.StatusBadRequest, "John rule files must not contain a [section] header. Upload only the rule body (the lines that go inside a single john.conf rule section); the agent adds the section header at run time.")
-			return
-		}
-
-		// John-aware (estimate) rule count. Only override on success; on error keep
-		// whatever count the streaming/normalization pass produced.
-		johnCount, countErr := fsutil.CountJohnRules(destPath)
-		if countErr != nil {
-			debug.Warning("HandleAddRule: Failed to count John rules: %v", countErr)
-		} else {
-			ruleCount = johnCount
-			debug.Info("HandleAddRule: John rule count (estimate): %d", ruleCount)
-		}
-	}
-
-	// Now that we have the rule_type, determine the final path
-	// If name is not provided, use the base filename without extension
-	if ruleName == "" {
-		// Convert to lowercase to match what the monitor does
-		ruleName = strings.ToLower(fsutil.ExtractBaseNameWithoutExt(fileName))
-	}
-
-	// Use the original filename but sanitize it
-	baseFileName := fsutil.SanitizeFilename(fileName)
-
-	// Create the relative path with subdirectory (matching what the monitor would create)
-	fileNamePath = filepath.Join(ruleType, baseFileName)
-	debug.Info("HandleAddRule: Using sanitized filename with subdirectory: %s", fileNamePath)
-
-	// Get the final destination path for the rule file
-	finalPath := h.manager.GetRulePath(fileNamePath, ruleType)
-
-	// Create the destination directory if it doesn't exist
-	destDir := filepath.Dir(finalPath)
-	if err := os.MkdirAll(destDir, 0755); err != nil {
-		// Clean up temp file
-		os.Remove(destPath)
-		debug.Error("HandleAddRule: Failed to create destination directory: %v", err)
-		httputil.RespondWithError(w, http.StatusInternalServerError, "Failed to create directory")
-		return
-	}
-
-	// Move temp file to final destination
-	if err := os.Rename(destPath, finalPath); err != nil {
-		// If rename fails (e.g., across filesystems), copy and delete
-		srcFile, err := os.Open(destPath)
-		if err != nil {
-			os.Remove(destPath)
-			debug.Error("HandleAddRule: Failed to open temp file: %v", err)
-			httputil.RespondWithError(w, http.StatusInternalServerError, "Failed to move file")
-			return
-		}
-		defer srcFile.Close()
-
-		dstFile, err := os.Create(finalPath)
-		if err != nil {
-			os.Remove(destPath)
-			debug.Error("HandleAddRule: Failed to create destination file: %v", err)
-			httputil.RespondWithError(w, http.StatusInternalServerError, "Failed to create file")
-			return
-		}
-		defer dstFile.Close()
-
-		if _, err := io.Copy(dstFile, srcFile); err != nil {
-			os.Remove(destPath)
-			os.Remove(finalPath)
-			debug.Error("HandleAddRule: Failed to copy file: %v", err)
-			httputil.RespondWithError(w, http.StatusInternalServerError, "Failed to save file")
-			return
-		}
-
-		// Remove temp file after successful copy
-		os.Remove(destPath)
-	}
-
-	// Update destPath to the final location
-	destPath = finalPath
-	debug.Info("HandleAddRule: File moved to final location: %s", destPath)
 
 	// Parse tags
 	var tags []string
@@ -485,105 +360,45 @@ func (h *Handler) HandleAddRule(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	debug.Info("HandleAddRule: Checking for duplicate rule with MD5 hash: %s", md5Hash)
+	debug.Info("HandleAddRule: Received form values - name: %s, rule_type: %s", ruleName, ruleType)
 
-	// Check if a rule with the same MD5 hash already exists
-	existingRule, err := h.manager.GetRuleByMD5Hash(ctx, md5Hash)
-	if err != nil {
-		debug.Error("Failed to check for duplicate rule: %v", err)
-		httputil.RespondWithError(w, http.StatusInternalServerError, "Failed to check for duplicate rule")
+	// Shared store pipeline: normalize -> engine-aware validation -> dedupe
+	// by MD5 -> filename reconciliation -> move -> database row (shared with
+	// URL import).
+	res, herr := h.finalizeRule(ctx, userID, ruleStoreParams{
+		TempPath:    tempPath,
+		SourceName:  fileName,
+		Name:        ruleName,
+		Description: description,
+		RuleType:    ruleType,
+		Tags:        tags,
+		MD5Hash:     md5Hash,
+		FileSize:    fileSize,
+		RuleCount:   ruleCount,
+	})
+	if herr != nil {
+		httputil.RespondWithError(w, herr.Code, herr.Message)
 		return
 	}
 
-	if existingRule != nil {
-		debug.Info("HandleAddRule: Duplicate rule detected with MD5 hash: %s", md5Hash)
-		// Remove the uploaded file since it's a duplicate
-		os.Remove(destPath)
+	if res.Duplicate {
+		debug.Info("HandleAddRule: Duplicate rule detected: %s", res.DupMsg)
 		httputil.RespondWithJSON(w, http.StatusOK, map[string]interface{}{
-			"id":        existingRule.ID,
-			"name":      existingRule.Name,
-			"message":   "Rule already exists",
+			"id":        res.Existing.ID,
+			"name":      res.Existing.Name,
+			"message":   res.DupMsg,
 			"duplicate": true,
 			"success":   true,
 		})
 		return
 	}
 
-	debug.Info("HandleAddRule: No duplicate rule found, proceeding with database entry")
-
-	// Check if a file with the same name already exists
-	existingRuleByName, err := h.manager.GetRuleByFilename(ctx, fileNamePath)
-	if err != nil {
-		debug.Error("Failed to check for rule with same filename: %v", err)
-		httputil.RespondWithError(w, http.StatusInternalServerError, "Failed to check for existing rule")
-		return
-	}
-
-	var ruleObj *models.Rule
-
-	// If a rule with the same name exists
-	if existingRuleByName != nil {
-		debug.Info("HandleAddRule: Found existing rule with same filename: %s", fileNamePath)
-
-		// If the MD5 hash is the same, just return the existing rule
-		if existingRuleByName.MD5Hash == md5Hash {
-			debug.Info("HandleAddRule: Existing rule has same MD5 hash, returning existing rule")
-			httputil.RespondWithJSON(w, http.StatusOK, map[string]interface{}{
-				"id":        existingRuleByName.ID,
-				"name":      existingRuleByName.Name,
-				"message":   "Rule already exists with same content",
-				"duplicate": true,
-				"success":   true,
-			})
-			return
-		}
-
-		// If the MD5 hash is different, update the existing rule
-		debug.Info("HandleAddRule: Existing rule has different MD5 hash, updating")
-
-		// Update the existing rule with new file info
-		updateReq := &models.RuleUpdateRequest{
-			Name:        ruleName,
-			Description: description,
-			RuleType:    ruleType,
-			Tags:        append(tags, "updated"),
-		}
-
-		if _, err := h.manager.UpdateRule(ctx, existingRuleByName.ID, updateReq, userID); err != nil {
-			debug.Error("HandleAddRule: Failed to update existing rule: %v", err)
-			httputil.RespondWithError(w, http.StatusInternalServerError, "Failed to update existing rule")
-			return
-		}
-
-		// We'll continue with the upload process but use the existing rule ID
-		ruleObj = existingRuleByName
-	} else {
-		// Create rule in database
-		req := &models.RuleAddRequest{
-			Name:        ruleName,
-			Description: description,
-			RuleType:    ruleType,
-			FileName:    fileNamePath,
-			MD5Hash:     md5Hash,
-			FileSize:    fileSize,
-			RuleCount:   ruleCount,
-			Tags:        tags,
-		}
-
-		// Add rule to database
-		var err error
-		ruleObj, err = h.manager.AddRule(ctx, req, userID)
-		if err != nil {
-			debug.Error("Failed to add rule to database: %v", err)
-			httputil.RespondWithError(w, http.StatusInternalServerError, "Failed to add rule")
-			return
-		}
-	}
+	ruleObj := res.Rule
 
 	// Perform verification (if needed)
 	verifyReq := &models.RuleVerifyRequest{
 		Status:    "verified",
-		RuleCount: &ruleCount,
+		RuleCount: &res.RuleCount,
 	}
 
 	if err := h.manager.VerifyRule(ctx, ruleObj.ID, verifyReq); err != nil {

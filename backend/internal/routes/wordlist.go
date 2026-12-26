@@ -13,6 +13,7 @@ import (
 	"github.com/ZerkerEOD/krakenhashes/backend/internal/middleware"
 	"github.com/ZerkerEOD/krakenhashes/backend/internal/repository"
 	"github.com/ZerkerEOD/krakenhashes/backend/internal/services"
+	"github.com/ZerkerEOD/krakenhashes/backend/internal/urlimport"
 	"github.com/ZerkerEOD/krakenhashes/backend/internal/wordlist"
 	"github.com/ZerkerEOD/krakenhashes/backend/pkg/debug"
 	"github.com/ZerkerEOD/krakenhashes/backend/pkg/jwt"
@@ -46,7 +47,7 @@ func SetupWordlistRoutes(r *mux.Router, sqlDB *sql.DB, cfg *config.Config, agent
 	)
 
 	// Create handler
-	handler := wordlisthandler.NewHandler(manager, potfileService)
+	handler := wordlisthandler.NewHandler(manager, potfileService, urlimport.DefaultRegistry)
 
 	// User routes (accessible to all authenticated users)
 	userRouter := r.PathPrefix("/wordlists").Subrouter()
@@ -133,6 +134,11 @@ func SetupWordlistRoutes(r *mux.Router, sqlDB *sql.DB, cfg *config.Config, agent
 
 	// Register upload endpoint with the custom handler - use Handle instead of HandleFunc
 	userRouter.Handle("/upload", uploadHandler).Methods(http.MethodPost, http.MethodOptions)
+
+	// Import from URL (GH #157): background download + same store pipeline
+	// as multipart upload. All authenticated users, like /upload.
+	userRouter.HandleFunc("/import-url", handler.HandleImportWordlistFromURL).Methods(http.MethodPost)
+	userRouter.HandleFunc("/import-url/{import_id}/status", handler.HandleWordlistImportStatus).Methods(http.MethodGet)
 
 	// Add simplified handler for DELETE operations
 	deleteHandler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

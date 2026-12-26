@@ -14,6 +14,7 @@ import (
 	"github.com/ZerkerEOD/krakenhashes/backend/internal/repository"
 	"github.com/ZerkerEOD/krakenhashes/backend/internal/rule"
 	"github.com/ZerkerEOD/krakenhashes/backend/internal/services"
+	"github.com/ZerkerEOD/krakenhashes/backend/internal/urlimport"
 	"github.com/ZerkerEOD/krakenhashes/backend/pkg/debug"
 	"github.com/ZerkerEOD/krakenhashes/backend/pkg/jwt"
 	"github.com/google/uuid"
@@ -46,7 +47,7 @@ func SetupRuleRoutes(r *mux.Router, sqlDB *sql.DB, cfg *config.Config, agentServ
 	)
 
 	// Create handler
-	handler := rulehandler.NewHandler(manager, cfg)
+	handler := rulehandler.NewHandler(manager, cfg, urlimport.DefaultRegistry)
 
 	// User routes (accessible to all authenticated users)
 	userRouter := r.PathPrefix("/rules").Subrouter()
@@ -124,6 +125,11 @@ func SetupRuleRoutes(r *mux.Router, sqlDB *sql.DB, cfg *config.Config, agentServ
 
 	// Register upload endpoint with the custom handler - use Handle instead of HandleFunc
 	userRouter.Handle("/upload", uploadHandler).Methods(http.MethodPost, http.MethodOptions)
+
+	// Import from URL (GH #157): background download + same store pipeline
+	// as multipart upload. All authenticated users, like /upload.
+	userRouter.HandleFunc("/import-url", handler.HandleImportRuleFromURL).Methods(http.MethodPost)
+	userRouter.HandleFunc("/import-url/{import_id}/status", handler.HandleRuleImportStatus).Methods(http.MethodGet)
 
 	// Rest of the write operations
 	userRouter.HandleFunc("/{id:[0-9]+}", handler.HandleUpdateRule).Methods(http.MethodPut)
