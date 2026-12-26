@@ -26,7 +26,9 @@ import {
   Alert,
   FormControl,
   InputLabel,
-  Select
+  Select,
+  Tab,
+  Tabs
 } from '@mui/material';
 import {
   Delete as DeleteIcon,
@@ -37,7 +39,8 @@ import {
 } from '@mui/icons-material';
 import type { GridColDef } from '@mui/x-data-grid';
 import FileUpload from '../components/common/FileUpload';
-import { Rule, RuleStatus, RuleType } from '../types/rules';
+import ImportUrlPanel from '../components/common/ImportUrlPanel';
+import { Rule, RuleStatus, RuleType, ImportRuleFromUrlRequest, ImportStatus } from '../types/rules';
 import { DeletionImpact } from '../types/wordlists';
 import * as ruleService from '../services/rules';
 import { DataTable, EntityLink, PageHeader, StatusChip, useToast } from '../components/ui';
@@ -59,6 +62,7 @@ export default function RulesManagement() {
   const toast = useToast();
   const [uploadDialogOpen, setUploadDialogOpen] = useState(false);
   const [selectedRuleType, setSelectedRuleType] = useState<RuleType>(RuleType.HASHCAT);
+  const [uploadTab, setUploadTab] = useState(0); // 0 = file upload, 1 = import from URL (GH #157)
   const [isLoading, setIsLoading] = useState(false);
   const [deleteDialogOpen, setDeleteDialogOpen] = useState(false);
   const [ruleToDelete, setRuleToDelete] = useState<{id: string, name: string} | null>(null);
@@ -145,6 +149,39 @@ export default function RulesManagement() {
     } finally {
       setIsLoading(false);
     }
+  };
+
+  // --- Import from URL (GH #157) ---
+
+  const handleImportKickoff = async (
+    req: Omit<ImportRuleFromUrlRequest, 'rule_type'>
+  ): Promise<string> => {
+    const response = await ruleService.importRuleFromUrl({
+      ...req,
+      rule_type: selectedRuleType,
+    });
+    return response.data.import_id;
+  };
+
+  const handleImportStatus = useCallback(
+    async (importId: string) => {
+      const response = await ruleService.getRuleImportStatus(importId);
+      return response.data;
+    },
+    []
+  );
+
+  const handleImportComplete = (status: ImportStatus) => {
+    if (status.state === 'completed') {
+      toast.success(
+        status.duplicate
+          ? (t('rules.dialogs.importUrl.duplicate') as string)
+          : (t('rules.dialogs.importUrl.success') as string)
+      );
+      fetchRules();
+      setUploadDialogOpen(false);
+    }
+    // Failures are presented inline by the import panel.
   };
 
   // Handle rule deletion
@@ -454,19 +491,49 @@ export default function RulesManagement() {
       >
         <DialogTitle>{t('rules.dialogs.upload.title') as string}</DialogTitle>
         <DialogContent>
-          <FileUpload
-            title={t('rules.dialogs.upload.fileUploadTitle') as string}
-            description={t('rules.dialogs.upload.fileUploadDescription') as string}
-            acceptedFileTypes=".rule,.rules,.txt,text/plain"
-            onUpload={handleUploadRule}
-            uploadButtonText={t('rules.uploadRule') as string}
-            additionalFields={
-              <FormControl fullWidth margin="normal">
-                <InputLabel id="rule-type-label">{t('rules.fields.ruleType') as string}</InputLabel>
+          <Tabs
+            value={uploadTab}
+            onChange={(_e, v: number) => setUploadTab(v)}
+            sx={{ mb: 2 }}
+          >
+            <Tab label={t('rules.dialogs.upload.tab') as string} />
+            <Tab label={t('rules.dialogs.importUrl.tab') as string} />
+          </Tabs>
+          {uploadTab === 0 ? (
+            <FileUpload
+              title={t('rules.dialogs.upload.fileUploadTitle') as string}
+              description={t('rules.dialogs.upload.fileUploadDescription') as string}
+              acceptedFileTypes=".rule,.rules,.txt,text/plain"
+              onUpload={handleUploadRule}
+              uploadButtonText={t('rules.uploadRule') as string}
+              additionalFields={
+                <FormControl fullWidth margin="normal">
+                  <InputLabel id="rule-type-label">{t('rules.fields.ruleType') as string}</InputLabel>
+                  <Select
+                    labelId="rule-type-label"
+                    id="rule-type"
+                    name="rule_type"
+                    value={selectedRuleType}
+                    onChange={(e) => setSelectedRuleType(e.target.value as RuleType)}
+                    label={t('rules.fields.ruleType') as string}
+                  >
+                    <MenuItem value={RuleType.HASHCAT}>{t('rules.types.hashcat') as string}</MenuItem>
+                    <MenuItem value={RuleType.JOHN}>{t('rules.types.john') as string}</MenuItem>
+                  </Select>
+                </FormControl>
+              }
+            />
+          ) : (
+            <ImportUrlPanel
+              onKickOff={handleImportKickoff}
+              fetchStatus={handleImportStatus}
+              onComplete={handleImportComplete}
+            >
+              <FormControl fullWidth>
+                <InputLabel id="import-rule-type-label">{t('rules.fields.ruleType') as string}</InputLabel>
                 <Select
-                  labelId="rule-type-label"
-                  id="rule-type"
-                  name="rule_type"
+                  labelId="import-rule-type-label"
+                  id="import-rule-type"
                   value={selectedRuleType}
                   onChange={(e) => setSelectedRuleType(e.target.value as RuleType)}
                   label={t('rules.fields.ruleType') as string}
@@ -475,8 +542,8 @@ export default function RulesManagement() {
                   <MenuItem value={RuleType.JOHN}>{t('rules.types.john') as string}</MenuItem>
                 </Select>
               </FormControl>
-            }
-          />
+            </ImportUrlPanel>
+          )}
         </DialogContent>
         <DialogActions>
           <Button onClick={() => setUploadDialogOpen(false)} color="primary">

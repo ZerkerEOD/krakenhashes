@@ -49,4 +49,28 @@ export interface RuleFilters {
   verification_status?: RuleStatus;
   sortBy?: string;
   sortOrder?: 'asc' | 'desc';
+}
+
+// Import from URL (GH #157). url and rule_type are required, mirroring the
+// multipart upload's server-side validation.
+export interface ImportRuleFromUrlRequest {
+  url: string;
+  rule_type: RuleType;
+  name?: string;
+  description?: string;
+  tags?: string[];
+  expected_md5?: string;
+  expected_sha256?: string;
+}
+
+// Lifecycle of a background URL import, polled via the status endpoint.
+export interface ImportStatus {
+  import_id: string;
+  state: 'downloading' | 'processing' | 'completed' | 'failed';
+  downloaded_bytes: number;
+  total_bytes: number; // 0 = unknown (indeterminate progress)
+  percent: number;
+  resource_id?: number;
+  duplicate?: boolean;
+  error?: string;
 } 

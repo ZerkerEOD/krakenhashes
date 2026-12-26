@@ -92,6 +92,30 @@ export interface WordlistFilters {
   sortOrder?: 'asc' | 'desc';
 }
 
+// Import from URL (GH #157). Everything except url is optional; the backend
+// defaults name/wordlist_type exactly like multipart upload.
+export interface ImportWordlistFromUrlRequest {
+  url: string;
+  name?: string;
+  description?: string;
+  wordlist_type?: WordlistType;
+  tags?: string[];
+  expected_md5?: string;
+  expected_sha256?: string;
+}
+
+// Lifecycle of a background URL import, polled via the status endpoint.
+export interface ImportStatus {
+  import_id: string;
+  state: 'downloading' | 'processing' | 'completed' | 'failed';
+  downloaded_bytes: number;
+  total_bytes: number; // 0 = unknown (indeterminate progress)
+  percent: number;
+  resource_id?: number;
+  duplicate?: boolean;
+  error?: string;
+}
+
 // Deletion impact types (shared with rules)
 export interface DeletionImpactJob {
   id: string;

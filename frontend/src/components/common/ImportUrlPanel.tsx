@@ -1,0 +1,287 @@
+/**
+ * ImportUrlPanel — the "Import from URL" tab shared by the wordlist and rule
+ * upload dialogs (GH #157).
+ *
+ * Sends a kick-off request, then polls the status endpoint once per second
+ * while the backend import is downloading/processing, driving a progress
+ * bar. The caller is notified on completion (including duplicates) and can
+ * render extra fields (e.g. type selectors) via children.
+ */
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { useTranslation } from 'react-i18next';
+import {
+  Alert,
+  Box,
+  Button,
+  CircularProgress,
+  LinearProgress,
+  Stack,
+  TextField,
+  Typography,
+} from '@mui/material';
+import LinkIcon from '@mui/icons-material/Link';
+import type { ImportStatus } from '../../types/wordlists';
+
+export interface ImportUrlPanelProps {
+  /** Kick off the import; resolves with the import id to poll. */
+  onKickOff: (req: {
+    url: string;
+    name?: string;
+    description?: string;
+    tags?: string[];
+    expected_md5?: string;
+    expected_sha256?: string;
+  }) => Promise<string>;
+  /** Poll the status of a running import. */
+  fetchStatus: (importId: string) => Promise<ImportStatus>;
+  /** Called once the import reaches a terminal state. */
+  onComplete: (status: ImportStatus) => void;
+  /** Optional extra form fields (type selectors etc.), rendered above Name. */
+  children?: React.ReactNode;
+}
+
+const POLL_INTERVAL_MS = 1000;
+
+export default function ImportUrlPanel({ onKickOff, fetchStatus, onComplete, children }: ImportUrlPanelProps) {
+  const { t } = useTranslation('admin');
+
+  const [url, setUrl] = useState('');
+  const [name, setName] = useState('');
+  const [description, setDescription] = useState('');
+  const [tags, setTags] = useState('');
+  const [expectedMd5, setExpectedMd5] = useState('');
+  const [expectedSha256, setExpectedSha256] = useState('');
+  const [submitting, setSubmitting] = useState(false);
+  const [status, setStatus] = useState<ImportStatus | null>(null);
+  const [kickoffError, setKickoffError] = useState<string | null>(null);
+
+  const activeRef = useRef(false);
+  const failuresRef = useRef(0);
+  const completedRef = useRef(onComplete);
+
+  // Keep the completion callback fresh without re-triggering effects.
+  useEffect(() => {
+    completedRef.current = onComplete;
+  }, [onComplete]);
+
+  const isActive = status?.state === 'downloading' || status?.state === 'processing';
+
+  const tick = useCallback(async (importId: string) => {
+    try {
+      const s = await fetchStatus(importId);
+      failuresRef.current = 0;
+      setStatus(s);
+      if ((s.state === 'completed' || s.state === 'failed') && activeRef.current) {
+        activeRef.current = false;
+        completedRef.current(s);
+      }
+    } catch {
+      // Transient polling errors (network blips) are tolerated. A persistent
+      // miss (e.g. the backend restarted and dropped the in-memory record) is
+      // converted into a failure so the UI cannot poll forever.
+      failuresRef.current += 1;
+      if (failuresRef.current >= 10 && activeRef.current) {
+        activeRef.current = false;
+        const s: ImportStatus = {
+          import_id: importId,
+          state: 'failed',
+          downloaded_bytes: 0,
+          total_bytes: 0,
+          percent: 0,
+          error: t('wordlists.dialogs.importUrl.lost') as string,
+        };
+        setStatus(s);
+        completedRef.current(s);
+      }
+    }
+  }, [fetchStatus, t]);
+
+  // Poll while an import is in flight.
+  useEffect(() => {
+    if (!status || !activeRef.current) {
+      return;
+    }
+    const importId = status.import_id;
+    const timer = setInterval(() => {
+      if (!activeRef.current) {
+        return;
+      }
+      tick(importId);
+    }, POLL_INTERVAL_MS);
+    return () => clearInterval(timer);
+  }, [status, tick]);
+
+  const handleSubmit = async () => {
+    if (!url.trim() || submitting) {
+      return;
+    }
+    setSubmitting(true);
+    setKickoffError(null);
+    setStatus(null);
+    try {
+      const req: Parameters<typeof onKickOff>[0] = { url: url.trim() };
+      if (name.trim()) {
+        req.name = name.trim();
+      }
+      if (description.trim()) {
+        req.description = description.trim();
+      }
+      const tagList = tags.split(',').map((tg) => tg.trim()).filter(Boolean);
+      if (tagList.length > 0) {
+        req.tags = tagList;
+      }
+      if (expectedMd5.trim()) {
+        req.expected_md5 = expectedMd5.trim();
+      }
+      if (expectedSha256.trim()) {
+        req.expected_sha256 = expectedSha256.trim();
+      }
+      const importId = await onKickOff(req);
+      activeRef.current = true;
+      await tick(importId);
+    } catch (err: unknown) {
+      const message =
+        (err as { response?: { data?: { error?: string } } })?.response?.data?.error ??
+        (err instanceof Error ? err.message : '');
+      setKickoffError(message || (t('common.errors.unknownError') as string));
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleReset = () => {
+    activeRef.current = false;
+    setStatus(null);
+    setKickoffError(null);
+    setUrl('');
+    setName('');
+    setDescription('');
+    setTags('');
+    setExpectedMd5('');
+    setExpectedSha256('');
+  };
+
+  return (
+    <Stack spacing={2} sx={{ mt: 1 }}>
+      <TextField
+        label={t('wordlists.dialogs.importUrl.url') as string}
+        value={url}
+        onChange={(e) => setUrl(e.target.value)}
+        fullWidth
+        required
+        disabled={submitting || isActive}
+        placeholder="https://example.com/wordlist.txt"
+        onBlur={() => {
+          // Convenience: default the display name from the URL basename.
+          if (!name.trim() && url.includes('/')) {
+            try {
+              const base = decodeURIComponent(new URL(url.trim()).pathname.split('/').pop() || '');
+              if (base) {
+                setName(base.replace(/\.[^.]+$/, '').toLowerCase());
+              }
+            } catch {
+              // not a parseable URL yet; leave name alone
+            }
+          }
+        }}
+      />
+      {children}
+      <TextField
+        label={t('wordlists.dialogs.importUrl.name') as string}
+        value={name}
+        onChange={(e) => setName(e.target.value)}
+        fullWidth
+        disabled={submitting || isActive}
+      />
+      <TextField
+        label={t('wordlists.dialogs.importUrl.description') as string}
+        value={description}
+        onChange={(e) => setDescription(e.target.value)}
+        fullWidth
+        multiline
+        rows={2}
+        disabled={submitting || isActive}
+      />
+      <TextField
+        label={t('wordlists.dialogs.importUrl.tags') as string}
+        value={tags}
+        onChange={(e) => setTags(e.target.value)}
+        fullWidth
+        disabled={submitting || isActive}
+        helperText={t('wordlists.dialogs.importUrl.tagsHint') as string}
+      />
+      <Box sx={{ display: 'flex', gap: 2, flexWrap: 'wrap' }}>
+        <TextField
+          label={t('wordlists.dialogs.importUrl.expectedMd5') as string}
+          value={expectedMd5}
+          onChange={(e) => setExpectedMd5(e.target.value)}
+          sx={{ flex: 1, minWidth: 220 }}
+          disabled={submitting || isActive}
+        />
+        <TextField
+          label={t('wordlists.dialogs.importUrl.expectedSha256') as string}
+          value={expectedSha256}
+          onChange={(e) => setExpectedSha256(e.target.value)}
+          sx={{ flex: 1, minWidth: 220 }}
+          disabled={submitting || isActive}
+        />
+      </Box>
+
+      {kickoffError && (
+        <Alert severity="error" onClose={() => setKickoffError(null)}>
+          {kickoffError}
+        </Alert>
+      )}
+
+      {isActive && (
+        <Box sx={{ px: 0.5 }}>
+          <Typography variant="body2" color="text.secondary" gutterBottom>
+            {status?.state === 'processing'
+              ? (t('wordlists.dialogs.importUrl.processing') as string)
+              : (t('wordlists.dialogs.importUrl.downloading') as string)}
+          </Typography>
+          {status && status.total_bytes > 0 ? (
+            <LinearProgress variant="determinate" value={status.percent} />
+          ) : (
+            <LinearProgress variant="indeterminate" />
+          )}
+          {status && status.total_bytes > 0 && (
+            <Typography variant="caption" color="text.secondary">
+              {`${Math.round(status.percent)}%`}
+            </Typography>
+          )}
+        </Box>
+      )}
+
+      {status?.state === 'failed' && (
+        <Alert severity="error">{status.error || (t('wordlists.dialogs.importUrl.failed') as string)}</Alert>
+      )}
+
+      <Box sx={{ display: 'flex', gap: 1, justifyContent: 'flex-end', alignItems: 'center' }}>
+        {(submitting || isActive) && <CircularProgress size={20} />}
+        {isActive && (
+          <Button onClick={handleReset} color="inherit">
+            {t('common.buttons.close') as string}
+          </Button>
+        )}
+        {!isActive && (
+          <>
+            {status?.state === 'failed' && (
+              <Button onClick={handleReset} color="inherit">
+                {t('wordlists.dialogs.importUrl.clear') as string}
+              </Button>
+            )}
+            <Button
+              variant="contained"
+              startIcon={<LinkIcon />}
+              onClick={handleSubmit}
+              disabled={!url.trim() || submitting}
+            >
+              {t('wordlists.dialogs.importUrl.submit') as string}
+            </Button>
+          </>
+        )}
+      </Box>
+    </Stack>
+  );
+}

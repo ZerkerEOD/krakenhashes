@@ -2,7 +2,13 @@
  * API services for rule management
  */
 import { api } from './api';
-import { Rule, RuleFilters, RuleUploadResponse } from '../types/rules';
+import {
+  ImportRuleFromUrlRequest,
+  ImportStatus,
+  Rule,
+  RuleFilters,
+  RuleUploadResponse,
+} from '../types/rules';
 import { DeletionImpact } from '../types/wordlists';
 
 // Get all rules with optional filtering
@@ -81,8 +87,20 @@ export const downloadRule = (id: string) =>
   api.get(`/api/rules/${id}/download`, { responseType: 'blob' });
 
 // Verify a rule
-export const verifyRule = (id: string, status: 'verified' | 'failed' | 'pending', ruleCount?: number) => 
-  api.post(`/api/rules/${id}/verify`, { 
-    status, 
-    rule_count: ruleCount 
-  }, { withCredentials: true }); 
+export const verifyRule = (id: string, status: 'verified' | 'failed' | 'pending', ruleCount?: number) =>
+  api.post(`/api/rules/${id}/verify`, {
+    status,
+    rule_count: ruleCount
+  }, { withCredentials: true });
+
+// --- Import from URL (GH #157) ---
+
+// Kick off a background download of a rule file from a URL. Resolves with the
+// import id to poll via getRuleImportStatus.
+export const importRuleFromUrl = (req: ImportRuleFromUrlRequest) =>
+  api.post<{ import_id: string }>('/api/rules/import-url', req, { withCredentials: true });
+
+// Poll the status of a background rule import. Scoped to the owning user:
+// another user's (or an expired) import id yields 404.
+export const getRuleImportStatus = (importId: string) =>
+  api.get<ImportStatus>(`/api/rules/import-url/${importId}/status`, { withCredentials: true }); 
