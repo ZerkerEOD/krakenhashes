@@ -1,0 +1,69 @@
+KrakenHashes server "{{ .Release.Name }}" is deploying (namespace: {{ .Release.Namespace }}).
+
+The backend runs as a SINGLE active instance by design. Give it a few minutes on
+first start: it binds the agent port only after loading the potfile bloom filter.
+
+1) Watch it come up:
+   kubectl -n {{ .Release.Namespace }} rollout status deploy/{{ include "krakenhashes-server.fullname" . }}
+
+2) Web UI:
+{{- if .Values.ingress.enabled }}
+   https://{{ .Values.ingress.host }}{{ .Values.ingress.path }}
+{{- else }}
+   No Ingress enabled. Port-forward the UI:
+   kubectl -n {{ .Release.Namespace }} port-forward svc/{{ include "krakenhashes-server.fullname" . }}-ui 8443:{{ .Values.services.ui.port }}
+   then open https://localhost:8443
+{{- end }}
+
+3) Agents connect to (set these in the agent chart):
+   backend.host    = {{ include "krakenhashes-server.fullname" . }}-agent.{{ .Release.Namespace }}.svc.cluster.local
+   backend.port    = {{ .Values.services.agent.port }}    (WSS / mTLS)
+   backend.httpPort = {{ .Values.services.bootstrap.port }}   (plain-HTTP CA fetch + cert renew; same host)
+{{- if ne .Values.services.agent.type "ClusterIP" }}
+   (agent Service type is {{ .Values.services.agent.type }} - advertise a PRIVATE/VPN address only)
+{{- end }}
+
+{{- if eq .Values.config.tlsMode "self-signed" }}
+{{- if .Values.config.autoCertDnsNames }}
+
+   Self-signed mode: the agent Service DNS names are auto-added to the certificate
+   SANs on first boot, so IN-CLUSTER agents (dialing the Service name above) verify
+   TLS out of the box. Add any name the chart cannot know at install time - typically
+   an OFF-CLUSTER / VPN address an external agent dials - via config.additionalDnsNames,
+   or Admin -> Settings -> Server Certificate, then reissue the leaf. Public IPs are
+   rejected by design.
+{{- else }}
+
+!! IMPORTANT (self-signed, autoCertDnsNames=false): the certificate SANs are seeded
+   from the POD's own hostname/IP only. Agents dialing the Service name above will
+   FAIL the TLS handshake until you add that name to the cert SANs:
+     config.additionalDnsNames at install, or
+     Admin -> Settings -> Server Certificate -> add
+       {{ include "krakenhashes-server.fullname" . }}-agent.{{ .Release.Namespace }}.svc.cluster.local
+     then reissue the leaf. Public IPs are rejected by design.
+{{- end }}
+{{- else }}
+
+   TLS mode is "{{ .Values.config.tlsMode }}": per-agent mTLS is DISABLED; agents use
+   API-key auth. Use self-signed mode if you want mTLS.
+{{- end }}
+
+{{- if not .Values.secrets.existingSecret }}
+{{- if not .Values.secrets.encryptionKey }}
+
+   NOTE: no KH_ENCRYPTION_KEY was supplied. The server generated one and stored it
+   on the config PVC. Back it up - losing it makes stored SSO/cloud/VPN secrets
+   undecryptable. Prefer setting secrets.encryptionKey explicitly.
+{{- end }}
+{{- end }}
+
+4) Database mode: {{ .Values.postgresql.mode }}
+{{- if eq .Values.postgresql.mode "cloudnativepg" }}
+   CloudNativePG cluster: {{ include "krakenhashes-server.cnpgClusterName" . }} ({{ .Values.postgresql.cloudnativepg.instances }} instances)
+   Requires the CloudNativePG operator to be installed.
+{{- else }}
+   External DB: {{ .Values.postgresql.external.host }}:{{ .Values.postgresql.external.port }}/{{ .Values.postgresql.external.database }}
+{{- end }}
+
+Full guide: docs/getting-started/deployment/kubernetes.md
+Migrating from docker-compose: docs/getting-started/deployment/helm-migration.md

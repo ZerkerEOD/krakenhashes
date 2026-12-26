@@ -164,7 +164,7 @@ func (h *AgentHandler) RegisterAgent(w http.ResponseWriter, r *http.Request) {
 	// Validate claim code and register agent with version if provided.
 	// This legacy endpoint does not carry seed-only storage config; the agent
 	// defaults to full_cache and the admin UI remains authoritative.
-	agent, err := h.service.RegisterAgentWithVersion(r.Context(), req.ClaimCode, req.Hostname, req.Version, "", "")
+	agent, err := h.service.RegisterAgentWithVersion(r.Context(), req.ClaimCode, req.Hostname, req.Version, "", "", false)
 	if err != nil {
 		debug.Error("Failed to register agent: %v", err)
 		http.Error(w, "Registration failed", http.StatusUnauthorized)

@@ -42,6 +42,7 @@ import (
 	adminsettings "github.com/ZerkerEOD/krakenhashes/backend/internal/handlers/admin/settings"
 	"github.com/ZerkerEOD/krakenhashes/backend/internal/handlers/agent"
 	"github.com/ZerkerEOD/krakenhashes/backend/internal/handlers/tls"
+	"github.com/ZerkerEOD/krakenhashes/backend/internal/metrics"
 	"github.com/ZerkerEOD/krakenhashes/backend/internal/middleware"
 	"github.com/ZerkerEOD/krakenhashes/backend/internal/models"
 	"github.com/ZerkerEOD/krakenhashes/backend/internal/repository"
@@ -57,6 +58,7 @@ import (
 	"github.com/ZerkerEOD/krakenhashes/backend/internal/version"
 	"github.com/ZerkerEOD/krakenhashes/backend/internal/wordlist"
 	"github.com/ZerkerEOD/krakenhashes/backend/pkg/debug"
+	"github.com/ZerkerEOD/krakenhashes/backend/pkg/env"
 	"github.com/google/uuid"
 	"github.com/gorilla/mux"
 	"github.com/joho/godotenv"
@@ -426,6 +428,21 @@ func main() {
 		debug.Info("All agents marked as inactive successfully")
 	}
 
+	// Reaper for stale EPHEMERAL agents (KH_EPHEMERAL enrollments, e.g. disposable
+	// Kubernetes burst pods): DELETE them once their heartbeat lapses so dead rows
+	// don't accumulate. Only affects agents that enrolled ephemeral; stable/normal
+	// agents are never touched. Threshold via KH_EPHEMERAL_REAP_AFTER (default 15m;
+	// set 0 or a negative duration to disable). Kept comfortably longer than the
+	// 90s mark-inactive threshold so a brief blip never deletes a live pod mid-job.
+	ephemeralReapAfter := 15 * time.Minute
+	if v := os.Getenv("KH_EPHEMERAL_REAP_AFTER"); v != "" {
+		if d, perr := time.ParseDuration(v); perr == nil {
+			ephemeralReapAfter = d
+		} else {
+			debug.Warning("Invalid KH_EPHEMERAL_REAP_AFTER=%q; using default %s", v, ephemeralReapAfter)
+		}
+	}
+
 	// Start periodic stale agent cleanup
 	go func() {
 		ticker := time.NewTicker(1 * time.Minute) // Check every minute
@@ -435,6 +452,15 @@ func main() {
 			case <-ticker.C:
 				if err := agentCleanupService.CleanupStaleAgents(context.Background(), 90*time.Second); err != nil {
 					debug.Error("Failed to cleanup stale agents: %v", err)
+				}
+				if ephemeralReapAfter > 0 {
+					if n, err := agentCleanupService.ReapStaleEphemeralAgents(context.Background(), ephemeralReapAfter); err != nil {
+						debug.Error("Failed to reap stale ephemeral agents: %v", err)
+					} else if n > 0 {
+						// WARNING level so this destructive lifecycle event is visible
+						// in default (DEBUG=false) logs, where INFO is suppressed.
+						debug.Warning("Reaped %d stale ephemeral agent(s)", n)
+					}
 				}
 			}
 		}
@@ -954,6 +980,24 @@ func main() {
 
 	// Wait a moment for servers to start
 	time.Sleep(500 * time.Millisecond)
+
+	// Optional Prometheus metrics endpoint on a dedicated, unauthenticated
+	// listener (off by default). Kept off the TLS/API surface so an in-cluster
+	// scraper (e.g. KEDA via Prometheus) can read krakenhashes_agents_desired
+	// without a client cert or JWT. Enable with KH_METRICS_ENABLED=true; bind
+	// via KH_METRICS_BIND (default :9090).
+	if env.GetBoolOrDefault("KH_METRICS_ENABLED", false) {
+		metricsBind := getEnvOrDefault("KH_METRICS_BIND", ":9090")
+		metricsMux := http.NewServeMux()
+		metricsMux.Handle("/metrics", metrics.Handler())
+		metricsServer := &http.Server{Addr: metricsBind, Handler: metricsMux}
+		go func() {
+			debug.Info("Starting metrics server on %s/metrics", metricsBind)
+			if err := metricsServer.ListenAndServe(); err != nil && err != http.ErrServerClosed {
+				debug.Error("Metrics server error: %v", err)
+			}
+		}()
+	}
 
 	// Start monitor service after servers and database are ready
 	debug.Info("Starting directory monitor service")

@@ -81,6 +81,10 @@ type RegistrationRequest struct {
 	// admin UI is authoritative afterwards. Omitted when unset (full_cache).
 	StorageTier           string `json:"storage_tier,omitempty"`
 	NetworkShareMountPath string `json:"network_share_mount_path,omitempty"`
+	// Ephemeral reports that this agent runs in disposable mode (KH_EPHEMERAL),
+	// e.g. a Kubernetes burst pod. The server records it so the stale-agent reaper
+	// can delete this agent when its heartbeat lapses. Omitted when false.
+	Ephemeral bool `json:"ephemeral,omitempty"`
 }
 
 // RegistrationResponse represents the server's response to registration
@@ -366,7 +370,7 @@ func sendRegistrationRequest(urlConfig *config.URLConfig, req *RegistrationReque
 // 1. Send the claim code to the server
 // 2. Receive agent ID and API key
 // 3. Store the credentials locally
-func RegisterAgent(claimCode string, urlConfig *config.URLConfig, storageTier, networkShareMountPath string) error {
+func RegisterAgent(claimCode string, urlConfig *config.URLConfig, storageTier, networkShareMountPath string, ephemeral bool) error {
 	debug.Info("Starting agent registration process")
 
 	// Prepare registration request
@@ -386,6 +390,7 @@ func RegisterAgent(claimCode string, urlConfig *config.URLConfig, storageTier, n
 		Version:               agentVersion,
 		StorageTier:           storageTier,
 		NetworkShareMountPath: networkShareMountPath,
+		Ephemeral:             ephemeral,
 	})
 	if err != nil {
 		debug.Error("Registration request failed: %v", err)

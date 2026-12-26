@@ -148,6 +148,13 @@ type Agent struct {
 	// skips the full-corpus file sync, is exempt from the offline monitor, and
 	// is excluded from the max_agents fairness budget.
 	CloudInstanceID *uuid.UUID `json:"cloudInstanceId,omitempty"`
+	// Ephemeral marks an agent that enrolled in ephemeral mode (KH_EPHEMERAL),
+	// e.g. a disposable Kubernetes burst pod. Set from the registration request.
+	// The stale-agent reaper DELETEs such agents once their heartbeat lapses, so
+	// dead ephemeral rows don't accumulate. Stable agents (DaemonSet on tagged
+	// nodes) leave this false even when sharing a continuous voucher, so they are
+	// never reaped. Distinct from CloudInstanceID (cloud agents are soft-retired).
+	Ephemeral bool `json:"ephemeral"`
 	// RetiredAt soft-retires a finished cloud agent. Preferred over deletion,
 	// which NULLs job_tasks.agent_id and destroys cost attribution, and over
 	// is_enabled=false, which the compat cache and offline monitor mishandle.
@@ -326,6 +333,7 @@ func (a Agent) MarshalJSON() ([]byte, error) {
 		StorageTier                   string            `json:"storageTier"`
 		NetworkShareID                *uuid.UUID        `json:"networkShareId,omitempty"`
 		NetworkShareMountPath         string            `json:"networkShareMountPath"`
+		Ephemeral                     bool              `json:"ephemeral"`
 	}
 
 	temp := AgentJSON{
@@ -376,6 +384,7 @@ func (a Agent) MarshalJSON() ([]byte, error) {
 		StorageTier:                   a.StorageTier,
 		NetworkShareID:                a.NetworkShareID,
 		NetworkShareMountPath:         a.NetworkShareMountPath,
+		Ephemeral:                     a.Ephemeral,
 	}
 
 	return json.Marshal(temp)

@@ -129,8 +129,8 @@ func TestMetricsIntegration(t *testing.T) {
 	os.Setenv("KH_SERVER_URL", "ws://localhost:8080")
 	urlConfig := config.NewURLConfig()
 
-	// Try to register the agent
-	err = agent.RegisterAgent("test-claim-code", urlConfig, "", "")
+	// Try to register the agent (non-ephemeral test agent)
+	err = agent.RegisterAgent("test-claim-code", urlConfig, "", "", false)
 	require.NoError(t, err)
 
 	// Create connection

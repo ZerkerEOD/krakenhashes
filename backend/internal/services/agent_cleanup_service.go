@@ -63,6 +63,49 @@ func (s *AgentCleanupService) MarkAllAgentsInactive(ctx context.Context) error {
 	return nil
 }
 
+// ReapStaleEphemeralAgents DELETES ephemeral agents (KH_EPHEMERAL enrollments,
+// e.g. disposable Kubernetes burst pods) whose heartbeat is older than
+// heartbeatTimeout, so dead ephemeral rows don't accumulate. It returns the
+// number of agents reaped.
+//
+// Deletion (not revocation) is deliberate: Delete removes the agent row and its
+// api_key via the existing FK-safe transaction, so a copied client cert can no
+// longer attach (it authenticates to an agent ID that no longer exists), and no
+// entry is added to revoked_cert_serials — which nothing prunes and which would
+// otherwise grow unbounded with pod churn. Cloud agents are excluded at the
+// query level (they are soft-retired by the cloud reaper to keep cost
+// attribution). Use a timeout comfortably longer than the 90s mark-inactive
+// threshold so a brief network blip never deletes a live pod mid-job.
+func (s *AgentCleanupService) ReapStaleEphemeralAgents(ctx context.Context, heartbeatTimeout time.Duration) (int, error) {
+	cutoff := time.Now().Add(-heartbeatTimeout)
+	ids, err := s.agentRepo.GetStaleEphemeralAgentIDs(ctx, cutoff)
+	if err != nil {
+		return 0, err
+	}
+
+	reaped := 0
+	for _, id := range ids {
+		// DeleteStaleEphemeral re-checks heartbeat freshness under a row lock in
+		// the same transaction, so an agent that reconnected after the scan is
+		// skipped (deleted=false) rather than wrongly removed.
+		deleted, err := s.agentRepo.DeleteStaleEphemeral(ctx, id, cutoff)
+		if err != nil {
+			debug.Error("Failed to reap stale ephemeral agent %d: %v", id, err)
+			// Continue with the rest; a single failure must not strand the sweep.
+			continue
+		}
+		if !deleted {
+			// Agent refreshed its heartbeat between the scan and the delete.
+			continue
+		}
+		// WARNING level so this destructive lifecycle event is auditable in
+		// default (DEBUG=false) logs, where INFO/Log output is suppressed.
+		debug.Warning("Reaped stale ephemeral agent id=%d (no heartbeat for > %s)", id, heartbeatTimeout)
+		reaped++
+	}
+	return reaped, nil
+}
+
 // CleanupStaleAgents marks agents as inactive if they haven't sent heartbeat recently
 func (s *AgentCleanupService) CleanupStaleAgents(ctx context.Context, heartbeatTimeout time.Duration) error {
 	agents, err := s.agentRepo.List(ctx, map[string]interface{}{"status": models.AgentStatusActive})

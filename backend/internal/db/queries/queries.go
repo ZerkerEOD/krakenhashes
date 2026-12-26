@@ -12,9 +12,9 @@ const (
 			name, status, last_heartbeat, version, hardware,
 			os_info, created_by_id, created_at, updated_at, api_key,
 			api_key_created_at, api_key_last_used, last_error, metadata, owner_id,
-			cloud_instance_id, storage_tier, network_share_mount_path
+			cloud_instance_id, storage_tier, network_share_mount_path, ephemeral
 		) VALUES (
-			$1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18
+			$1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19
 		) RETURNING id`
 
 	GetAgentByID = `
@@ -28,7 +28,7 @@ const (
 			a.binary_version, COALESCE(a.john_binary_version, 'default'), COALESCE(a.capabilities, '[]'::jsonb),
 			COALESCE(a.john_version, ''), COALESCE(a.john_formats, '[]'::jsonb),
 			a.update_pending, a.target_version, a.update_started_at, a.update_attempts, a.update_error, a.update_last_attempt_at,
-			a.storage_tier, a.network_share_mount_path,
+			a.storage_tier, a.network_share_mount_path, a.ephemeral,
 			u.id, u.username, u.email, u.role,
 			o.username AS owner_username
 		FROM agents a
@@ -47,7 +47,7 @@ const (
 			a.binary_version, COALESCE(a.john_binary_version, 'default'), COALESCE(a.capabilities, '[]'::jsonb),
 			COALESCE(a.john_version, ''), COALESCE(a.john_formats, '[]'::jsonb),
 			a.update_pending, a.target_version, a.update_started_at, a.update_attempts, a.update_error, a.update_last_attempt_at,
-			a.storage_tier, a.network_share_mount_path,
+			a.storage_tier, a.network_share_mount_path, a.ephemeral,
 			u.id, u.username, u.email, u.role,
 			o.username AS owner_username
 		FROM agents a
@@ -114,7 +114,7 @@ const (
 			a.api_key_last_used, a.metadata, a.owner_id, a.extra_parameters, a.is_enabled,
 			a.consecutive_failures, a.scheduling_enabled, a.schedule_timezone,
 			a.binary_version, COALESCE(a.john_binary_version, 'default'), COALESCE(a.capabilities, '[]'::jsonb), a.cloud_instance_id, a.retired_at,
-			a.storage_tier, a.network_share_mount_path,
+			a.storage_tier, a.network_share_mount_path, a.ephemeral,
 			u.id, u.username, u.email, u.role
 		FROM agents a
 		LEFT JOIN users u ON a.created_by_id = u.id

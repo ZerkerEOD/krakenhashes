@@ -1,0 +1,177 @@
+# Default values for krakenhashes-agent.
+# Deploy GPU cracking agents two ways (either or both):
+#   daemonset  -> one agent per TAGGED node, stable identity (no agent-row churn)
+#   ephemeral  -> a disposable, autoscalable pool (KEDA-driven, scale-to-zero)
+
+# -- Backend the agents connect to. host+port+httpPort must all resolve to the
+# SAME backend Service (the agent uses one host for both the WSS and the plain-HTTP
+# CA/renewal port). Point at the krakenhashes-server "-agent" Service.
+backend:
+  host: ""            # e.g. krakenhashes-server-agent.krakenhashes.svc.cluster.local
+  port: 31337         # WSS / mTLS  (KH_PORT)
+  httpPort: 1337      # plain-HTTP CA fetch + cert renew (KH_HTTP_PORT)
+  useTLS: true        # USE_TLS
+
+# -- Fleet enrollment. ONE continuous (reusable) voucher is the "persistent key":
+# create it once in Admin -> Agents -> Vouchers (mark it continuous), then store it
+# here or in an existing Secret. Stable-identity agents use it only on first
+# enrollment; ephemeral agents use it every start.
+enrollment:
+  existingSecret: ""        # Secret with key KH_CLAIM_CODE
+  claimCode: ""             # used only when existingSecret is empty (chart creates it)
+
+# -- Agent image. Defaults to the NVIDIA image; switch repository for AMD:
+#    zerkereod/krakenhashes-agent-amd
+image:
+  repository: zerkereod/krakenhashes-agent-nvidia
+  tag: ""                   # defaults to .Chart.AppVersion
+  pullPolicy: IfNotPresent
+imagePullSecrets: []
+
+nameOverride: ""
+fullnameOverride: ""
+
+serviceAccount:
+  create: true
+  name: ""
+  annotations: {}
+
+# -- GPU request. vendor selects the k8s extended resource + device wiring.
+gpu:
+  vendor: nvidia            # nvidia | amd
+  count: 1
+  # nvidia.com/gpu (NVIDIA device plugin) or amd.com/gpu (AMD device plugin).
+  resourceName: ""          # empty -> derived from vendor
+  # AMD only: mount /dev/kfd and /dev/dri directly (needed by ROCm when not using
+  # the AMD device plugin's injection). Requires privileged or the device plugin.
+  amdMountDevices: true
+
+# Where the agent keeps credentials/certs (config) and synced hashcat/wordlists
+# (data) inside the container. Rarely changed.
+paths:
+  configDir: /app/config
+  dataDir: /app/data
+
+# A small root initContainer chowns the mounted config/data dirs to the agent's
+# uid (the image runs as uid 1000). Needed because hostPath/emptyDir mounts are
+# created root-owned, so the non-root agent cannot write to them. Disable only if
+# your PodSecurity policy forbids root initContainers and you make the mounted
+# dirs writable by uid 1000 another way.
+initPermissions:
+  enabled: true
+
+podAnnotations: {}
+podLabels: {}
+podSecurityContext: {}
+securityContext: {}
+resources: {}
+extraEnv: []
+# Extra command-line flags appended to the agent. Stable (non-ephemeral) agents
+# are configured by flags, so this is the place to pass agent options such as
+# "--test-mode" or "--hashcat-params=-O -w 3". Each item is one argument.
+extraArgs: []
+
+# ---------------------------------------------------------------------------
+# Stable-identity pool: DaemonSet on tagged nodes.
+# Identity (agent.key + certs) persists on a node-local hostPath, so a node
+# registers ONCE and reuses its identity across pod restarts -> no row churn.
+# ---------------------------------------------------------------------------
+daemonset:
+  enabled: true
+  # Only schedule on nodes carrying this label. Label a GPU node to add it:
+  #   kubectl label node <node> krakenhashes.io/agent=true
+  nodeSelector:
+    krakenhashes.io/agent: "true"
+  tolerations:
+    - key: nvidia.com/gpu
+      operator: Exists
+      effect: NoSchedule
+  affinity: {}
+  # Node-local persistence for identity + synced corpora. {release} is expanded.
+  hostPath:
+    enabled: true
+    configDir: /var/lib/krakenhashes-agent/config
+    dataDir: /var/lib/krakenhashes-agent/data
+  updateStrategy:
+    type: RollingUpdate
+
+# ---------------------------------------------------------------------------
+# Ephemeral pool: autoscalable Deployment of disposable agents.
+# Runs with KH_EPHEMERAL=true (reads config from env, never persists the claim
+# code). Each pod registers a fresh agent row -> pair with the backend stale-agent
+# reaper (see the server-side follow-up) to avoid accumulation.
+# ---------------------------------------------------------------------------
+ephemeral:
+  enabled: false
+  replicas: 0               # ignored when autoscaling.enabled
+  nodeSelector: {}
+  tolerations:
+    - key: nvidia.com/gpu
+      operator: Exists
+      effect: NoSchedule
+  affinity: {}
+
+  # KEDA-driven autoscaling (requires KEDA installed). Scales this Deployment on a
+  # backend "demand" signal, with scale-to-zero.
+  #
+  # KNOWN LIMITATION: the demand gauge (krakenhashes_agents_desired) counts only the
+  # ADDITIONAL agents wanted; it does NOT count ephemeral workers already running a
+  # task. When the queue drains the gauge falls, so KEDA can scale a pod away while it
+  # is still finishing a job and interrupt the task. The task is not lost (the agent
+  # stops it on shutdown and the backend recovers + re-dispatches the work), but it is
+  # restarted.
+  #   Note what cooldownPeriod actually covers: it ONLY delays the final scale-to-ZERO
+  #   transition (last replica -> 0). Nonzero scale-in (e.g. 5 -> 2 replicas) is
+  #   governed by the underlying HPA KEDA creates (its stabilizationWindowSeconds),
+  #   NOT by cooldownPeriod. So raising cooldownPeriod protects only the last busy pod
+  #   as the pool empties; in a multi-replica burst a busy pod can still be scaled in
+  #   earlier. Mitigations: keep maxReplicas modest, set the HPA scale-down
+  #   stabilization window on the generated HPA if you need slower nonzero scale-in,
+  #   and set cooldownPeriod comfortably ABOVE your longest expected task/chunk
+  #   duration to protect the scale-to-zero step. A busy-worker-aware scale-in guard
+  #   (a metric that includes occupied workers) is the real fix and is a tracked
+  #   follow-up.
+  autoscaling:
+    enabled: false
+    minReplicas: 0
+    maxReplicas: 10
+    pollingInterval: 30
+    cooldownPeriod: 300
+    # trigger: prometheus (recommended; needs the backend demand gauge) or
+    # postgresql (lower-fidelity fallback, queries pending work directly).
+    trigger: prometheus
+    prometheus:
+      serverAddress: ""     # e.g. http://prometheus.monitoring.svc:9090
+      metricName: krakenhashes_agents_desired
+      query: "max(krakenhashes_agents_desired)"
+      threshold: "1"
+    postgresql:
+      # Secret + key holding a libpq connection string for a READ-ONLY role.
+      connectionStringSecret: ""
+      connectionStringKey: connection
+      # Must return a single numeric cell = desired agent count.
+      query: ""
+      targetQueryValue: "1"
+
+# ---------------------------------------------------------------------------
+# Hybrid VPN. Off for in-cluster agents (rely on cluster network + mTLS + NetworkPolicy).
+# Enable for OFF-CLUSTER / burst agents to honor the mandatory-VPN design: a sidecar
+# joins the VPN and exposes a local SOCKS5 proxy the agent dials through.
+# ---------------------------------------------------------------------------
+vpn:
+  enabled: false
+  provider: tailscale       # tailscale | netbird | wireguard
+  # Secret holding the VPN auth key/credential.
+  authKeySecret: ""
+  authKeySecretKey: authkey
+  sidecarImage: ""          # provider-specific image (e.g. tailscale/tailscale:latest)
+  # Local SOCKS5 the agent routes through (http(s)_proxy / ALL_PROXY). The agent's
+  # outbound clients already honor the proxy env.
+  socksProxy: socks5://localhost:1055
+  extraEnv: []
+
+networkPolicy:
+  enabled: false
+  # Egress to the backend agent Service is always allowed when enabled; add extra
+  # egress CIDRs (e.g. a VPN endpoint, DNS) here.
+  extraEgressCidrs: []

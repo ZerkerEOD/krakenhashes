@@ -23,6 +23,11 @@ type RegistrationRequest struct {
 	// compatibility (older agents omit them → the server defaults to full_cache).
 	StorageTier           string `json:"storage_tier,omitempty"`
 	NetworkShareMountPath string `json:"network_share_mount_path,omitempty"`
+	// Ephemeral is true when the agent runs in disposable mode (KH_EPHEMERAL),
+	// e.g. a Kubernetes burst pod. Recorded on the agent so the stale-agent reaper
+	// can delete it when its heartbeat lapses. Optional for backward compatibility
+	// (older agents omit it → persistent, never reaped).
+	Ephemeral bool `json:"ephemeral,omitempty"`
 }
 
 // RegistrationResponse represents the data sent back to the agent after successful registration
@@ -66,7 +71,7 @@ func (h *RegistrationHandler) HandleRegistration(w http.ResponseWriter, r *http.
 	debug.Debug("Registration request - Claim Code: %s, Hostname: %s, Version: %s, StorageTier: %s", req.ClaimCode, req.Hostname, req.Version, req.StorageTier)
 
 	// Register agent with version if provided
-	agent, err := h.agentService.RegisterAgentWithVersion(r.Context(), req.ClaimCode, req.Hostname, req.Version, req.StorageTier, req.NetworkShareMountPath)
+	agent, err := h.agentService.RegisterAgentWithVersion(r.Context(), req.ClaimCode, req.Hostname, req.Version, req.StorageTier, req.NetworkShareMountPath, req.Ephemeral)
 	if err != nil {
 		debug.Error("Failed to register agent: %v", err)
 		http.Error(w, fmt.Sprintf("Failed to register agent: %v", err), http.StatusBadRequest)

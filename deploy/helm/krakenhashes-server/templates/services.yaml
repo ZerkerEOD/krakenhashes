@@ -1,0 +1,52 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "krakenhashes-server.fullname" . }}-ui
+  labels:
+    {{- include "krakenhashes-server.labels" . | nindent 4 }}
+    krakenhashes.io/service: ui
+  {{- with .Values.services.ui.annotations }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  type: {{ .Values.services.ui.type }}
+  selector:
+    {{- include "krakenhashes-server.selectorLabels" . | nindent 4 }}
+  ports:
+    - name: https-ui
+      port: {{ .Values.services.ui.port }}
+      targetPort: ui
+      protocol: TCP
+---
+# Agents connect to THIS Service. Both ports live here so an agent can use a single
+# KH_HOST: the WSS/mTLS port (agents connect directly; never terminate its TLS at an
+# L7 Ingress) and the plain-HTTP bootstrap port (CA fetch + cert renewal).
+# Use ClusterIP in-cluster, or LoadBalancer (private/VPN only) off-cluster.
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "krakenhashes-server.fullname" . }}-agent
+  labels:
+    {{- include "krakenhashes-server.labels" . | nindent 4 }}
+    krakenhashes.io/service: agent
+  {{- with .Values.services.agent.annotations }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  type: {{ .Values.services.agent.type }}
+  {{- if and (eq .Values.services.agent.type "LoadBalancer") .Values.services.agent.loadBalancerIP }}
+  loadBalancerIP: {{ .Values.services.agent.loadBalancerIP | quote }}
+  {{- end }}
+  selector:
+    {{- include "krakenhashes-server.selectorLabels" . | nindent 4 }}
+  ports:
+    - name: agent-wss
+      port: {{ .Values.services.agent.port }}
+      targetPort: agent
+      protocol: TCP
+    - name: bootstrap-http
+      port: {{ .Values.services.bootstrap.port }}
+      targetPort: bootstrap
+      protocol: TCP

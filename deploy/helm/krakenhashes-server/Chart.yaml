@@ -1,0 +1,27 @@
+apiVersion: v2
+name: krakenhashes-server
+description: >-
+  KrakenHashes server (combined backend + nginx + frontend) for Kubernetes.
+  Single active backend (the backend is a deliberate singleton), with a
+  bring-your-own or CloudNativePG database tier. Deploy the companion
+  krakenhashes-agent chart for GPU cracking agents.
+type: application
+# Chart version is independent of the app. Bump on chart changes.
+version: 0.1.0
+# Tracks the KrakenHashes release this chart targets (image tag default).
+appVersion: "3.3.1"
+keywords:
+  - krakenhashes
+  - hashcat
+  - password-cracking
+  - security
+home: https://github.com/ZerkerEOD/krakenhashes
+sources:
+  - https://github.com/ZerkerEOD/krakenhashes
+maintainers:
+  - name: KrakenHashes
+annotations:
+  # The CloudNativePG operator is an optional, cluster-level prerequisite when
+  # postgresql.mode=cloudnativepg. It is NOT bundled as a subchart; install it
+  # separately (https://cloudnative-pg.io). In external mode no operator is needed.
+  krakenhashes.io/optional-prereqs: "cloudnative-pg (only for postgresql.mode=cloudnativepg)"

@@ -293,7 +293,7 @@ func normalizeAgentStorageTier(tier, mountPath string) (string, string) {
 // Returns:
 //   - *models.Agent: The newly registered agent
 //   - error: Any errors encountered during registration
-func (s *AgentService) RegisterAgentWithVersion(ctx context.Context, claimCode, hostname, version, storageTier, networkShareMountPath string) (*models.Agent, error) {
+func (s *AgentService) RegisterAgentWithVersion(ctx context.Context, claimCode, hostname, version, storageTier, networkShareMountPath string, ephemeral bool) (*models.Agent, error) {
 	debug.Info("Starting agent registration with claim code: %s, hostname: %s, version: %s", claimCode, hostname, version)
 
 	// Normalize claim code by removing hyphens and converting to uppercase
@@ -375,6 +375,10 @@ func (s *AgentService) RegisterAgentWithVersion(ctx context.Context, claimCode, 
 		},
 		StorageTier:           tier,
 		NetworkShareMountPath: mountPath,
+		// Ephemeral provenance comes from the agent's own run mode (KH_EPHEMERAL),
+		// NOT the voucher: stable DaemonSet agents share a continuous voucher but
+		// must never be reaped. Only a self-declared ephemeral agent is reapable.
+		Ephemeral: ephemeral,
 	}
 
 	// Cloud identity is read off the VOUCHER, never off anything the agent

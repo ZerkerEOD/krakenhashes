@@ -1,0 +1,107 @@
+{{- /*
+  These values are FIXED by the combined image (nginx listens on 443 and proxies
+  to the backend on 31337; the bootstrap HTTP server is 1337; the backend and
+  nginx read certs from /etc/krakenhashes/certs). Changing them here moves only
+  one side and silently breaks the proxy / cert adoption, so reject the override.
+  To expose different EXTERNAL ports, change services.*.port (not these).
+*/ -}}
+{{- if ne .Values.config.configDir "/etc/krakenhashes" }}
+{{- fail "config.configDir is fixed to /etc/krakenhashes by the image (backend + nginx read certs there). Do not override it." }}
+{{- end }}
+{{- if ne (.Values.config.httpsPort | int) 31337 }}
+{{- fail "config.httpsPort is fixed to 31337 by the image's nginx proxy. Change services.agent.port for external exposure instead." }}
+{{- end }}
+{{- if ne (.Values.config.httpPort | int) 1337 }}
+{{- fail "config.httpPort is fixed to 1337 by the image. Change services.bootstrap.port for external exposure instead." }}
+{{- end }}
+{{- if ne (.Values.config.frontendPort | int) 443 }}
+{{- fail "config.frontendPort is fixed to 443 by the image's nginx. Change services.ui.port for external exposure instead." }}
+{{- end }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "krakenhashes-server.fullname" . }}-env
+  labels:
+    {{- include "krakenhashes-server.labels" . | nindent 4 }}
+data:
+  # --- Core / ports ---
+  KH_HOST: "0.0.0.0"
+  KH_HTTPS_PORT: {{ .Values.config.httpsPort | quote }}
+  KH_HTTP_PORT: {{ .Values.config.httpPort | quote }}
+  FRONTEND_PORT: {{ .Values.config.frontendPort | quote }}
+  KH_DATA_DIR: {{ .Values.config.dataDir | quote }}
+  KH_CONFIG_DIR: {{ .Values.config.configDir | quote }}
+  KH_SHARE_DIR: {{ .Values.config.shareDir | quote }}
+  {{- with .Values.config.externalUrl }}
+  KH_EXTERNAL_URL: {{ . | quote }}
+  {{- end }}
+
+  # --- Identity / timezone ---
+  PUID: {{ .Values.puid | quote }}
+  PGID: {{ .Values.pgid | quote }}
+  TZ: {{ .Values.timezone | quote }}
+
+  # --- TLS ---
+  KH_TLS_MODE: {{ .Values.config.tlsMode | quote }}
+  {{- if eq .Values.config.tlsMode "self-signed" }}
+  {{- $names := list }}
+  {{- if .Values.config.autoCertDnsNames }}
+  {{- $svc := printf "%s-agent" (include "krakenhashes-server.fullname" .) }}
+  {{- $ns := .Release.Namespace }}
+  {{- $names = concat $names (list $svc (printf "%s.%s" $svc $ns) (printf "%s.%s.svc" $svc $ns) (printf "%s.%s.svc.cluster.local" $svc $ns)) }}
+  {{- end }}
+  {{- with .Values.config.additionalDnsNames }}
+  {{- $names = concat $names . }}
+  {{- end }}
+  {{- if $names }}
+  # Agent Service DNS names (auto) + config.additionalDnsNames, so in-cluster
+  # agents can verify the backend's self-signed cert on first boot.
+  KH_ADDITIONAL_DNS_NAMES: {{ $names | uniq | join "," | quote }}
+  {{- end }}
+  {{- with .Values.config.additionalIpAddresses }}
+  KH_ADDITIONAL_IP_ADDRESSES: {{ join "," . | quote }}
+  {{- end }}
+  {{- end }}
+  {{- if eq .Values.config.tlsMode "certbot" }}
+  KH_CERTBOT_DOMAIN: {{ .Values.config.certbot.domain | quote }}
+  KH_CERTBOT_EMAIL: {{ .Values.config.certbot.email | quote }}
+  KH_CERTBOT_CHALLENGE_TYPE: {{ .Values.config.certbot.challengeType | quote }}
+  KH_CERTBOT_STAGING: {{ .Values.config.certbot.staging | quote }}
+  {{- end }}
+
+  # --- Auth / logging ---
+  JWT_EXPIRATION: {{ .Values.config.jwtExpiration | quote }}
+  DEBUG: {{ .Values.config.debug | quote }}
+  LOG_LEVEL: {{ .Values.config.logLevel | quote }}
+
+  # --- WebSocket timing (agent <-> backend) ---
+  KH_WRITE_WAIT: {{ .Values.config.websocket.writeWait | quote }}
+  KH_PONG_WAIT: {{ .Values.config.websocket.pongWait | quote }}
+  KH_PING_PERIOD: {{ .Values.config.websocket.pingPeriod | quote }}
+
+  # --- Backend behavior ---
+  KH_HASHLIST_BATCH_SIZE: {{ .Values.config.hashlistBatchSize | quote }}
+
+  # --- Metrics (Prometheus endpoint for KEDA autoscaling) ---
+  {{- if .Values.metrics.enabled }}
+  KH_METRICS_ENABLED: "true"
+  KH_METRICS_BIND: ":{{ .Values.metrics.port }}"
+  {{- end }}
+
+  # --- Single-instance guard (keep ALLOW false; backend is single-active) ---
+  KH_INSTANCE_LOCK_WAIT: {{ .Values.config.instanceLockWait | quote }}
+  KH_ALLOW_MULTIPLE_INSTANCES: {{ .Values.allowMultipleInstances | quote }}
+
+  # --- Database (non-secret parts) ---
+  {{- if eq .Values.postgresql.mode "external" }}
+  DB_HOST: {{ required "postgresql.external.host is required in external mode" .Values.postgresql.external.host | quote }}
+  DB_PORT: {{ .Values.postgresql.external.port | quote }}
+  DB_NAME: {{ .Values.postgresql.external.database | quote }}
+  DB_USER: {{ .Values.postgresql.external.user | quote }}
+  DB_ARGUMENTS: {{ .Values.postgresql.external.arguments | quote }}
+  {{- else if eq .Values.postgresql.mode "cloudnativepg" }}
+  # In CNPG mode host/name/user/password are injected from the cluster's app
+  # Secret via the Deployment env (secretKeyRef); only static args live here.
+  DB_PORT: "5432"
+  DB_ARGUMENTS: {{ .Values.postgresql.external.arguments | quote }}
+  {{- end }}
