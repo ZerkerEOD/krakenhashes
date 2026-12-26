@@ -1932,8 +1932,14 @@ func (h *hashlistHandler) handleGetHashlistHashes(w http.ResponseWriter, r *http
 		}
 	}
 
+	// Parse optional search parameter
+	search := r.URL.Query().Get("search")
+	if search != "" {
+		search = strings.TrimSpace(search)
+	}
+
 	// Get hashes for this hashlist
-	hashes, total, err := h.hashRepo.GetHashesByHashlistID(ctx, id, limit, offset)
+	hashes, total, err := h.hashRepo.GetHashesByHashlistID(ctx, id, search, limit, offset)
 	if err != nil {
 		debug.Error("Error retrieving hashes for hashlist %d: %v", id, err)
 		jsonError(w, "Failed to retrieve hashes", http.StatusInternalServerError)
