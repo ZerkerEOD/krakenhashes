@@ -34,7 +34,7 @@ interface HashlistHashesTableProps {
 const ellipsis = { overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } as const;
 const mono = { fontFamily: (th: any) => th.typography.monoFamily, fontSize: '0.875rem' };
 
-/** The hashes of one hashlist, server-paginated, with a filter over the current page. */
+/** The hashes of one hashlist, server-paginated with server-side search across the whole hashlist. */
 export default function HashlistHashesTable({ hashlistId, totalHashes, crackedHashes }: HashlistHashesTableProps) {
   const toast = useToast();
   const { t } = useTranslation('hashlists');
@@ -43,10 +43,10 @@ export default function HashlistHashesTable({ hashlistId, totalHashes, crackedHa
   const [searchTerm, setSearchTerm] = useState('');
 
   const query = useQuery({
-    queryKey: ['hashlists', 'detail', hashlistId, 'hashes', page, pageSize],
+    queryKey: ['hashlists', 'detail', hashlistId, 'hashes', page, pageSize, searchTerm],
     queryFn: async () => {
       const response = await api.get(`/api/hashlists/${hashlistId}/hashes`, {
-        params: { limit: pageSize, offset: page * pageSize },
+        params: { limit: pageSize, offset: page * pageSize, search: searchTerm || undefined },
       });
       return { hashes: (response.data.hashes || []) as HashDetail[], total: (response.data.total || 0) as number };
     },
@@ -59,18 +59,6 @@ export default function HashlistHashesTable({ hashlistId, totalHashes, crackedHa
     navigator.clipboard.writeText(text);
     toast.success(t('hashesTable.copiedToClipboard') as string);
   };
-
-  const filteredData = useMemo(() => {
-    if (!searchTerm) return data;
-    const s = searchTerm.toLowerCase();
-    return data.filter(
-      (h) =>
-        h.original_hash.toLowerCase().includes(s) ||
-        (h.password && h.password.toLowerCase().includes(s)) ||
-        (h.username && h.username.toLowerCase().includes(s)) ||
-        (h.domain && h.domain.toLowerCase().includes(s))
-    );
-  }, [data, searchTerm]);
 
   const columns = useMemo<GridColDef<HashDetail>[]>(
     () => [
@@ -139,7 +127,7 @@ export default function HashlistHashesTable({ hashlistId, totalHashes, crackedHa
 
   return (
     <DataTable<HashDetail>
-      rows={filteredData}
+      rows={data}
       columns={columns}
       loading={query.isLoading}
       fetching={query.isFetching && !query.isLoading}
@@ -160,7 +148,15 @@ export default function HashlistHashesTable({ hashlistId, totalHashes, crackedHa
       toolbar={{
         title: t('hashesTable.title') as string,
         subtitle: t('hashesTable.subtitle', { cracked: crackedHashes, total: totalHashes, pct }) as string,
-        search: { value: searchTerm, onChange: setSearchTerm, placeholder: t('hashesTable.searchPlaceholder') as string, debounceMs: 150 },
+        search: {
+          value: searchTerm,
+          onChange: (v) => {
+            setSearchTerm(v);
+            setPage(0);
+          },
+          placeholder: t('hashesTable.searchPlaceholder') as string,
+          debounceMs: 150,
+        },
       }}
       rowActions={(row) => [
         {

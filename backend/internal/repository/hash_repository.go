@@ -588,15 +588,85 @@ func (r *HashRepository) SearchHashes(ctx context.Context, hashValues []string, 
 	return finalResults, nil
 }
 
-// GetHashesByHashlistID retrieves hashes associated with a specific hashlist, with pagination.
-func (r *HashRepository) GetHashesByHashlistID(ctx context.Context, hashlistID int64, limit, offset int) ([]models.Hash, int, error) {
-	// Query to count total hashes for the hashlist
-	// Optimized: Query directly from hashlist_hashes instead of expensive JOIN
-	countQuery := `SELECT COUNT(*)
-				  FROM hashlist_hashes
-				  WHERE hashlist_id = $1`
+// GetHashesByHashlistID retrieves hashes associated with a specific hashlist, with pagination and optional search.
+func (r *HashRepository) GetHashesByHashlistID(ctx context.Context, hashlistID int64, search string, limit, offset int) ([]models.Hash, int, error) {
+	// Build count and list queries with optional search
+	var countQuery, query string
+	var countArgs, queryArgs []interface{}
+
+	if search != "" {
+		// Escape ILIKE special characters and wrap with wildcards
+		searchPattern := "%" + escapeILIKE(search) + "%"
+
+		countQuery = `
+			SELECT COUNT(*)
+			FROM hashes h
+			JOIN hashlist_hashes hlh ON h.id = hlh.hash_id
+			WHERE hlh.hashlist_id = $1 AND (
+				h.original_hash ILIKE $2 OR
+				h.password ILIKE $2 OR
+				h.username ILIKE $2 OR
+				h.domain ILIKE $2
+			)
+		`
+		countArgs = []interface{}{hashlistID, searchPattern}
+
+		// Sort by is_cracked DESC to show cracked hashes first, then by id for consistency
+		// Include LM metadata for partial crack status
+		query = `
+			SELECT
+				h.id, h.hash_value, h.original_hash, h.username, h.domain, h.hash_type_id, h.is_cracked, h.password, h.last_updated,
+				COALESCE(
+					(lm.first_half_cracked OR lm.second_half_cracked) AND NOT (lm.first_half_cracked AND lm.second_half_cracked),
+					FALSE
+				) AS is_partially_lm_cracked,
+				lm.first_half_password,
+				lm.second_half_password
+			FROM hashes h
+			JOIN hashlist_hashes hlh ON h.id = hlh.hash_id
+			LEFT JOIN lm_hash_metadata lm ON h.id = lm.hash_id
+			WHERE hlh.hashlist_id = $1 AND (
+				h.original_hash ILIKE $2 OR
+				h.password ILIKE $2 OR
+				h.username ILIKE $2 OR
+				h.domain ILIKE $2
+			)
+			ORDER BY h.is_cracked DESC, h.id
+			LIMIT $3 OFFSET $4
+		`
+		queryArgs = []interface{}{hashlistID, searchPattern, limit, offset}
+	} else {
+		// Query to count total hashes for the hashlist
+		// Optimized: Query directly from hashlist_hashes instead of expensive JOIN
+		countQuery = `SELECT COUNT(*)
+					  FROM hashlist_hashes
+					  WHERE hashlist_id = $1`
+		countArgs = []interface{}{hashlistID}
+
+		// Query to retrieve the paginated hashes
+		// Sort by is_cracked DESC to show cracked hashes first, then by id for consistency
+		// Include LM metadata for partial crack status
+		query = `
+			SELECT
+				h.id, h.hash_value, h.original_hash, h.username, h.domain, h.hash_type_id, h.is_cracked, h.password, h.last_updated,
+				COALESCE(
+					(lm.first_half_cracked OR lm.second_half_cracked) AND NOT (lm.first_half_cracked AND lm.second_half_cracked),
+					FALSE
+				) AS is_partially_lm_cracked,
+				lm.first_half_password,
+				lm.second_half_password
+			FROM hashes h
+			JOIN hashlist_hashes hlh ON h.id = hlh.hash_id
+			LEFT JOIN lm_hash_metadata lm ON h.id = lm.hash_id
+			WHERE hlh.hashlist_id = $1
+			ORDER BY h.is_cracked DESC, h.id
+			LIMIT $2 OFFSET $3
+		`
+		queryArgs = []interface{}{hashlistID, limit, offset}
+	}
+
 	var totalCount int
-	err := r.db.QueryRowContext(ctx, countQuery, hashlistID).Scan(&totalCount)
+	err := r.db.QueryRowContext(ctx, countQuery, countArgs...).Scan(&totalCount)
 	if err != nil {
 		return nil, 0, fmt.Errorf("failed to count hashes for hashlist %d: %w", hashlistID, err)
 	}
@@ -605,26 +675,7 @@ func (r *HashRepository) GetHashesByHashlistID(ctx context.Context, hashlistID i
 		return []models.Hash{}, 0, nil
 	}
 
-	// Query to retrieve the paginated hashes
-	// Sort by is_cracked DESC to show cracked hashes first, then by id for consistency
-	// Include LM metadata for partial crack status
-	query := `
-		SELECT
-			h.id, h.hash_value, h.original_hash, h.username, h.domain, h.hash_type_id, h.is_cracked, h.password, h.last_updated,
-			COALESCE(
-				(lm.first_half_cracked OR lm.second_half_cracked) AND NOT (lm.first_half_cracked AND lm.second_half_cracked),
-				FALSE
-			) AS is_partially_lm_cracked,
-			lm.first_half_password,
-			lm.second_half_password
-		FROM hashes h
-		JOIN hashlist_hashes hlh ON h.id = hlh.hash_id
-		LEFT JOIN lm_hash_metadata lm ON h.id = lm.hash_id
-		WHERE hlh.hashlist_id = $1
-		ORDER BY h.is_cracked DESC, h.id
-		LIMIT $2 OFFSET $3
-	`
-	rows, err := r.db.QueryContext(ctx, query, hashlistID, limit, offset)
+	rows, err := r.db.QueryContext(ctx, query, queryArgs...)
 	if err != nil {
 		return nil, 0, fmt.Errorf("failed to get hashes for hashlist %d: %w", hashlistID, err)
 	}
