@@ -61,6 +61,13 @@ func TestCopyWithLimit(t *testing.T) {
 		t.Fatalf("under-limit copy: n=%d err=%v out=%q", n, err, out.String())
 	}
 
+	// Unlimited (maxBytes <= 0): copies everything regardless of size.
+	out.Reset()
+	n, err = copyWithLimit(&out, strings.NewReader("hello world"), 0)
+	if err != nil || n != 11 || out.String() != "hello world" {
+		t.Fatalf("unlimited copy: n=%d err=%v out=%q", n, err, out.String())
+	}
+
 	// Exactly at the cap: succeeds.
 	out.Reset()
 	n, err = copyWithLimit(&out, strings.NewReader("hello"), 5)
@@ -222,6 +229,28 @@ func TestFetchAbortsPastCapWhileStreaming(t *testing.T) {
 	matches, _ := filepath.Glob(os.TempDir() + "/kh_import_*.part")
 	if len(matches) != 0 {
 		t.Fatalf("temp files survived cap abort: %v", matches)
+	}
+}
+
+func TestFetchUnlimitedByDefaultCompletes(t *testing.T) {
+	// Default (unlimited) configuration must happily swallow a chunked body
+	// that no per-call cap is applied to.
+	body := bytes.Repeat([]byte("0123456789abcdef\n"), 64)
+	srv, _ := privateListener(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Transfer-Encoding", "chunked")
+		for i := 0; i < 32; i++ {
+			w.Write(body)
+		}
+	}))
+
+	res, err := FetchToTempFile(t.Context(), srv.URL+"/huge.bin", FetchOptions{})
+	if err != nil {
+		t.Fatalf("unlimited fetch failed: %v", err)
+	}
+	t.Cleanup(func() { os.Remove(res.TempPath) })
+
+	if want := int64(32 * len(body)); res.Size != want {
+		t.Fatalf("size %d, want %d", res.Size, want)
 	}
 }
 

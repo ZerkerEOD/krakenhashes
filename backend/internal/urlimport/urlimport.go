@@ -15,19 +15,16 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"strconv"
 	"strings"
 	"time"
 
+	"github.com/ZerkerEOD/krakenhashes/backend/pkg/debug"
 	"github.com/ZerkerEOD/krakenhashes/backend/pkg/egress"
+	"github.com/ZerkerEOD/krakenhashes/backend/pkg/env"
 )
 
 const (
-	// MaxImportBytes caps the size of a single imported file. There is no
-	// global upload size cap today; this mirrors that stance while keeping a
-	// runaway/misconfigured URL from filling the data volume. 5 GiB leaves
-	// room for SecLists / rockyou-scale wordlists.
-	MaxImportBytes = int64(5) << 30
-
 	// ImportTimeout bounds a whole download (connect + body). Generous by
 	// design: multi-GB fetches over slow links must survive. Matches the
 	// agent-side DownloadTimeoutMinutes=60 precedent.
@@ -37,6 +34,24 @@ const (
 	// own per-client limit (kept in sync with it).
 	maxRedirectHops = 10
 )
+
+// MaxImportBytes is the default per-import size limit in bytes, configured
+// via KH_MAX_IMPORT_SIZE_MB (naming consistent with KH_MAX_UPLOAD_SIZE_MB).
+// The default of 0 means UNLIMITED, matching multipart upload, which imposes
+// no size cap at all — wordlist dumps can legitimately run tens of gigabytes,
+// and import should not be more restrictive than upload. Operators who share
+// the data volume with untrusted importers can set a ceiling; per-call
+// overrides remain available through FetchOptions.MaxBytes. Streaming still
+// counts every byte either way, so progress reporting is unaffected.
+var MaxImportBytes = func() int64 {
+	str := env.GetOrDefault("KH_MAX_IMPORT_SIZE_MB", "0")
+	mb, err := strconv.ParseInt(strings.TrimSpace(str), 10, 64)
+	if err != nil || mb < 0 {
+		debug.Warning("Invalid KH_MAX_IMPORT_SIZE_MB value '%s', using default: unlimited", str)
+		return 0
+	}
+	return mb << 20
+}()
 
 // Sentinel errors callers can match on.
 var (
@@ -122,8 +137,8 @@ func httpClient(timeout time.Duration) *http.Client {
 // in opts is verified after the transfer and fails closed.
 func FetchToTempFile(ctx context.Context, rawURL string, opts FetchOptions) (*FetchResult, error) {
 	maxBytes := opts.MaxBytes
-	if maxBytes <= 0 {
-		maxBytes = MaxImportBytes
+	if maxBytes == 0 {
+		maxBytes = MaxImportBytes // 0 = unlimited (default, matches upload)
 	}
 	timeout := opts.Timeout
 	if timeout <= 0 {
@@ -157,10 +172,10 @@ func FetchToTempFile(ctx context.Context, rawURL string, opts FetchOptions) (*Fe
 		return nil, &statusError{Code: resp.StatusCode, Body: string(body)}
 	}
 
-	// Early-out when the server declares an oversized transfer up front.
-	// Content-Length remains untrusted for correctness: the authoritative cap
-	// is enforced per-chunk below.
-	if resp.ContentLength > maxBytes {
+	// Early-out when the server declares an oversized transfer up front and a
+	// cap is configured. Content-Length remains untrusted for correctness:
+	// the authoritative cap is enforced per-chunk below.
+	if maxBytes > 0 && resp.ContentLength > maxBytes {
 		return nil, fmt.Errorf("%w (Content-Length %d > limit %d)", ErrTooLarge, resp.ContentLength, maxBytes)
 	}
 
@@ -218,8 +233,11 @@ func FetchToTempFile(ctx context.Context, rawURL string, opts FetchOptions) (*Fe
 }
 
 // copyWithLimit copies r into w, aborting with ErrTooLarge once more than
-// maxBytes bytes have flowed.
+// maxBytes bytes have flowed. maxBytes <= 0 means unlimited.
 func copyWithLimit(w io.Writer, r io.Reader, maxBytes int64) (int64, error) {
+	if maxBytes <= 0 {
+		return io.Copy(w, r)
+	}
 	var copied int64
 	buf := make([]byte, 32*1024)
 	for {
