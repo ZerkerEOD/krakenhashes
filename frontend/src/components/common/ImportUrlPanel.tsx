@@ -143,7 +143,7 @@ export default function ImportUrlPanel({ onKickOff, fetchStatus, onComplete, chi
       const message =
         (err as { response?: { data?: { error?: string } } })?.response?.data?.error ??
         (err instanceof Error ? err.message : '');
-      setKickoffError(message || (t('common.errors.unknownError') as string));
+      setKickoffError(message || (t('common.unknownError') as string));
     } finally {
       setSubmitting(false);
     }
@@ -261,7 +261,7 @@ export default function ImportUrlPanel({ onKickOff, fetchStatus, onComplete, chi
         {(submitting || isActive) && <CircularProgress size={20} />}
         {isActive && (
           <Button onClick={handleReset} color="inherit">
-            {t('common.buttons.close') as string}
+            {t('common.close') as string}
           </Button>
         )}
         {!isActive && (
