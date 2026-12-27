@@ -195,6 +195,13 @@ func (h *Handler) HandleAddWordlist(w http.ResponseWriter, r *http.Request) {
 
 	// Register handler for file streaming
 	parser.Register("file", func(r io.Reader, header formstream.Header) error {
+		// Only one file part is supported. Reject extras before creating a
+		// second temp file; otherwise each part overwrites tempPath and the
+		// earlier temp files leak (only the last is finalized or cleaned up).
+		if tempPath != "" {
+			debug.Warning("HandleAddWordlist: rejected additional file part %q", header.FileName())
+			return fmt.Errorf("multiple file parts are not supported; send a single file")
+		}
 		fileName = header.FileName()
 		debug.Info("HandleAddWordlist: Processing file: %s", fileName)
 

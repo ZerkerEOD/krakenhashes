@@ -109,7 +109,10 @@ func (h *Handler) finalizeWordlist(ctx context.Context, userID uuid.UUID, p word
 		return nil, httputil.Errorf(http.StatusInternalServerError, "Failed to check for existing wordlist")
 	}
 
-	var wordlistObj *models.Wordlist
+	// Decide whether this is a content replacement of an existing same-named
+	// wordlist, and short-circuit the identical-content duplicate before
+	// touching the filesystem.
+	isUpdate := false
 	if existingByName != nil {
 		if existingByName.MD5Hash == p.MD5Hash {
 			debug.Info("finalizeWordlist: existing wordlist has same MD5 hash, returning existing wordlist")
@@ -120,7 +123,30 @@ func (h *Handler) finalizeWordlist(ctx context.Context, userID uuid.UUID, p word
 				DupMessage: "Wordlist already exists with same content",
 			}, nil
 		}
+		isUpdate = true
+	}
 
+	// Place the file BEFORE creating/updating the database row. If placement
+	// failed after a row was written, the row's checksum would make a later
+	// retry look like a duplicate while no file exists. Moving first keeps row
+	// creation and file placement failure-atomic. MoveFileIntoPlace consumes
+	// the temp file on every path.
+	destDir := filepath.Dir(destPath)
+	if err := os.MkdirAll(destDir, 0755); err != nil {
+		os.Remove(p.TempPath)
+		debug.Error("finalizeWordlist: failed to create destination directory: %v", err)
+		return nil, httputil.Errorf(http.StatusInternalServerError, "Failed to create directory")
+	}
+	if err := fsutil.MoveFileIntoPlace(p.TempPath, destPath); err != nil {
+		debug.Error("finalizeWordlist: %v", err)
+		return nil, httputil.Errorf(http.StatusInternalServerError, "Failed to save file")
+	}
+	debug.Info("finalizeWordlist: file moved to final location: %s", destPath)
+
+	var wordlistObj *models.Wordlist
+	if isUpdate {
+		// Different content under an existing filename: update the row to match
+		// the file just placed.
 		debug.Info("finalizeWordlist: existing wordlist has different MD5 hash, updating")
 		updateReq := &models.WordlistUpdateRequest{
 			Name:         name,
@@ -130,11 +156,20 @@ func (h *Handler) finalizeWordlist(ctx context.Context, userID uuid.UUID, p word
 			Tags:         append(p.Tags, "updated"),
 		}
 		if _, err := h.manager.UpdateWordlist(ctx, existingByName.ID, updateReq, userID); err != nil {
-			os.Remove(p.TempPath)
 			debug.Error("finalizeWordlist: failed to update existing wordlist: %v", err)
 			return nil, httputil.Errorf(http.StatusInternalServerError, "Failed to update existing wordlist")
 		}
+		// UpdateWordlist only touches descriptive fields; persist the new
+		// content metadata so the stored checksum/size describe the replaced
+		// file. Word count is recalculated by the async verification pass
+		// (new uploads also start at 0 here).
+		if err := h.manager.UpdateWordlistFileInfo(ctx, existingByName.ID, p.MD5Hash, p.FileSize); err != nil {
+			debug.Error("finalizeWordlist: failed to update wordlist file info: %v", err)
+			return nil, httputil.Errorf(http.StatusInternalServerError, "Failed to update wordlist file info")
+		}
 		wordlistObj = existingByName
+		wordlistObj.MD5Hash = p.MD5Hash
+		wordlistObj.FileSize = p.FileSize
 	} else {
 		req := &models.WordlistAddRequest{
 			Name:         name,
@@ -149,23 +184,12 @@ func (h *Handler) finalizeWordlist(ctx context.Context, userID uuid.UUID, p word
 		}
 		wordlistObj, err = h.manager.AddWordlist(ctx, req, userID)
 		if err != nil {
-			os.Remove(p.TempPath)
+			// Roll back the file just placed so the failed import can be retried.
+			os.Remove(destPath)
 			debug.Error("finalizeWordlist: failed to add wordlist: %v", err)
 			return nil, httputil.Errorf(http.StatusInternalServerError, "Failed to add wordlist")
 		}
 	}
-
-	// Move the temp file into the wordlist tree.
-	destDir := filepath.Dir(destPath)
-	if err := os.MkdirAll(destDir, 0755); err != nil {
-		debug.Error("finalizeWordlist: failed to create destination directory: %v", err)
-		return nil, httputil.Errorf(http.StatusInternalServerError, "Failed to create directory")
-	}
-	if err := fsutil.MoveFileIntoPlace(p.TempPath, destPath); err != nil {
-		debug.Error("finalizeWordlist: %v", err)
-		return nil, httputil.Errorf(http.StatusInternalServerError, "Failed to save file")
-	}
-	debug.Info("finalizeWordlist: file moved to final location: %s", destPath)
 
 	return &wordlistStoreResult{
 		Wordlist:  wordlistObj,

@@ -89,6 +89,20 @@ func (h *Handler) finalizeRule(ctx context.Context, userID uuid.UUID, p ruleStor
 		return nil, httputil.Errorf(http.StatusBadRequest, "Rule type is required")
 	}
 
+	// Validate rule_type against the known set before it is used as a path
+	// segment. Unlike the filename, RuleType is not run through
+	// SanitizeFilename, so without this check an authenticated caller could
+	// supply rule_type="../outside" and cause directory creation outside the
+	// rules tree.
+	switch models.RuleType(p.RuleType) {
+	case models.RuleTypeHashcat, models.RuleTypeJohn, models.RuleTypeCustom:
+		// supported
+	default:
+		os.Remove(p.TempPath)
+		debug.Warning("finalizeRule: rejected unsupported rule type: %q", p.RuleType)
+		return nil, httputil.Errorf(http.StatusBadRequest, "Unsupported rule type: %s", p.RuleType)
+	}
+
 	// Engine-aware rule handling.
 	// A John rule file is the BODY of a SINGLE john.conf rule section: it must
 	// NOT contain [section] headers (the agent wraps the body in a section
@@ -171,7 +185,10 @@ func (h *Handler) finalizeRule(ctx context.Context, userID uuid.UUID, p ruleStor
 		return nil, httputil.Errorf(http.StatusInternalServerError, "Failed to check for existing rule")
 	}
 
-	var ruleObj *models.Rule
+	// Decide whether this is a content replacement of an existing same-named
+	// rule, and short-circuit the identical-content duplicate before touching
+	// the filesystem.
+	isUpdate := false
 	if existingByName != nil {
 		if existingByName.MD5Hash == md5Hash {
 			debug.Info("finalizeRule: existing rule has same MD5 hash, returning existing rule")
@@ -182,8 +199,24 @@ func (h *Handler) finalizeRule(ctx context.Context, userID uuid.UUID, p ruleStor
 				DupMsg:    "Rule already exists with same content",
 			}, nil
 		}
+		isUpdate = true
+	}
 
-		// If the MD5 hash is different, update the existing rule
+	// Place the file BEFORE creating/updating the database row. If placement
+	// failed after a row was written, the row's checksum would make a later
+	// retry look like a duplicate while no file exists. Moving first keeps
+	// row creation and file placement failure-atomic. MoveFileIntoPlace
+	// consumes the temp file on every path.
+	if err := fsutil.MoveFileIntoPlace(p.TempPath, finalPath); err != nil {
+		debug.Error("finalizeRule: %v", err)
+		return nil, httputil.Errorf(http.StatusInternalServerError, "Failed to save file")
+	}
+	debug.Info("finalizeRule: file moved to final location: %s", finalPath)
+
+	var ruleObj *models.Rule
+	if isUpdate {
+		// Different content under an existing filename: update the row to match
+		// the file just placed.
 		debug.Info("finalizeRule: existing rule has different MD5 hash, updating")
 		updateReq := &models.RuleUpdateRequest{
 			Name:        name,
@@ -192,11 +225,19 @@ func (h *Handler) finalizeRule(ctx context.Context, userID uuid.UUID, p ruleStor
 			Tags:        append(p.Tags, "updated"),
 		}
 		if _, err := h.manager.UpdateRule(ctx, existingByName.ID, updateReq, userID); err != nil {
-			os.Remove(p.TempPath)
 			debug.Error("finalizeRule: failed to update existing rule: %v", err)
 			return nil, httputil.Errorf(http.StatusInternalServerError, "Failed to update existing rule")
 		}
+		// UpdateRule only touches descriptive fields; persist the new content
+		// metadata so the stored checksum/size describe the replaced file
+		// instead of the previous content.
+		if err := h.manager.UpdateRuleFileInfo(ctx, existingByName.ID, md5Hash, fileSize); err != nil {
+			debug.Error("finalizeRule: failed to update rule file info: %v", err)
+			return nil, httputil.Errorf(http.StatusInternalServerError, "Failed to update rule file info")
+		}
 		ruleObj = existingByName
+		ruleObj.MD5Hash = md5Hash
+		ruleObj.FileSize = fileSize
 	} else {
 		req := &models.RuleAddRequest{
 			Name:        name,
@@ -210,18 +251,12 @@ func (h *Handler) finalizeRule(ctx context.Context, userID uuid.UUID, p ruleStor
 		}
 		ruleObj, err = h.manager.AddRule(ctx, req, userID)
 		if err != nil {
-			os.Remove(p.TempPath)
+			// Roll back the file just placed so the failed import can be retried.
+			os.Remove(finalPath)
 			debug.Error("finalizeRule: failed to add rule to database: %v", err)
 			return nil, httputil.Errorf(http.StatusInternalServerError, "Failed to add rule")
 		}
 	}
-
-	// Move the temp file into its final location.
-	if err := fsutil.MoveFileIntoPlace(p.TempPath, finalPath); err != nil {
-		debug.Error("finalizeRule: %v", err)
-		return nil, httputil.Errorf(http.StatusInternalServerError, "Failed to save file")
-	}
-	debug.Info("finalizeRule: file moved to final location: %s", finalPath)
 
 	return &ruleStoreResult{
 		Rule:      ruleObj,

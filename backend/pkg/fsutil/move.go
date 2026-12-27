@@ -4,16 +4,23 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 )
 
 // MoveFileIntoPlace renames src onto dst, falling back to copy+delete when
 // src and dst live on different filesystems (temp dirs and the data dir
 // frequently do). The source file is always consumed: on success it has been
 // renamed away, on failure it is removed.
+//
+// The cross-filesystem fallback stages the copy into a temporary file in the
+// destination directory and only renames that fully-written file onto dst.
+// A failed or interrupted copy therefore never truncates or destroys a file
+// that already exists at dst.
 func MoveFileIntoPlace(src, dst string) error {
 	if err := os.Rename(src, dst); err == nil {
 		return nil
 	}
+
 	srcFile, err := os.Open(src)
 	if err != nil {
 		os.Remove(src)
@@ -21,18 +28,35 @@ func MoveFileIntoPlace(src, dst string) error {
 	}
 	defer srcFile.Close()
 
-	dstFile, err := os.Create(dst)
+	// Stage into a sibling temp file in the destination directory so an
+	// interrupted copy cannot damage a resource already present at dst.
+	staging, err := os.CreateTemp(filepath.Dir(dst), ".kh_move_*.part")
 	if err != nil {
 		os.Remove(src)
-		return fmt.Errorf("failed to create destination file: %w", err)
+		return fmt.Errorf("failed to create staging file: %w", err)
 	}
-	defer dstFile.Close()
+	stagingPath := staging.Name()
 
-	if _, err := io.Copy(dstFile, srcFile); err != nil {
+	if _, err := io.Copy(staging, srcFile); err != nil {
+		staging.Close()
+		os.Remove(stagingPath)
 		os.Remove(src)
-		os.Remove(dst)
+		return fmt.Errorf("failed to copy into staging file: %w", err)
+	}
+	if err := staging.Close(); err != nil {
+		os.Remove(stagingPath)
+		os.Remove(src)
+		return fmt.Errorf("failed to finalize staging file: %w", err)
+	}
+
+	// The staging file is complete and on the same filesystem as dst, so this
+	// rename is atomic and only replaces dst once the new content is durable.
+	if err := os.Rename(stagingPath, dst); err != nil {
+		os.Remove(stagingPath)
+		os.Remove(src)
 		return fmt.Errorf("failed to move file into place: %w", err)
 	}
+
 	os.Remove(src)
 	return nil
 }

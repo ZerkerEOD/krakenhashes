@@ -146,6 +146,9 @@ func TestRegistryDuplicateFlagSurvivesSnapshot(t *testing.T) {
 }
 
 func TestFetchChecksumMismatchFailsClosed(t *testing.T) {
+	// Isolate temp files to this test's directory so the kh_import_*.part
+	// cleanup assertion cannot be tripped by an unrelated/concurrent import.
+	t.Setenv("TMPDIR", t.TempDir())
 	body := []byte("alpha\nbeta\ngamma\n")
 	srv, _ := privateListener(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Write(body)
@@ -207,6 +210,9 @@ func TestFetchAcceptsMatchingChecksum(t *testing.T) {
 }
 
 func TestFetchAbortsPastCapWhileStreaming(t *testing.T) {
+	// Isolate temp files to this test's directory so the kh_import_*.part
+	// cleanup assertion cannot be tripped by an unrelated/concurrent import.
+	t.Setenv("TMPDIR", t.TempDir())
 	// A large body with no Content-Length (chunked); the cap must still
 	// terminate the transfer.
 	srv, _ := privateListener(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

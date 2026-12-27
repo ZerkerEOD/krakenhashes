@@ -127,7 +127,15 @@ func (e *statusError) Error() string {
 // redirect hop. Do not "harden" this by rejecting private ranges; that would
 // break the intended self-hosted use case.
 func httpClient(timeout time.Duration) *http.Client {
-	return egress.SecureClient(&http.Client{Timeout: timeout})
+	// Disable transparent response decompression so imports store the exact
+	// bytes the origin served: a .gz URL stays gzip on disk, a user-supplied
+	// checksum matches the served file, and the size cap counts real
+	// transferred bytes rather than an inflated body. SecureClient preserves
+	// this transport (it only sets CheckRedirect), keeping egress validation
+	// on every hop.
+	tr := http.DefaultTransport.(*http.Transport).Clone()
+	tr.DisableCompression = true
+	return egress.SecureClient(&http.Client{Timeout: timeout, Transport: tr})
 }
 
 // FetchToTempFile downloads rawURL into a temp file and returns its details.
@@ -191,8 +199,16 @@ func FetchToTempFile(ctx context.Context, rawURL string, opts FetchOptions) (*Fe
 
 	md5Hasher := md5.New()
 	shaHasher := sha256.New()
+	// A response without Content-Length reports -1; the status API contract
+	// uses 0 for "unknown total", and the import runners only substitute the
+	// downloaded size when the total is 0. Normalize here so unknown-length
+	// downloads still reach 100% instead of stalling at a negative total.
+	totalBytes := resp.ContentLength
+	if totalBytes < 0 {
+		totalBytes = 0
+	}
 	counting := &progressWriter{
-		total:      resp.ContentLength,
+		total:      totalBytes,
 		onProgress: opts.OnProgress,
 	}
 

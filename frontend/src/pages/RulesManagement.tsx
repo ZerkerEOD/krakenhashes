@@ -493,11 +493,18 @@ export default function RulesManagement() {
         <DialogContent>
           <Tabs
             value={uploadTab}
-            onChange={(_e, v: number) => setUploadTab(v)}
+            onChange={(_e, v: number) => {
+              // Block switching tabs while a file upload is in flight: its
+              // completion handler closes this dialog and would discard a
+              // URL-import panel (and its progress) started on the other tab.
+              if (!isLoading) {
+                setUploadTab(v);
+              }
+            }}
             sx={{ mb: 2 }}
           >
-            <Tab label={t('rules.dialogs.upload.tab') as string} />
-            <Tab label={t('rules.dialogs.importUrl.tab') as string} />
+            <Tab label={t('rules.dialogs.upload.tab') as string} disabled={isLoading} />
+            <Tab label={t('rules.dialogs.importUrl.tab') as string} disabled={isLoading} />
           </Tabs>
           {uploadTab === 0 ? (
             <FileUpload

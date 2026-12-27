@@ -53,22 +53,51 @@ export default function ImportUrlPanel({ onKickOff, fetchStatus, onComplete, chi
   const [expectedSha256, setExpectedSha256] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [status, setStatus] = useState<ImportStatus | null>(null);
+  const [importId, setImportId] = useState<string | null>(null);
   const [kickoffError, setKickoffError] = useState<string | null>(null);
 
   const activeRef = useRef(false);
   const failuresRef = useRef(0);
   const completedRef = useRef(onComplete);
+  // Monotonic token identifying the current import attempt. Incremented on
+  // every new submit, on reset, and on unmount so that a late async
+  // continuation from a superseded attempt can detect it is stale and avoid
+  // mutating state or invoking onComplete for a dialog that has moved on.
+  const generationRef = useRef(0);
+  // Serializes status requests: a slow request must settle before the next
+  // poll fires, so an older in-flight response cannot clobber a newer one.
+  const inFlightRef = useRef(false);
 
   // Keep the completion callback fresh without re-triggering effects.
   useEffect(() => {
     completedRef.current = onComplete;
   }, [onComplete]);
 
+  // Invalidate any in-flight continuation when the panel unmounts, so a late
+  // response cannot call onComplete and close whatever dialog is now shown.
+  useEffect(() => {
+    return () => {
+      generationRef.current += 1;
+      activeRef.current = false;
+    };
+  }, []);
+
   const isActive = status?.state === 'downloading' || status?.state === 'processing';
 
-  const tick = useCallback(async (importId: string) => {
+  const tick = useCallback(async (id: string, generation: number) => {
+    // Serialize: skip if a previous status request has not settled yet, so a
+    // slow response cannot land after and overwrite a newer one.
+    if (inFlightRef.current) {
+      return;
+    }
+    inFlightRef.current = true;
     try {
-      const s = await fetchStatus(importId);
+      const s = await fetchStatus(id);
+      // Discard the response if this import attempt has been superseded
+      // (reset, unmount, or a resubmission started a new generation).
+      if (generation !== generationRef.current) {
+        return;
+      }
       failuresRef.current = 0;
       setStatus(s);
       if ((s.state === 'completed' || s.state === 'failed') && activeRef.current) {
@@ -76,6 +105,9 @@ export default function ImportUrlPanel({ onKickOff, fetchStatus, onComplete, chi
         completedRef.current(s);
       }
     } catch {
+      if (generation !== generationRef.current) {
+        return;
+      }
       // Transient polling errors (network blips) are tolerated. A persistent
       // miss (e.g. the backend restarted and dropped the in-memory record) is
       // converted into a failure so the UI cannot poll forever.
@@ -83,7 +115,7 @@ export default function ImportUrlPanel({ onKickOff, fetchStatus, onComplete, chi
       if (failuresRef.current >= 10 && activeRef.current) {
         activeRef.current = false;
         const s: ImportStatus = {
-          import_id: importId,
+          import_id: id,
           state: 'failed',
           downloaded_bytes: 0,
           total_bytes: 0,
@@ -93,31 +125,42 @@ export default function ImportUrlPanel({ onKickOff, fetchStatus, onComplete, chi
         setStatus(s);
         completedRef.current(s);
       }
+    } finally {
+      inFlightRef.current = false;
     }
   }, [fetchStatus, t]);
 
-  // Poll while an import is in flight.
+  // Poll while an import is in flight. Driven by the accepted import id rather
+  // than the first status response, so polling still runs (and retries) even
+  // when the first status read fails.
   useEffect(() => {
-    if (!status || !activeRef.current) {
+    if (!importId || !activeRef.current) {
       return;
     }
-    const importId = status.import_id;
+    const generation = generationRef.current;
     const timer = setInterval(() => {
-      if (!activeRef.current) {
+      if (!activeRef.current || generation !== generationRef.current) {
         return;
       }
-      tick(importId);
+      tick(importId, generation);
     }, POLL_INTERVAL_MS);
     return () => clearInterval(timer);
-  }, [status, tick]);
+  }, [importId, tick]);
 
   const handleSubmit = async () => {
     if (!url.trim() || submitting) {
       return;
     }
+    // Begin a new attempt generation; this supersedes any prior in-flight
+    // request so its late response is discarded.
+    const generation = generationRef.current + 1;
+    generationRef.current = generation;
+    activeRef.current = false;
+    failuresRef.current = 0;
     setSubmitting(true);
     setKickoffError(null);
     setStatus(null);
+    setImportId(null);
     try {
       const req: Parameters<typeof onKickOff>[0] = { url: url.trim() };
       if (name.trim()) {
@@ -136,10 +179,18 @@ export default function ImportUrlPanel({ onKickOff, fetchStatus, onComplete, chi
       if (expectedSha256.trim()) {
         req.expected_sha256 = expectedSha256.trim();
       }
-      const importId = await onKickOff(req);
+      const id = await onKickOff(req);
+      // Abort if a reset/unmount happened while the kick-off was in flight.
+      if (generation !== generationRef.current) {
+        return;
+      }
       activeRef.current = true;
-      await tick(importId);
+      setImportId(id); // starts the polling effect (retries even if first read fails)
+      await tick(id, generation); // first read immediately
     } catch (err: unknown) {
+      if (generation !== generationRef.current) {
+        return;
+      }
       const message =
         (err as { response?: { data?: { error?: string } } })?.response?.data?.error ??
         (err instanceof Error ? err.message : '');
@@ -150,7 +201,12 @@ export default function ImportUrlPanel({ onKickOff, fetchStatus, onComplete, chi
   };
 
   const handleReset = () => {
+    // Invalidate any in-flight request/continuation and tear down polling.
+    generationRef.current += 1;
     activeRef.current = false;
+    inFlightRef.current = false;
+    failuresRef.current = 0;
+    setImportId(null);
     setStatus(null);
     setKickoffError(null);
     setUrl('');
