@@ -102,5 +102,5 @@ export const importRuleFromUrl = (req: ImportRuleFromUrlRequest) =>
 
 // Poll the status of a background rule import. Scoped to the owning user:
 // another user's (or an expired) import id yields 404.
-export const getRuleImportStatus = (importId: string) =>
-  api.get<ImportStatus>(`/api/rules/import-url/${importId}/status`, { withCredentials: true }); 
+export const getRuleImportStatus = (importId: string, signal?: AbortSignal) =>
+  api.get<ImportStatus>(`/api/rules/import-url/${importId}/status`, { withCredentials: true, signal }); 

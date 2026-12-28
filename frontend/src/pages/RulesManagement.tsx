@@ -164,8 +164,8 @@ export default function RulesManagement() {
   };
 
   const handleImportStatus = useCallback(
-    async (importId: string) => {
-      const response = await ruleService.getRuleImportStatus(importId);
+    async (importId: string, signal?: AbortSignal) => {
+      const response = await ruleService.getRuleImportStatus(importId, signal);
       return response.data;
     },
     []

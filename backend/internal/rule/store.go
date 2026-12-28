@@ -264,7 +264,7 @@ func (s *Store) GetRuleByMD5Hash(ctx context.Context, md5Hash string) (*models.R
 // than the column allows) rolls back the row rather than leaving an orphan
 // rule whose checksum would make a failed import look like a duplicate.
 func (s *Store) CreateRule(ctx context.Context, rule *models.Rule) error {
-	tx, err := s.db.Begin()
+	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		debug.Error("Failed to begin transaction for rule create: %v", err)
 		return err

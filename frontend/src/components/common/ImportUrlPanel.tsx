@@ -32,8 +32,8 @@ export interface ImportUrlPanelProps {
     expected_md5?: string;
     expected_sha256?: string;
   }) => Promise<string>;
-  /** Poll the status of a running import. */
-  fetchStatus: (importId: string) => Promise<ImportStatus>;
+  /** Poll the status of a running import. Should abort when signal fires. */
+  fetchStatus: (importId: string, signal?: AbortSignal) => Promise<ImportStatus>;
   /** Called once the import reaches a terminal state. */
   onComplete: (status: ImportStatus) => void;
   /** Optional extra form fields (type selectors etc.), rendered above Name. */
@@ -43,28 +43,9 @@ export interface ImportUrlPanelProps {
 const POLL_INTERVAL_MS = 1000;
 // Upper bound on a single status request. The shared API client sets no
 // timeout, so without this a stalled GET would hold the serialize guard and
-// freeze all further polling. On timeout the request is treated as a failed
-// poll and the guard is released so polling can recover.
+// freeze all further polling. On timeout the underlying request is aborted and
+// the poll is treated as a miss, so polling can recover.
 const POLL_TIMEOUT_MS = 10000;
-
-// Reject if the promise does not settle within ms. A late settlement of the
-// original promise is swallowed so it cannot surface as an unhandled rejection.
-function withTimeout<T>(p: Promise<T>, ms: number): Promise<T> {
-  p.catch(() => {});
-  return new Promise<T>((resolve, reject) => {
-    const timer = setTimeout(() => reject(new Error('status request timed out')), ms);
-    p.then(
-      (v) => {
-        clearTimeout(timer);
-        resolve(v);
-      },
-      (e) => {
-        clearTimeout(timer);
-        reject(e);
-      },
-    );
-  });
-}
 
 export default function ImportUrlPanel({ onKickOff, fetchStatus, onComplete, children }: ImportUrlPanelProps) {
   const { t } = useTranslation('admin');
@@ -115,8 +96,13 @@ export default function ImportUrlPanel({ onKickOff, fetchStatus, onComplete, chi
       return;
     }
     inFlightRef.current = true;
+    // Bound the request: on timeout, abort the underlying GET (not just a
+    // wrapper promise) so a stalled status request cannot leave connections
+    // outstanding or wedge the serialize guard.
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), POLL_TIMEOUT_MS);
     try {
-      const s = await withTimeout(fetchStatus(id), POLL_TIMEOUT_MS);
+      const s = await fetchStatus(id, controller.signal);
       // Discard the response if this import attempt has been superseded
       // (reset, unmount, or a resubmission started a new generation).
       if (generation !== generationRef.current) {
@@ -132,9 +118,9 @@ export default function ImportUrlPanel({ onKickOff, fetchStatus, onComplete, chi
       if (generation !== generationRef.current) {
         return;
       }
-      // Transient polling errors (network blips) are tolerated. A persistent
-      // miss (e.g. the backend restarted and dropped the in-memory record) is
-      // converted into a failure so the UI cannot poll forever.
+      // Transient polling errors (network blips, timeouts) are tolerated. A
+      // persistent miss (e.g. the backend restarted and dropped the in-memory
+      // record) is converted into a failure so the UI cannot poll forever.
       failuresRef.current += 1;
       if (failuresRef.current >= 10 && activeRef.current) {
         activeRef.current = false;
@@ -150,6 +136,7 @@ export default function ImportUrlPanel({ onKickOff, fetchStatus, onComplete, chi
         completedRef.current(s);
       }
     } finally {
+      clearTimeout(timeout);
       inFlightRef.current = false;
     }
   }, [fetchStatus, t]);

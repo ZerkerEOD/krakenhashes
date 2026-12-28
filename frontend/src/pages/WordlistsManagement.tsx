@@ -256,8 +256,8 @@ export default function WordlistsManagement() {
   };
 
   const handleImportStatus = useCallback(
-    async (importId: string) => {
-      const response = await wordlistService.getWordlistImportStatus(importId);
+    async (importId: string, signal?: AbortSignal) => {
+      const response = await wordlistService.getWordlistImportStatus(importId, signal);
       return response.data;
     },
     []

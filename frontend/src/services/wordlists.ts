@@ -130,5 +130,5 @@ export const importWordlistFromUrl = (req: ImportWordlistFromUrlRequest) =>
 
 // Poll the status of a background wordlist import. Scoped to the owning
 // user: another user's (or an expired) import id yields 404.
-export const getWordlistImportStatus = (importId: string) =>
-  api.get<ImportStatus>(`/api/wordlists/import-url/${importId}/status`, { withCredentials: true });
+export const getWordlistImportStatus = (importId: string, signal?: AbortSignal) =>
+  api.get<ImportStatus>(`/api/wordlists/import-url/${importId}/status`, { withCredentials: true, signal });

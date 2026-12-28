@@ -330,7 +330,7 @@ func (s *Store) CreateWordlist(ctx context.Context, wordlist *models.Wordlist) e
 	// Create the row and its tags atomically: a tag failure (e.g. a tag longer
 	// than the column allows) rolls back the row rather than leaving an orphan
 	// wordlist whose checksum would make a failed import look like a duplicate.
-	tx, err := s.db.Begin()
+	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		debug.Error("Failed to begin transaction for wordlist create: %v", err)
 		return err
