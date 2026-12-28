@@ -2,9 +2,11 @@ package repository
 
 import (
 	"context"
+	"fmt"
 	"testing"
 	"time"
 
+	"github.com/ZerkerEOD/krakenhashes/backend/internal/models"
 	"github.com/ZerkerEOD/krakenhashes/backend/internal/testutil"
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
@@ -81,4 +83,83 @@ func TestGetCrackedHashesByClientIDs_Executes(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, int64(0), total)
 	require.Len(t, got, 0)
+}
+
+// TestGetCrackedHashes_LimitZeroReturnsAllRows guards the download uncap: CrackedHashParams
+// with Limit <= 0 must emit no LIMIT/OFFSET clause at all, so downloads of hashlists with
+// more than a million cracks are no longer silently truncated at the old hardcoded 999,999
+// ceiling. Positive limits must keep behaving as before (paginated table view).
+func TestGetCrackedHashes_LimitZeroReturnsAllRows(t *testing.T) {
+	if testing.Short() {
+		t.Skip("skipping database test in short mode")
+	}
+	database := testutil.SetupTestDB(t)
+	testutil.TruncateAll(t, database)
+	testutil.SeedDefaults(t, database)
+	ctx := context.Background()
+	repo := NewHashRepository(database)
+
+	const totalRows = 2500
+
+	user := testutil.CreateTestUser(t, database, "unbounded-cap-user", "unbounded-cap@kraken.local", "pw-123456789012", "admin")
+
+	var hashlistID int64
+	if err := database.QueryRow(`
+		INSERT INTO hashlists (name, user_id, hash_type_id, status)
+		VALUES ('unbounded-cap-test', $1, 0, $2)
+		RETURNING id
+	`, user.ID, models.HashListStatusReady).Scan(&hashlistID); err != nil {
+		t.Fatalf("create hashlist: %v", err)
+	}
+
+	// Bulk-seed cracked hashes and link them all to the hashlist.
+	if _, err := database.Exec(`
+		INSERT INTO hashes (hash_value, original_hash, hash_type_id, is_cracked, password, cracked_at)
+		SELECT 'unbounded-cap-' || g, 'unbounded-cap-' || g, 0, true, 'pw-' || g, NOW()
+		FROM generate_series(1, $1) g
+	`, totalRows); err != nil {
+		t.Fatalf("bulk insert hashes: %v", err)
+	}
+	if _, err := database.Exec(`
+		INSERT INTO hashlist_hashes (hashlist_id, hash_id)
+		SELECT $1, id FROM hashes WHERE hash_value LIKE 'unbounded-cap-%'
+	`, hashlistID); err != nil {
+		t.Fatalf("link hashes to hashlist: %v", err)
+	}
+
+	t.Run("by hashlist, no search, Limit 0 returns everything", func(t *testing.T) {
+		got, total, err := repo.GetCrackedHashesByHashlist(ctx, hashlistID, CrackedHashParams{Limit: 0})
+		require.NoError(t, err)
+		require.Equal(t, int64(totalRows), total)
+		require.Len(t, got, totalRows)
+	})
+
+	t.Run("by hashlist, search branch, Limit 0 returns everything", func(t *testing.T) {
+		got, total, err := repo.GetCrackedHashesByHashlist(ctx, hashlistID, CrackedHashParams{Limit: 0, Search: "unbounded-cap-"})
+
+		require.NoError(t, err)
+		require.Equal(t, int64(totalRows), total)
+		require.Len(t, got, totalRows)
+	})
+
+	t.Run("by hashlist, positive limit still paginates", func(t *testing.T) {
+		got, total, err := repo.GetCrackedHashesByHashlist(ctx, hashlistID, CrackedHashParams{Limit: 1000})
+		require.NoError(t, err)
+		require.Equal(t, int64(totalRows), total)
+		require.Len(t, got, 1000)
+	})
+
+	t.Run("master, Limit 0 returns everything", func(t *testing.T) {
+		got, total, err := repo.GetCrackedHashes(ctx, CrackedHashParams{Limit: 0})
+		require.NoError(t, err)
+		require.Equal(t, int64(totalRows), total)
+		require.Len(t, got, totalRows)
+	})
+
+	t.Run("master, search branch, Limit 0 returns everything", func(t *testing.T) {
+		got, total, err := repo.GetCrackedHashes(ctx, CrackedHashParams{Limit: 0, Search: fmt.Sprintf("unbounded-cap-%d", totalRows)})
+		require.NoError(t, err)
+		require.Equal(t, int64(1), total)
+		require.Len(t, got, 1)
+	})
 }

@@ -456,7 +456,7 @@ func (h *Handler) HandleDownloadHashPass(w http.ResponseWriter, r *http.Request)
 	ctx := r.Context()
 
 	params := repository.CrackedHashParams{
-		Limit:  999999,
+		Limit:  0,
 		Offset: 0,
 	}
 
@@ -474,7 +474,7 @@ func (h *Handler) HandleDownloadUserPass(w http.ResponseWriter, r *http.Request)
 	ctx := r.Context()
 
 	params := repository.CrackedHashParams{
-		Limit:  999999,
+		Limit:  0,
 		Offset: 0,
 	}
 
@@ -492,7 +492,7 @@ func (h *Handler) HandleDownloadUser(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 
 	params := repository.CrackedHashParams{
-		Limit:  999999,
+		Limit:  0,
 		Offset: 0,
 	}
 
@@ -510,7 +510,7 @@ func (h *Handler) HandleDownloadPass(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 
 	params := repository.CrackedHashParams{
-		Limit:  999999,
+		Limit:  0,
 		Offset: 0,
 	}
 
@@ -552,7 +552,7 @@ func (h *Handler) HandleDownloadHashPassByHashlist(w http.ResponseWriter, r *htt
 	}
 
 	params := repository.CrackedHashParams{
-		Limit:  999999,
+		Limit:  0,
 		Offset: 0,
 	}
 
@@ -591,7 +591,7 @@ func (h *Handler) HandleDownloadUserPassByHashlist(w http.ResponseWriter, r *htt
 	}
 
 	params := repository.CrackedHashParams{
-		Limit:  999999,
+		Limit:  0,
 		Offset: 0,
 	}
 
@@ -630,7 +630,7 @@ func (h *Handler) HandleDownloadUserByHashlist(w http.ResponseWriter, r *http.Re
 	}
 
 	params := repository.CrackedHashParams{
-		Limit:  999999,
+		Limit:  0,
 		Offset: 0,
 	}
 
@@ -669,7 +669,7 @@ func (h *Handler) HandleDownloadPassByHashlist(w http.ResponseWriter, r *http.Re
 	}
 
 	params := repository.CrackedHashParams{
-		Limit:  999999,
+		Limit:  0,
 		Offset: 0,
 	}
 
@@ -711,7 +711,7 @@ func (h *Handler) HandleDownloadHashPassByClient(w http.ResponseWriter, r *http.
 	}
 
 	params := repository.CrackedHashParams{
-		Limit:  999999,
+		Limit:  0,
 		Offset: 0,
 	}
 
@@ -750,7 +750,7 @@ func (h *Handler) HandleDownloadUserPassByClient(w http.ResponseWriter, r *http.
 	}
 
 	params := repository.CrackedHashParams{
-		Limit:  999999,
+		Limit:  0,
 		Offset: 0,
 	}
 
@@ -789,7 +789,7 @@ func (h *Handler) HandleDownloadUserByClient(w http.ResponseWriter, r *http.Requ
 	}
 
 	params := repository.CrackedHashParams{
-		Limit:  999999,
+		Limit:  0,
 		Offset: 0,
 	}
 
@@ -828,7 +828,7 @@ func (h *Handler) HandleDownloadPassByClient(w http.ResponseWriter, r *http.Requ
 	}
 
 	params := repository.CrackedHashParams{
-		Limit:  999999,
+		Limit:  0,
 		Offset: 0,
 	}
 
@@ -870,7 +870,7 @@ func (h *Handler) HandleDownloadHashPassByJob(w http.ResponseWriter, r *http.Req
 	}
 
 	params := repository.CrackedHashParams{
-		Limit:  999999,
+		Limit:  0,
 		Offset: 0,
 	}
 
@@ -910,7 +910,7 @@ func (h *Handler) HandleDownloadUserPassByJob(w http.ResponseWriter, r *http.Req
 	}
 
 	params := repository.CrackedHashParams{
-		Limit:  999999,
+		Limit:  0,
 		Offset: 0,
 	}
 
@@ -950,7 +950,7 @@ func (h *Handler) HandleDownloadUserByJob(w http.ResponseWriter, r *http.Request
 	}
 
 	params := repository.CrackedHashParams{
-		Limit:  999999,
+		Limit:  0,
 		Offset: 0,
 	}
 
@@ -990,7 +990,7 @@ func (h *Handler) HandleDownloadPassByJob(w http.ResponseWriter, r *http.Request
 	}
 
 	params := repository.CrackedHashParams{
-		Limit:  999999,
+		Limit:  0,
 		Offset: 0,
 	}
 
@@ -1010,7 +1010,7 @@ func (h *Handler) HandleDownloadDomainUser(w http.ResponseWriter, r *http.Reques
 	ctx := r.Context()
 
 	params := repository.CrackedHashParams{
-		Limit:  999999,
+		Limit:  0,
 		Offset: 0,
 	}
 
@@ -1028,7 +1028,7 @@ func (h *Handler) HandleDownloadDomainUserPass(w http.ResponseWriter, r *http.Re
 	ctx := r.Context()
 
 	params := repository.CrackedHashParams{
-		Limit:  999999,
+		Limit:  0,
 		Offset: 0,
 	}
 
@@ -1069,7 +1069,7 @@ func (h *Handler) HandleDownloadDomainUserByHashlist(w http.ResponseWriter, r *h
 	}
 
 	params := repository.CrackedHashParams{
-		Limit:  999999,
+		Limit:  0,
 		Offset: 0,
 	}
 
@@ -1108,7 +1108,7 @@ func (h *Handler) HandleDownloadDomainUserPassByHashlist(w http.ResponseWriter, 
 	}
 
 	params := repository.CrackedHashParams{
-		Limit:  999999,
+		Limit:  0,
 		Offset: 0,
 	}
 
@@ -1149,7 +1149,7 @@ func (h *Handler) HandleDownloadDomainUserByClient(w http.ResponseWriter, r *htt
 	}
 
 	params := repository.CrackedHashParams{
-		Limit:  999999,
+		Limit:  0,
 		Offset: 0,
 	}
 
@@ -1188,7 +1188,7 @@ func (h *Handler) HandleDownloadDomainUserPassByClient(w http.ResponseWriter, r 
 	}
 
 	params := repository.CrackedHashParams{
-		Limit:  999999,
+		Limit:  0,
 		Offset: 0,
 	}
 
@@ -1229,7 +1229,7 @@ func (h *Handler) HandleDownloadDomainUserByJob(w http.ResponseWriter, r *http.R
 	}
 
 	params := repository.CrackedHashParams{
-		Limit:  999999,
+		Limit:  0,
 		Offset: 0,
 	}
 
@@ -1268,7 +1268,7 @@ func (h *Handler) HandleDownloadDomainUserPassByJob(w http.ResponseWriter, r *ht
 	}
 
 	params := repository.CrackedHashParams{
-		Limit:  999999,
+		Limit:  0,
 		Offset: 0,
 	}
 
@@ -1288,7 +1288,7 @@ func (h *Handler) HandleDownloadPotfile(w http.ResponseWriter, r *http.Request) 
 	ctx := r.Context()
 
 	params := repository.CrackedHashParams{
-		Limit:  999999,
+		Limit:  0,
 		Offset: 0,
 	}
 
@@ -1329,7 +1329,7 @@ func (h *Handler) HandleDownloadPotfileByHashlist(w http.ResponseWriter, r *http
 	}
 
 	params := repository.CrackedHashParams{
-		Limit:  999999,
+		Limit:  0,
 		Offset: 0,
 	}
 
@@ -1370,7 +1370,7 @@ func (h *Handler) HandleDownloadPotfileByClient(w http.ResponseWriter, r *http.R
 	}
 
 	params := repository.CrackedHashParams{
-		Limit:  999999,
+		Limit:  0,
 		Offset: 0,
 	}
 
@@ -1411,7 +1411,7 @@ func (h *Handler) HandleDownloadPotfileByJob(w http.ResponseWriter, r *http.Requ
 	}
 
 	params := repository.CrackedHashParams{
-		Limit:  999999,
+		Limit:  0,
 		Offset: 0,
 	}
 

@@ -1032,9 +1032,12 @@ func (r *HashRepository) GetCrackedHashes(ctx context.Context, params CrackedHas
 				domain ILIKE $1
 			)
 			ORDER BY COALESCE(cracked_at, last_updated) DESC, id DESC
-			LIMIT $2 OFFSET $3
 		`
-		queryArgs = []interface{}{searchPattern, params.Limit, params.Offset}
+		queryArgs = []interface{}{searchPattern}
+		if params.Limit > 0 {
+			query += fmt.Sprintf(" LIMIT $%d OFFSET $%d", len(queryArgs)+1, len(queryArgs)+2)
+			queryArgs = append(queryArgs, params.Limit, params.Offset)
+		}
 	} else {
 		countQuery = `SELECT COUNT(*) FROM hashes WHERE is_cracked = true`
 		countArgs = nil
@@ -1044,9 +1047,12 @@ func (r *HashRepository) GetCrackedHashes(ctx context.Context, params CrackedHas
 			FROM hashes
 			WHERE is_cracked = true
 			ORDER BY COALESCE(cracked_at, last_updated) DESC, id DESC
-			LIMIT $1 OFFSET $2
 		`
-		queryArgs = []interface{}{params.Limit, params.Offset}
+		queryArgs = []interface{}{}
+		if params.Limit > 0 {
+			query += fmt.Sprintf(" LIMIT $%d OFFSET $%d", len(queryArgs)+1, len(queryArgs)+2)
+			queryArgs = append(queryArgs, params.Limit, params.Offset)
+		}
 	}
 
 	// First, get the total count
@@ -1132,9 +1138,12 @@ func (r *HashRepository) GetCrackedHashesByHashlist(ctx context.Context, hashlis
 				h.domain ILIKE $2
 			)
 			ORDER BY COALESCE(h.cracked_at, h.last_updated) DESC, h.id DESC
-			LIMIT $3 OFFSET $4
 		`
-		queryArgs = []interface{}{hashlistID, searchPattern, params.Limit, params.Offset}
+		queryArgs = []interface{}{hashlistID, searchPattern}
+		if params.Limit > 0 {
+			query += fmt.Sprintf(" LIMIT $%d OFFSET $%d", len(queryArgs)+1, len(queryArgs)+2)
+			queryArgs = append(queryArgs, params.Limit, params.Offset)
+		}
 	} else {
 		countQuery = `
 			SELECT COUNT(*)
@@ -1150,9 +1159,12 @@ func (r *HashRepository) GetCrackedHashesByHashlist(ctx context.Context, hashlis
 			JOIN hashlist_hashes hh ON h.id = hh.hash_id
 			WHERE hh.hashlist_id = $1 AND h.is_cracked = true
 			ORDER BY COALESCE(h.cracked_at, h.last_updated) DESC, h.id DESC
-			LIMIT $2 OFFSET $3
 		`
-		queryArgs = []interface{}{hashlistID, params.Limit, params.Offset}
+		queryArgs = []interface{}{hashlistID}
+		if params.Limit > 0 {
+			query += fmt.Sprintf(" LIMIT $%d OFFSET $%d", len(queryArgs)+1, len(queryArgs)+2)
+			queryArgs = append(queryArgs, params.Limit, params.Offset)
+		}
 	}
 
 	// First, get the total count
@@ -1232,9 +1244,12 @@ func (r *HashRepository) GetCrackedHashesByClient(ctx context.Context, clientID 
 				h.domain ILIKE $2
 			)
 			ORDER BY COALESCE(h.cracked_at, h.last_updated) DESC, h.id DESC
-			LIMIT $3 OFFSET $4
 		`
-		queryArgs = []interface{}{clientID, searchPattern, params.Limit, params.Offset}
+		queryArgs = []interface{}{clientID, searchPattern}
+		if params.Limit > 0 {
+			query += fmt.Sprintf(" LIMIT $%d OFFSET $%d", len(queryArgs)+1, len(queryArgs)+2)
+			queryArgs = append(queryArgs, params.Limit, params.Offset)
+		}
 	} else {
 		countQuery = `
 			SELECT COUNT(*)
@@ -1252,9 +1267,12 @@ func (r *HashRepository) GetCrackedHashesByClient(ctx context.Context, clientID 
 			JOIN hashlists hl ON hh.hashlist_id = hl.id
 			WHERE hl.client_id = $1 AND h.is_cracked = true
 			ORDER BY COALESCE(h.cracked_at, h.last_updated) DESC, h.id DESC
-			LIMIT $2 OFFSET $3
 		`
-		queryArgs = []interface{}{clientID, params.Limit, params.Offset}
+		queryArgs = []interface{}{clientID}
+		if params.Limit > 0 {
+			query += fmt.Sprintf(" LIMIT $%d OFFSET $%d", len(queryArgs)+1, len(queryArgs)+2)
+			queryArgs = append(queryArgs, params.Limit, params.Offset)
+		}
 	}
 
 	// First, get the total count
@@ -1347,9 +1365,12 @@ func (r *HashRepository) GetCrackedHashesByClientIDs(ctx context.Context, client
 				ORDER BY h.id, COALESCE(h.cracked_at, h.last_updated) DESC
 			) sub
 			ORDER BY COALESCE(sub.cracked_at, sub.last_updated) DESC, sub.id DESC
-			LIMIT $3 OFFSET $4
 		`
-		queryArgs = []interface{}{pq.Array(idStrs), searchPattern, params.Limit, params.Offset}
+		queryArgs = []interface{}{pq.Array(idStrs), searchPattern}
+		if params.Limit > 0 {
+			query += fmt.Sprintf(" LIMIT $%d OFFSET $%d", len(queryArgs)+1, len(queryArgs)+2)
+			queryArgs = append(queryArgs, params.Limit, params.Offset)
+		}
 	} else {
 		countQuery = `
 			SELECT COUNT(DISTINCT h.id)
@@ -1371,9 +1392,12 @@ func (r *HashRepository) GetCrackedHashesByClientIDs(ctx context.Context, client
 				ORDER BY h.id, COALESCE(h.cracked_at, h.last_updated) DESC
 			) sub
 			ORDER BY COALESCE(sub.cracked_at, sub.last_updated) DESC, sub.id DESC
-			LIMIT $2 OFFSET $3
 		`
-		queryArgs = []interface{}{pq.Array(idStrs), params.Limit, params.Offset}
+		queryArgs = []interface{}{pq.Array(idStrs)}
+		if params.Limit > 0 {
+			query += fmt.Sprintf(" LIMIT $%d OFFSET $%d", len(queryArgs)+1, len(queryArgs)+2)
+			queryArgs = append(queryArgs, params.Limit, params.Offset)
+		}
 	}
 
 	var totalCount int64
@@ -1451,9 +1475,12 @@ func (r *HashRepository) GetCrackedHashesByJob(ctx context.Context, jobID uuid.U
 				h.domain ILIKE $2
 			)
 			ORDER BY COALESCE(h.cracked_at, h.last_updated) DESC, h.id DESC
-			LIMIT $3 OFFSET $4
 		`
-		queryArgs = []interface{}{jobID, searchPattern, params.Limit, params.Offset}
+		queryArgs = []interface{}{jobID, searchPattern}
+		if params.Limit > 0 {
+			query += fmt.Sprintf(" LIMIT $%d OFFSET $%d", len(queryArgs)+1, len(queryArgs)+2)
+			queryArgs = append(queryArgs, params.Limit, params.Offset)
+		}
 	} else {
 		countQuery = `
 			SELECT COUNT(*)
@@ -1469,9 +1496,12 @@ func (r *HashRepository) GetCrackedHashesByJob(ctx context.Context, jobID uuid.U
 			JOIN job_tasks jt ON jt.id = h.cracked_by_task_id
 			WHERE jt.job_execution_id = $1 AND h.is_cracked = true
 			ORDER BY COALESCE(h.cracked_at, h.last_updated) DESC, h.id DESC
-			LIMIT $2 OFFSET $3
 		`
-		queryArgs = []interface{}{jobID, params.Limit, params.Offset}
+		queryArgs = []interface{}{jobID}
+		if params.Limit > 0 {
+			query += fmt.Sprintf(" LIMIT $%d OFFSET $%d", len(queryArgs)+1, len(queryArgs)+2)
+			queryArgs = append(queryArgs, params.Limit, params.Offset)
+		}
 	}
 
 	// First, get the total count
