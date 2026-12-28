@@ -41,6 +41,30 @@ export interface ImportUrlPanelProps {
 }
 
 const POLL_INTERVAL_MS = 1000;
+// Upper bound on a single status request. The shared API client sets no
+// timeout, so without this a stalled GET would hold the serialize guard and
+// freeze all further polling. On timeout the request is treated as a failed
+// poll and the guard is released so polling can recover.
+const POLL_TIMEOUT_MS = 10000;
+
+// Reject if the promise does not settle within ms. A late settlement of the
+// original promise is swallowed so it cannot surface as an unhandled rejection.
+function withTimeout<T>(p: Promise<T>, ms: number): Promise<T> {
+  p.catch(() => {});
+  return new Promise<T>((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error('status request timed out')), ms);
+    p.then(
+      (v) => {
+        clearTimeout(timer);
+        resolve(v);
+      },
+      (e) => {
+        clearTimeout(timer);
+        reject(e);
+      },
+    );
+  });
+}
 
 export default function ImportUrlPanel({ onKickOff, fetchStatus, onComplete, children }: ImportUrlPanelProps) {
   const { t } = useTranslation('admin');
@@ -92,7 +116,7 @@ export default function ImportUrlPanel({ onKickOff, fetchStatus, onComplete, chi
     }
     inFlightRef.current = true;
     try {
-      const s = await fetchStatus(id);
+      const s = await withTimeout(fetchStatus(id), POLL_TIMEOUT_MS);
       // Discard the response if this import attempt has been superseded
       // (reset, unmount, or a resubmission started a new generation).
       if (generation !== generationRef.current) {

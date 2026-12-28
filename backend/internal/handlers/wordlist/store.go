@@ -137,7 +137,19 @@ func (h *Handler) finalizeWordlist(ctx context.Context, userID uuid.UUID, p word
 		debug.Error("finalizeWordlist: failed to create destination directory: %v", err)
 		return nil, httputil.Errorf(http.StatusInternalServerError, "Failed to create directory")
 	}
+	// For a replacement, keep a rollback copy of the existing file so a failed
+	// DB update can restore the prior content (file and row stay consistent).
+	var restoreBackup string
+	if isUpdate {
+		restoreBackup, err = fsutil.BackupForReplace(destPath)
+		if err != nil {
+			os.Remove(p.TempPath)
+			debug.Error("finalizeWordlist: failed to back up existing wordlist file: %v", err)
+			return nil, httputil.Errorf(http.StatusInternalServerError, "Failed to save file")
+		}
+	}
 	if err := fsutil.MoveFileIntoPlace(p.TempPath, destPath); err != nil {
+		fsutil.DiscardBackup(restoreBackup) // move failure leaves the old file intact
 		debug.Error("finalizeWordlist: %v", err)
 		return nil, httputil.Errorf(http.StatusInternalServerError, "Failed to save file")
 	}
@@ -156,6 +168,7 @@ func (h *Handler) finalizeWordlist(ctx context.Context, userID uuid.UUID, p word
 			Tags:         append(p.Tags, "updated"),
 		}
 		if _, err := h.manager.UpdateWordlist(ctx, existingByName.ID, updateReq, userID); err != nil {
+			fsutil.RestoreBackup(restoreBackup, destPath) // put the prior content back
 			debug.Error("finalizeWordlist: failed to update existing wordlist: %v", err)
 			return nil, httputil.Errorf(http.StatusInternalServerError, "Failed to update existing wordlist")
 		}
@@ -164,9 +177,11 @@ func (h *Handler) finalizeWordlist(ctx context.Context, userID uuid.UUID, p word
 		// file. Word count is recalculated by the async verification pass
 		// (new uploads also start at 0 here).
 		if err := h.manager.UpdateWordlistFileInfo(ctx, existingByName.ID, p.MD5Hash, p.FileSize); err != nil {
+			fsutil.RestoreBackup(restoreBackup, destPath)
 			debug.Error("finalizeWordlist: failed to update wordlist file info: %v", err)
 			return nil, httputil.Errorf(http.StatusInternalServerError, "Failed to update wordlist file info")
 		}
+		fsutil.DiscardBackup(restoreBackup)
 		wordlistObj = existingByName
 		wordlistObj.MD5Hash = p.MD5Hash
 		wordlistObj.FileSize = p.FileSize

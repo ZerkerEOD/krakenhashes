@@ -126,16 +126,22 @@ func (e *statusError) Error() string {
 // blocked, via egress.ValidateOutboundURL and egress.SecureClient on every
 // redirect hop. Do not "harden" this by rejecting private ranges; that would
 // break the intended self-hosted use case.
-func httpClient(timeout time.Duration) *http.Client {
-	// Disable transparent response decompression so imports store the exact
-	// bytes the origin served: a .gz URL stays gzip on disk, a user-supplied
-	// checksum matches the served file, and the size cap counts real
-	// transferred bytes rather than an inflated body. SecureClient preserves
-	// this transport (it only sets CheckRedirect), keeping egress validation
-	// on every hop.
+// importTransport is a process-wide transport shared by every import. It
+// disables transparent response decompression so imports store the exact bytes
+// the origin served (a .gz URL stays gzip on disk, a user-supplied checksum
+// matches the served file, and the size cap counts real transferred bytes),
+// while reusing a single connection pool across imports instead of leaking a
+// fresh pool per download.
+var importTransport = func() *http.Transport {
 	tr := http.DefaultTransport.(*http.Transport).Clone()
 	tr.DisableCompression = true
-	return egress.SecureClient(&http.Client{Timeout: timeout, Transport: tr})
+	return tr
+}()
+
+func httpClient(timeout time.Duration) *http.Client {
+	// SecureClient preserves this transport (it only sets CheckRedirect),
+	// keeping egress validation on every hop.
+	return egress.SecureClient(&http.Client{Timeout: timeout, Transport: importTransport})
 }
 
 // FetchToTempFile downloads rawURL into a temp file and returns its details.

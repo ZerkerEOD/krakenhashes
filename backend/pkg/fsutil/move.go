@@ -60,3 +60,52 @@ func MoveFileIntoPlace(src, dst string) error {
 	os.Remove(src)
 	return nil
 }
+
+// BackupForReplace copies an existing file to a sibling temp file so the
+// original can be restored if an in-place replace must be rolled back (e.g. a
+// database update fails after the new content is placed). It returns the
+// backup path, or "" when the file does not exist (nothing to back up).
+func BackupForReplace(path string) (string, error) {
+	src, err := os.Open(path)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return "", nil
+		}
+		return "", err
+	}
+	defer src.Close()
+
+	bak, err := os.CreateTemp(filepath.Dir(path), ".kh_bak_*")
+	if err != nil {
+		return "", err
+	}
+	if _, err := io.Copy(bak, src); err != nil {
+		bak.Close()
+		os.Remove(bak.Name())
+		return "", err
+	}
+	if err := bak.Close(); err != nil {
+		os.Remove(bak.Name())
+		return "", err
+	}
+	return bak.Name(), nil
+}
+
+// RestoreBackup undoes an in-place replace by moving the backup produced by
+// BackupForReplace back onto dst. When backup is "" (there was no prior file)
+// it removes dst so the destination returns to not existing. The backup sits in
+// dst's directory, so the rename stays on one filesystem.
+func RestoreBackup(backup, dst string) error {
+	if backup == "" {
+		return os.Remove(dst)
+	}
+	return os.Rename(backup, dst)
+}
+
+// DiscardBackup removes a backup produced by BackupForReplace after a
+// successful replace. A "" backup is a no-op.
+func DiscardBackup(backup string) {
+	if backup != "" {
+		os.Remove(backup)
+	}
+}

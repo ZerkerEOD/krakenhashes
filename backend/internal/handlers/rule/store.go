@@ -204,10 +204,21 @@ func (h *Handler) finalizeRule(ctx context.Context, userID uuid.UUID, p ruleStor
 
 	// Place the file BEFORE creating/updating the database row. If placement
 	// failed after a row was written, the row's checksum would make a later
-	// retry look like a duplicate while no file exists. Moving first keeps
-	// row creation and file placement failure-atomic. MoveFileIntoPlace
-	// consumes the temp file on every path.
+	// retry look like a duplicate while no file exists. Moving first keeps row
+	// creation and file placement failure-atomic. For a replacement, keep a
+	// rollback copy of the existing file so a failed DB update can restore the
+	// prior content. MoveFileIntoPlace consumes the temp file on every path.
+	var restoreBackup string
+	if isUpdate {
+		restoreBackup, err = fsutil.BackupForReplace(finalPath)
+		if err != nil {
+			os.Remove(p.TempPath)
+			debug.Error("finalizeRule: failed to back up existing rule file: %v", err)
+			return nil, httputil.Errorf(http.StatusInternalServerError, "Failed to save file")
+		}
+	}
 	if err := fsutil.MoveFileIntoPlace(p.TempPath, finalPath); err != nil {
+		fsutil.DiscardBackup(restoreBackup) // move failure leaves the old file intact
 		debug.Error("finalizeRule: %v", err)
 		return nil, httputil.Errorf(http.StatusInternalServerError, "Failed to save file")
 	}
@@ -225,6 +236,7 @@ func (h *Handler) finalizeRule(ctx context.Context, userID uuid.UUID, p ruleStor
 			Tags:        append(p.Tags, "updated"),
 		}
 		if _, err := h.manager.UpdateRule(ctx, existingByName.ID, updateReq, userID); err != nil {
+			fsutil.RestoreBackup(restoreBackup, finalPath) // put the prior content back
 			debug.Error("finalizeRule: failed to update existing rule: %v", err)
 			return nil, httputil.Errorf(http.StatusInternalServerError, "Failed to update existing rule")
 		}
@@ -232,9 +244,11 @@ func (h *Handler) finalizeRule(ctx context.Context, userID uuid.UUID, p ruleStor
 		// metadata so the stored checksum/size describe the replaced file
 		// instead of the previous content.
 		if err := h.manager.UpdateRuleFileInfo(ctx, existingByName.ID, md5Hash, fileSize); err != nil {
+			fsutil.RestoreBackup(restoreBackup, finalPath)
 			debug.Error("finalizeRule: failed to update rule file info: %v", err)
 			return nil, httputil.Errorf(http.StatusInternalServerError, "Failed to update rule file info")
 		}
+		fsutil.DiscardBackup(restoreBackup)
 		ruleObj = existingByName
 		ruleObj.MD5Hash = md5Hash
 		ruleObj.FileSize = fileSize
