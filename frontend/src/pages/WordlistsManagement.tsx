@@ -78,6 +78,9 @@ export default function WordlistsManagement() {
   const [selectedWordlistType, setSelectedWordlistType] = useState<WordlistType>(WordlistType.GENERAL);
   const [uploadTab, setUploadTab] = useState(0); // 0 = file upload, 1 = import from URL (GH #157)
   const [isLoading, setIsLoading] = useState(false);
+  // True while a URL import is active in the panel; blocks dialog dismissal and
+  // tab changes that would unmount the panel and lose its completion tracking.
+  const [urlImportBusy, setUrlImportBusy] = useState(false);
   const [deleteDialogOpen, setDeleteDialogOpen] = useState(false);
   const [wordlistToDelete, setWordlistToDelete] = useState<{id: string, name: string} | null>(null);
   const [deletionImpact, setDeletionImpact] = useState<DeletionImpact | null>(null);
@@ -735,7 +738,7 @@ export default function WordlistsManagement() {
       {/* Upload Dialog */}
       <Dialog
         open={uploadDialogOpen}
-        onClose={() => !isLoading && setUploadDialogOpen(false)}
+        onClose={() => !isLoading && !urlImportBusy && setUploadDialogOpen(false)}
         maxWidth="md"
         fullWidth
       >
@@ -744,17 +747,17 @@ export default function WordlistsManagement() {
           <Tabs
             value={uploadTab}
             onChange={(_e, v: number) => {
-              // Block switching tabs while a file upload is in flight: its
-              // completion handler closes this dialog and would discard a
-              // URL-import panel (and its progress) started on the other tab.
-              if (!isLoading) {
+              // Block switching tabs while a file upload or URL import is in
+              // flight: switching unmounts the active panel and discards its
+              // progress/completion tracking.
+              if (!isLoading && !urlImportBusy) {
                 setUploadTab(v);
               }
             }}
             sx={{ mb: 2 }}
           >
-            <Tab label={t('wordlists.dialogs.upload.tab') as string} disabled={isLoading} />
-            <Tab label={t('wordlists.dialogs.importUrl.tab') as string} disabled={isLoading} />
+            <Tab label={t('wordlists.dialogs.upload.tab') as string} disabled={isLoading || urlImportBusy} />
+            <Tab label={t('wordlists.dialogs.importUrl.tab') as string} disabled={isLoading || urlImportBusy} />
           </Tabs>
           {uploadTab === 0 ? (
             <FileUpload
@@ -787,6 +790,7 @@ export default function WordlistsManagement() {
               onKickOff={handleImportKickoff}
               fetchStatus={handleImportStatus}
               onComplete={handleImportComplete}
+              onBusyChange={setUrlImportBusy}
             >
               <FormControl fullWidth>
                 <InputLabel id="import-wordlist-type-label">{t('wordlists.fields.wordlistType') as string}</InputLabel>
@@ -807,7 +811,7 @@ export default function WordlistsManagement() {
           )}
         </DialogContent>
         <DialogActions>
-          <Button onClick={() => setUploadDialogOpen(false)} color="primary" disabled={isLoading}>
+          <Button onClick={() => setUploadDialogOpen(false)} color="primary" disabled={isLoading || urlImportBusy}>
             {t('common.cancel') as string}
           </Button>
         </DialogActions>

@@ -36,6 +36,10 @@ export interface ImportUrlPanelProps {
   fetchStatus: (importId: string, signal?: AbortSignal) => Promise<ImportStatus>;
   /** Called once the import reaches a terminal state. */
   onComplete: (status: ImportStatus) => void;
+  /** Notifies the parent whenever an import is active (busy). The parent uses
+   *  this to block dialog dismissal and tab changes that would unmount the
+   *  panel and discard its poll tracking mid-import. */
+  onBusyChange?: (busy: boolean) => void;
   /** Optional extra form fields (type selectors etc.), rendered above Name. */
   children?: React.ReactNode;
 }
@@ -47,7 +51,7 @@ const POLL_INTERVAL_MS = 1000;
 // the poll is treated as a miss, so polling can recover.
 const POLL_TIMEOUT_MS = 10000;
 
-export default function ImportUrlPanel({ onKickOff, fetchStatus, onComplete, children }: ImportUrlPanelProps) {
+export default function ImportUrlPanel({ onKickOff, fetchStatus, onComplete, onBusyChange, children }: ImportUrlPanelProps) {
   const { t } = useTranslation('admin');
 
   const [url, setUrl] = useState('');
@@ -64,6 +68,7 @@ export default function ImportUrlPanel({ onKickOff, fetchStatus, onComplete, chi
   const activeRef = useRef(false);
   const failuresRef = useRef(0);
   const completedRef = useRef(onComplete);
+  const onBusyChangeRef = useRef(onBusyChange);
   // Monotonic token identifying the current import attempt. Incremented on
   // every new submit, on reset, and on unmount so that a late async
   // continuation from a superseded attempt can detect it is stale and avoid
@@ -73,21 +78,31 @@ export default function ImportUrlPanel({ onKickOff, fetchStatus, onComplete, chi
   // poll fires, so an older in-flight response cannot clobber a newer one.
   const inFlightRef = useRef(false);
 
-  // Keep the completion callback fresh without re-triggering effects.
+  // Keep the callbacks fresh without re-triggering effects.
   useEffect(() => {
     completedRef.current = onComplete;
-  }, [onComplete]);
+    onBusyChangeRef.current = onBusyChange;
+  }, [onComplete, onBusyChange]);
 
   // Invalidate any in-flight continuation when the panel unmounts, so a late
-  // response cannot call onComplete and close whatever dialog is now shown.
+  // response cannot call onComplete and close whatever dialog is now shown. Also
+  // clear the parent's busy flag so it cannot stay locked after unmount.
   useEffect(() => {
     return () => {
       generationRef.current += 1;
       activeRef.current = false;
+      onBusyChangeRef.current?.(false);
     };
   }, []);
 
   const isActive = status?.state === 'downloading' || status?.state === 'processing';
+
+  // Report busy state so the parent can block dialog dismissal and tab changes
+  // while an import is active (closing would unmount the panel and discard its
+  // poll tracking, so completion/duplicate would go unreported).
+  useEffect(() => {
+    onBusyChangeRef.current?.(submitting || isActive);
+  }, [submitting, isActive]);
 
   const tick = useCallback(async (id: string, generation: number) => {
     // Serialize: skip if a previous status request has not settled yet, so a
@@ -137,7 +152,14 @@ export default function ImportUrlPanel({ onKickOff, fetchStatus, onComplete, chi
       }
     } finally {
       clearTimeout(timeout);
-      inFlightRef.current = false;
+      // Only release the guard for the current attempt. A superseded request
+      // (reset/resubmit started a new generation) must not clear a guard the
+      // newer in-flight request now owns, or overlapping polls could race and
+      // a stale response overwrite a terminal state. Reset clears the guard for
+      // the new generation itself.
+      if (generation === generationRef.current) {
+        inFlightRef.current = false;
+      }
     }
   }, [fetchStatus, t]);
 

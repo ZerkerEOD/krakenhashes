@@ -83,6 +83,7 @@ api.interceptors.request.use((config) => {
     // Progress/status polling endpoints (partial match)
     config.url?.includes('/processing-progress') ||
     config.url?.includes('/deletion-progress') ||
+    config.url?.includes('/import-url/') || // URL-import status polling (GH #157); matches the status GET, not the kickoff POST
     config.url?.includes('/metrics') ||
     // GET requests to list/polling endpoints
     (config.method?.toLowerCase() === 'get' && (
