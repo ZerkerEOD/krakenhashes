@@ -117,6 +117,17 @@ func RedactURL(rawURL string) string {
 	return safe.String()
 }
 
+// redactedTransportError renders an http.Client transport error without the
+// full URL it embeds (a *url.Error carries the request URL with its query
+// tokens / credentials — CWE-532), keeping the underlying cause for diagnostics.
+func redactedTransportError(rawURL string, err error) error {
+	var uerr *url.Error
+	if errors.As(err, &uerr) {
+		return fmt.Errorf("download failed for %s: %v", RedactURL(rawURL), uerr.Err)
+	}
+	return fmt.Errorf("download failed for %s: %v", RedactURL(rawURL), err)
+}
+
 // contentDispositionFilename extracts the filename parameter from a
 // Content-Disposition header, or "" when absent/unparseable.
 func contentDispositionFilename(header string) string {
@@ -155,23 +166,22 @@ func (e *statusError) Error() string {
 // blocked, via egress.ValidateOutboundURL and egress.SecureClient on every
 // redirect hop. Do not "harden" this by rejecting private ranges; that would
 // break the intended self-hosted use case.
-// importTransport is a process-wide transport shared by every import. It
-// disables transparent response decompression so imports store the exact bytes
-// the origin served (a .gz URL stays gzip on disk, a user-supplied checksum
-// matches the served file, and the size cap counts real transferred bytes),
-// while reusing a single connection pool across imports instead of leaking a
-// fresh pool per download.
-var importTransport = func() *http.Transport {
-	tr := http.DefaultTransport.(*http.Transport).Clone()
-	tr.DisableCompression = true
-	return tr
-}()
-
-func httpClient(timeout time.Duration) *http.Client {
-	// SecureClient preserves this transport (it only sets CheckRedirect),
-	// keeping egress validation on every hop.
-	return egress.SecureClient(&http.Client{Timeout: timeout, Transport: importTransport})
-}
+// importClient is the one egress-protected HTTP client shared by every import.
+// Building it once keeps a single connection pool; SecureClient installs the
+// egress redirect policy and a validated-address-pinning dialer (DNS-rebinding
+// defense). Its transport disables transparent response decompression so
+// imports store the exact bytes the origin served (a .gz URL stays gzip on
+// disk, a user-supplied checksum matches the served file, and the size cap
+// counts real transferred bytes). The per-request time limit is enforced via
+// the request context, so the client timeout is a generous backstop only.
+var importClient = egress.SecureClient(&http.Client{
+	Timeout: ImportTimeout,
+	Transport: func() *http.Transport {
+		tr := http.DefaultTransport.(*http.Transport).Clone()
+		tr.DisableCompression = true
+		return tr
+	}(),
+})
 
 // FetchToTempFile downloads rawURL into a temp file and returns its details.
 // Every hop (initial URL and each redirect) is validated by the egress
@@ -204,16 +214,19 @@ func FetchToTempFile(ctx context.Context, rawURL string, opts FetchOptions) (*Fe
 
 	req, err := http.NewRequestWithContext(dlCtx, http.MethodGet, rawURL, nil)
 	if err != nil {
-		return nil, fmt.Errorf("invalid URL: %w", err)
+		// The construction error embeds the raw URL; report only the redacted form.
+		return nil, fmt.Errorf("invalid import URL %s", RedactURL(rawURL))
 	}
 	// Identify ourselves; some hosts 403 default Go user agents.
 	req.Header.Set("User-Agent", "KrakenHashes-Importer/1.0")
 
-	resp, err := httpClient(timeout).Do(req)
+	resp, err := importClient.Do(req)
 	if err != nil {
-		// Redirect-policy rejections bubble up wrapped inside *url.Error with
-		// the SecureClient message ("... rejected by egress policy") intact.
-		return nil, fmt.Errorf("download failed: %w", err)
+		// A transport error is a *url.Error carrying the full URL (query tokens /
+		// credentials); report only the redacted URL plus the underlying cause.
+		// Redirect-policy rejections keep their "... rejected by egress policy"
+		// message, which is host-only.
+		return nil, redactedTransportError(rawURL, err)
 	}
 	defer resp.Body.Close()
 

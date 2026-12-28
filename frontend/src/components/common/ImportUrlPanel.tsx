@@ -64,6 +64,10 @@ export default function ImportUrlPanel({ onKickOff, fetchStatus, onComplete, onB
   const [status, setStatus] = useState<ImportStatus | null>(null);
   const [importId, setImportId] = useState<string | null>(null);
   const [kickoffError, setKickoffError] = useState<string | null>(null);
+  // Set after repeated status-poll failures. This is a retryable *connection*
+  // problem, kept separate from a terminal ImportStatus: the server-side import
+  // may still be running, so we do not report it as a failed import.
+  const [connectionLost, setConnectionLost] = useState(false);
 
   const activeRef = useRef(false);
   const failuresRef = useRef(0);
@@ -101,7 +105,7 @@ export default function ImportUrlPanel({ onKickOff, fetchStatus, onComplete, onB
   // read — and a failed first read — where isActive alone would be false and
   // would briefly unlock the dialog mid-import.
   const importInProgress =
-    importId !== null && status?.state !== 'completed' && status?.state !== 'failed';
+    importId !== null && !connectionLost && status?.state !== 'completed' && status?.state !== 'failed';
 
   // Report busy state so the parent can block dialog dismissal and tab changes
   // while an import is active (closing would unmount the panel and discard its
@@ -130,6 +134,7 @@ export default function ImportUrlPanel({ onKickOff, fetchStatus, onComplete, onB
         return;
       }
       failuresRef.current = 0;
+      setConnectionLost(false);
       setStatus(s);
       if ((s.state === 'completed' || s.state === 'failed') && activeRef.current) {
         activeRef.current = false;
@@ -139,22 +144,14 @@ export default function ImportUrlPanel({ onKickOff, fetchStatus, onComplete, onB
       if (generation !== generationRef.current) {
         return;
       }
-      // Transient polling errors (network blips, timeouts) are tolerated. A
-      // persistent miss (e.g. the backend restarted and dropped the in-memory
-      // record) is converted into a failure so the UI cannot poll forever.
+      // A failed status read is a retryable connection error, not evidence the
+      // server-side import failed. After several consecutive misses surface a
+      // connection warning (which releases the dialog lock so the user is not
+      // trapped) but keep polling and keep the import id, so a recovered
+      // connection still reports the real terminal result.
       failuresRef.current += 1;
-      if (failuresRef.current >= 10 && activeRef.current) {
-        activeRef.current = false;
-        const s: ImportStatus = {
-          import_id: id,
-          state: 'failed',
-          downloaded_bytes: 0,
-          total_bytes: 0,
-          percent: 0,
-          error: t('wordlists.dialogs.importUrl.lost') as string,
-        };
-        setStatus(s);
-        completedRef.current(s);
+      if (failuresRef.current >= 10) {
+        setConnectionLost(true);
       }
     } finally {
       clearTimeout(timeout);
@@ -200,6 +197,7 @@ export default function ImportUrlPanel({ onKickOff, fetchStatus, onComplete, onB
     setKickoffError(null);
     setStatus(null);
     setImportId(null);
+    setConnectionLost(false);
     try {
       const req: Parameters<typeof onKickOff>[0] = { url: url.trim() };
       if (name.trim()) {
@@ -247,6 +245,7 @@ export default function ImportUrlPanel({ onKickOff, fetchStatus, onComplete, onB
     failuresRef.current = 0;
     setImportId(null);
     setStatus(null);
+    setConnectionLost(false);
     setKickoffError(null);
     setUrl('');
     setName('');
@@ -352,6 +351,10 @@ export default function ImportUrlPanel({ onKickOff, fetchStatus, onComplete, onB
         <Alert severity="error">{status.error || (t('wordlists.dialogs.importUrl.failed') as string)}</Alert>
       )}
 
+      {connectionLost && status?.state !== 'completed' && status?.state !== 'failed' && (
+        <Alert severity="warning">{t('wordlists.dialogs.importUrl.lost') as string}</Alert>
+      )}
+
       <Box sx={{ display: 'flex', gap: 1, justifyContent: 'flex-end', alignItems: 'center' }}>
         {(submitting || importInProgress) && <CircularProgress size={20} />}
         {/* No reset/close while an import is in progress: abandoning it would
@@ -360,7 +363,7 @@ export default function ImportUrlPanel({ onKickOff, fetchStatus, onComplete, onB
             after a failure. */}
         {!importInProgress && (
           <>
-            {status?.state === 'failed' && (
+            {(status?.state === 'failed' || connectionLost) && (
               <Button onClick={handleReset} color="inherit">
                 {t('wordlists.dialogs.importUrl.clear') as string}
               </Button>

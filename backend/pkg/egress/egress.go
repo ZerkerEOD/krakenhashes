@@ -18,10 +18,12 @@
 package egress
 
 import (
+	"context"
 	"fmt"
 	"net"
 	"net/http"
 	"net/url"
+	"time"
 )
 
 // ValidateOutboundURL checks rawURL against the egress policy. The hostname is
@@ -82,15 +84,24 @@ func allowedIP(ip net.IP) bool {
 	return true
 }
 
-// SecureClient returns a client whose redirects are re-validated against the
-// egress policy, so a permitted initial URL cannot bounce a request into
-// loopback or link-local space. The returned client shares the timeout and
-// transport of the one passed in.
+// SecureClient returns a client that enforces the egress policy on every
+// connection it makes:
+//   - Redirects are re-validated, so a permitted initial URL cannot bounce a
+//     request into loopback or link-local space.
+//   - The dialer resolves, validates, and pins the destination address, so a
+//     DNS answer that changes between policy validation and the actual
+//     connection cannot slip the request onto a disallowed address
+//     (DNS-rebinding SSRF, CWE-918).
+//
+// The returned client keeps the timeout of the one passed in and a pinned clone
+// of its transport. Build one SecureClient and reuse it to keep the underlying
+// connection pool.
 func SecureClient(client *http.Client) *http.Client {
 	if client == nil {
 		client = &http.Client{}
 	}
 	clone := *client
+	clone.Transport = pinnedTransport(clone.Transport)
 	clone.CheckRedirect = func(req *http.Request, via []*http.Request) error {
 		if len(via) >= 10 {
 			return fmt.Errorf("stopped after 10 redirects")
@@ -101,4 +112,58 @@ func SecureClient(client *http.Client) *http.Client {
 		return nil
 	}
 	return &clone
+}
+
+// pinnedTransport returns a transport whose DialContext resolves the host,
+// rejects the connection if any resolved address is disallowed, and then dials a
+// validated address directly. Pinning the dial to an already-checked address
+// closes the window between ValidateOutboundURL and the transport's own name
+// resolution that a DNS-rebinding attacker could otherwise exploit.
+//
+// A nil transport is treated as http.DefaultTransport. A non-*http.Transport
+// round tripper is returned unchanged (a custom RoundTripper owns its own
+// dialing; we cannot safely rewrite it).
+func pinnedTransport(base http.RoundTripper) http.RoundTripper {
+	var tr *http.Transport
+	switch b := base.(type) {
+	case *http.Transport:
+		tr = b.Clone()
+	case nil:
+		tr = http.DefaultTransport.(*http.Transport).Clone()
+	default:
+		return base
+	}
+
+	dialer := &net.Dialer{Timeout: 30 * time.Second, KeepAlive: 30 * time.Second}
+	tr.DialContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
+		host, port, err := net.SplitHostPort(addr)
+		if err != nil {
+			return nil, err
+		}
+		addresses, err := resolveHost(host)
+		if err != nil {
+			return nil, fmt.Errorf("resolve %q: %w", host, err)
+		}
+		// Reject if ANY resolved address is disallowed (matches
+		// ValidateOutboundURL), then connect to a validated address directly.
+		for _, ip := range addresses {
+			if !allowedIP(ip) {
+				return nil, fmt.Errorf("host %q resolves to disallowed address %s", host, ip)
+			}
+		}
+		var lastErr error
+		for _, ip := range addresses {
+			conn, derr := dialer.DialContext(ctx, network, net.JoinHostPort(ip.String(), port))
+			if derr != nil {
+				lastErr = derr
+				continue
+			}
+			return conn, nil
+		}
+		if lastErr != nil {
+			return nil, lastErr
+		}
+		return nil, fmt.Errorf("no address to dial for %q", host)
+	}
+	return tr
 }
