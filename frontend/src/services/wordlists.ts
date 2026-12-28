@@ -10,6 +10,8 @@ import {
   WordlistFilter,
   CreateFilteredWordlistRequest,
   FilterPreviewResponse,
+  ImportWordlistFromUrlRequest,
+  ImportStatus,
 } from '../types/wordlists';
 
 // Get all wordlists with optional filtering
@@ -118,3 +120,17 @@ export const regenerateFilteredWordlist = (id: string) =>
 // List the filtered wordlists derived from a parent wordlist.
 export const getFilteredChildren = (parentId: string) =>
   api.get<Wordlist[]>(`/api/wordlists/${parentId}/filtered`, { withCredentials: true });
+
+// --- Import from URL (GH #157) ---
+
+// Kick off a background download of a wordlist from a URL. Resolves with the
+// import id to poll via getWordlistImportStatus.
+export const importWordlistFromUrl = (req: ImportWordlistFromUrlRequest) =>
+  // Bounded: a stalled kickoff must not hold the dialog's busy lock forever
+  // (polling, with its own timeout, only starts after this resolves).
+  api.post<{ import_id: string }>('/api/wordlists/import-url', req, { withCredentials: true, timeout: 30000 });
+
+// Poll the status of a background wordlist import. Scoped to the owning
+// user: another user's (or an expired) import id yields 404.
+export const getWordlistImportStatus = (importId: string, signal?: AbortSignal) =>
+  api.get<ImportStatus>(`/api/wordlists/import-url/${importId}/status`, { withCredentials: true, signal });

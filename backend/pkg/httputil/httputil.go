@@ -2,6 +2,7 @@ package httputil
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -32,6 +33,38 @@ func ReadFormField(r io.Reader) (string, error) {
 // ErrorResponse represents an error response
 type ErrorResponse struct {
 	Error string `json:"error"`
+}
+
+// HTTPError pairs an HTTP status with a user-facing message so lower layers
+// (e.g. shared finalize pipelines for upload and URL import) can propagate
+// response intent without every caller re-mapping error strings. Handle it
+// with RespondHTTPError or match on the type for custom handling.
+type HTTPError struct {
+	Code    int
+	Message string
+}
+
+// Error implements the error interface.
+func (e *HTTPError) Error() string {
+	return e.Message
+}
+
+// Errorf builds an *HTTPError with a formatted message.
+func Errorf(code int, format string, args ...interface{}) *HTTPError {
+	return &HTTPError{Code: code, Message: fmt.Sprintf(format, args...)}
+}
+
+// RespondHTTPError writes err as a JSON error response. A nil err is a no-op.
+func RespondHTTPError(w http.ResponseWriter, err error) {
+	if err == nil {
+		return
+	}
+	var he *HTTPError
+	if errors.As(err, &he) {
+		RespondWithError(w, he.Code, he.Message)
+		return
+	}
+	RespondWithError(w, http.StatusInternalServerError, err.Error())
 }
 
 // RespondWithError sends an error response with the given status code and message

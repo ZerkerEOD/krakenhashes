@@ -9,14 +9,13 @@ import (
 	"mime"
 	"net/http"
 	"os"
-	"path/filepath"
 	"strconv"
 	"strings"
 
 	"github.com/ZerkerEOD/krakenhashes/backend/internal/models"
+	"github.com/ZerkerEOD/krakenhashes/backend/internal/urlimport"
 	"github.com/ZerkerEOD/krakenhashes/backend/internal/wordlist"
 	"github.com/ZerkerEOD/krakenhashes/backend/pkg/debug"
-	"github.com/ZerkerEOD/krakenhashes/backend/pkg/fsutil"
 	"github.com/ZerkerEOD/krakenhashes/backend/pkg/httputil"
 	"github.com/google/uuid"
 	"github.com/gorilla/mux"
@@ -27,6 +26,7 @@ import (
 type Handler struct {
 	manager        wordlist.Manager
 	potfileService PotfileService
+	imports        *urlimport.Registry
 }
 
 // PotfileService interface for potfile operations
@@ -34,11 +34,14 @@ type PotfileService interface {
 	UpdatePotfileMetadata(ctx context.Context) error
 }
 
-// NewHandler creates a new wordlist handler
-func NewHandler(manager wordlist.Manager, potfileService PotfileService) *Handler {
+// NewHandler creates a new wordlist handler. imports tracks background
+// URL-import lifecycles (GH #157); pass a shared registry to scope imports
+// across resource types.
+func NewHandler(manager wordlist.Manager, potfileService PotfileService, imports *urlimport.Registry) *Handler {
 	return &Handler{
 		manager:        manager,
 		potfileService: potfileService,
+		imports:        imports,
 	}
 }
 
@@ -142,13 +145,11 @@ func (h *Handler) HandleAddWordlist(w http.ResponseWriter, r *http.Request) {
 
 	// Variables to collect form fields
 	var (
-		name, description, wordlistType, format, tagsStr string
-		fileName                                         string
-		destFile                                         *os.File
-		destPath                                         string
-		fileNamePath                                     string
-		md5Hash                                          string
-		fileSize                                         int64
+		name, description, wordlistType, tagsStr string
+		fileName                                 string
+		tempPath                                 string
+		md5Hash                                  string
+		fileSize                                 int64
 	)
 
 	// Register handlers for form fields
@@ -182,16 +183,6 @@ func (h *Handler) HandleAddWordlist(w http.ResponseWriter, r *http.Request) {
 		return nil
 	})
 
-	parser.Register("format", func(r io.Reader, header formstream.Header) error {
-		v, err := httputil.ReadFormField(r)
-		if err != nil {
-			return err
-		}
-		format = v
-		debug.Info("HandleAddWordlist: Received format: %s", format)
-		return nil
-	})
-
 	parser.Register("tags", func(r io.Reader, header formstream.Header) error {
 		v, err := httputil.ReadFormField(r)
 		if err != nil {
@@ -204,98 +195,57 @@ func (h *Handler) HandleAddWordlist(w http.ResponseWriter, r *http.Request) {
 
 	// Register handler for file streaming
 	parser.Register("file", func(r io.Reader, header formstream.Header) error {
+		// Only one file part is supported. Reject extras before creating a
+		// second temp file; otherwise each part overwrites tempPath and the
+		// earlier temp files leak (only the last is finalized or cleaned up).
+		if tempPath != "" {
+			debug.Warning("HandleAddWordlist: rejected additional file part %q", header.FileName())
+			return fmt.Errorf("multiple file parts are not supported; send a single file")
+		}
 		fileName = header.FileName()
 		debug.Info("HandleAddWordlist: Processing file: %s", fileName)
 
-		// Default wordlist_type to "general" if not provided or empty
-		if wordlistType == "" {
-			wordlistType = "general"
-			debug.Info("HandleAddWordlist: No wordlist_type provided, defaulting to 'general'")
-		}
-
-		// Map file extension to database format enum
-		dbFormat := "plaintext" // Default to plaintext
-		ext := strings.ToLower(filepath.Ext(fileName))
-		switch ext {
-		case ".gz", ".zip":
-			dbFormat = "compressed"
-		case ".txt", ".lst", ".dict", "":
-			dbFormat = "plaintext"
-		}
-		format = dbFormat // Set format based on file extension
-		debug.Info("HandleAddWordlist: Determined format from extension %s: %s", ext, dbFormat)
-
-		// Use the original filename but sanitize it
-		baseFileName := fsutil.SanitizeFilename(fileName)
-
-		// If name is not provided, use the base filename without extension
-		if name == "" {
-			// Convert to lowercase to match what the monitor does
-			name = strings.ToLower(fsutil.ExtractBaseNameWithoutExt(fileName))
-		}
-
-		// Create the relative path with subdirectory (matching what the monitor would create)
-		fileNamePath = filepath.Join(wordlistType, baseFileName)
-		debug.Info("HandleAddWordlist: Using sanitized filename with subdirectory: %s", fileNamePath)
-
-		// Get the destination path for the wordlist file
-		destPath, err = h.manager.GetWordlistPath(fileNamePath, wordlistType)
+		// Stream to a temp file first; finalizeWordlist moves it into the
+		// wordlist tree after dedupe checks (pipeline shared with URL import).
+		tmp, err := os.CreateTemp("", "wordlist_upload_*.tmp")
 		if err != nil {
-			debug.Error("HandleAddWordlist: rejected wordlist path %q: %v", fileNamePath, err)
-			return fmt.Errorf("invalid wordlist filename: %w", err)
+			debug.Error("HandleAddWordlist: Failed to create temp file: %v", err)
+			return fmt.Errorf("failed to create temp file: %w", err)
 		}
-
-		// Create the destination directory if it doesn't exist
-		destDir := filepath.Dir(destPath)
-		if err := os.MkdirAll(destDir, 0755); err != nil {
-			debug.Error("HandleAddWordlist: Failed to create destination directory: %v", err)
-			return fmt.Errorf("failed to create directory: %w", err)
-		}
-
-		// Create destination file
-		var err error
-		destFile, err = os.Create(destPath)
-		if err != nil {
-			debug.Error("HandleAddWordlist: Failed to create destination file: %v", err)
-			return fmt.Errorf("failed to create file: %w", err)
-		}
+		tempPath = tmp.Name()
 
 		// Stream file and calculate MD5 simultaneously
 		hasher := md5.New()
-		writer := io.MultiWriter(destFile, hasher)
+		writer := io.MultiWriter(tmp, hasher)
 
 		// Use 32KB buffer for streaming to minimize memory usage
 		bytesWritten, err := io.CopyBuffer(writer, r, make([]byte, 32*1024))
 		if err != nil {
-			destFile.Close()
-			os.Remove(destPath)
+			tmp.Close()
+			os.Remove(tempPath)
 			debug.Error("HandleAddWordlist: Failed to stream file: %v", err)
 			return fmt.Errorf("failed to save file: %w", err)
 		}
 
-		// Calculate final MD5
 		md5Hash = fmt.Sprintf("%x", hasher.Sum(nil))
 		fileSize = bytesWritten
-		debug.Info("HandleAddWordlist: File streamed successfully: %d bytes, MD5: %s", bytesWritten, md5Hash)
 
-		// Close the file
-		if err := destFile.Close(); err != nil {
-			debug.Error("HandleAddWordlist: Failed to close destination file: %v", err)
-			return fmt.Errorf("failed to close file: %w", err)
+		if err := tmp.Close(); err != nil {
+			os.Remove(tempPath)
+			debug.Error("HandleAddWordlist: Failed to close temp file: %v", err)
+			return fmt.Errorf("failed to close temp file: %w", err)
 		}
 
+		debug.Info("HandleAddWordlist: File streamed to temp location: %d bytes, MD5: %s", bytesWritten, md5Hash)
 		return nil
 	})
 
 	// Parse the multipart form
 	if err := parser.Parse(r.Body); err != nil {
 		debug.Error("HandleAddWordlist: Failed to parse multipart form: %v", err)
-		// Clean up partial file if it was created
-		if destFile != nil {
-			destFile.Close()
-		}
-		if destPath != "" {
-			os.Remove(destPath)
+		// Clean up partial temp file if it was created
+		if tempPath != "" {
+			os.Remove(tempPath)
 		}
 		httputil.RespondWithError(w, http.StatusBadRequest, fmt.Sprintf("Failed to process upload: %v", err))
 		return
@@ -303,12 +253,15 @@ func (h *Handler) HandleAddWordlist(w http.ResponseWriter, r *http.Request) {
 
 	// Check if file was actually uploaded
 	if fileName == "" {
+		if tempPath != "" {
+			os.Remove(tempPath)
+		}
 		debug.Error("HandleAddWordlist: No file provided in multipart form")
 		httputil.RespondWithError(w, http.StatusBadRequest, "No file provided")
 		return
 	}
 
-	debug.Info("HandleAddWordlist: Received form values - name: %s, type: %s, format: %s", name, wordlistType, format)
+	debug.Info("HandleAddWordlist: Received form values - name: %s, type: %s", name, wordlistType)
 
 	// Parse tags
 	var tags []string
@@ -319,104 +272,37 @@ func (h *Handler) HandleAddWordlist(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	// Check if a wordlist with the same MD5 hash already exists
-	existingWordlist, err := h.manager.GetWordlistByMD5Hash(ctx, md5Hash)
-	if err != nil {
-		debug.Error("Failed to check for duplicate wordlist: %v", err)
-		httputil.RespondWithError(w, http.StatusInternalServerError, "Failed to check for duplicate wordlist")
+	// Shared store pipeline: dedupe by MD5 -> filename reconciliation ->
+	// move into the wordlist tree -> database row (shared with URL import).
+	res, herr := h.finalizeWordlist(ctx, userID, wordlistStoreParams{
+		TempPath:     tempPath,
+		SourceName:   fileName,
+		Name:         name,
+		Description:  description,
+		WordlistType: wordlistType,
+		Tags:         tags,
+		MD5Hash:      md5Hash,
+		FileSize:     fileSize,
+	})
+	if herr != nil {
+		httputil.RespondWithError(w, herr.Code, herr.Message)
 		return
 	}
 
-	if existingWordlist != nil {
-		debug.Info("HandleAddWordlist: Duplicate wordlist detected with MD5 hash: %s", md5Hash)
-		// Remove the uploaded file since it's a duplicate
-		os.Remove(destPath)
+	if res.Duplicate {
+		debug.Info("HandleAddWordlist: Duplicate wordlist detected: %s", res.DupMessage)
 		httputil.RespondWithJSON(w, http.StatusOK, map[string]interface{}{
-			"id":        existingWordlist.ID,
-			"name":      existingWordlist.Name,
-			"message":   "Wordlist already exists",
+			"id":        res.Existing.ID,
+			"name":      res.Existing.Name,
+			"message":   res.DupMessage,
 			"duplicate": true,
 			"success":   true,
 		})
 		return
 	}
 
-	debug.Info("HandleAddWordlist: No duplicate wordlist found, proceeding with database entry")
-
-	// Check if a file with the same name already exists
-	existingWordlistByName, err := h.manager.GetWordlistByFilename(ctx, fileNamePath)
-	if err != nil {
-		debug.Error("Failed to check for wordlist with same filename: %v", err)
-		httputil.RespondWithError(w, http.StatusInternalServerError, "Failed to check for existing wordlist")
-		return
-	}
-
-	var wordlistObj *models.Wordlist
-
-	// If a wordlist with the same name exists
-	if existingWordlistByName != nil {
-		debug.Info("HandleAddWordlist: Found existing wordlist with same filename: %s", fileNamePath)
-
-		// If the MD5 hash is the same, just return the existing wordlist
-		if existingWordlistByName.MD5Hash == md5Hash {
-			debug.Info("HandleAddWordlist: Existing wordlist has same MD5 hash, returning existing wordlist")
-			// Remove the uploaded file since it's a duplicate
-			os.Remove(destPath)
-			httputil.RespondWithJSON(w, http.StatusOK, map[string]interface{}{
-				"id":        existingWordlistByName.ID,
-				"name":      existingWordlistByName.Name,
-				"message":   "Wordlist already exists with same content",
-				"duplicate": true,
-				"success":   true,
-			})
-			return
-		}
-
-		// If the MD5 hash is different, update the existing wordlist
-		debug.Info("HandleAddWordlist: Existing wordlist has different MD5 hash, updating")
-
-		// Update the existing wordlist with new file info
-		updateReq := &models.WordlistUpdateRequest{
-			Name:         name,
-			Description:  description,
-			WordlistType: wordlistType,
-			Format:       format,
-			Tags:         append(tags, "updated"),
-		}
-
-		if _, err := h.manager.UpdateWordlist(ctx, existingWordlistByName.ID, updateReq, userID); err != nil {
-			debug.Error("HandleAddWordlist: Failed to update existing wordlist: %v", err)
-			httputil.RespondWithError(w, http.StatusInternalServerError, "Failed to update existing wordlist")
-			return
-		}
-
-		// We'll continue with the upload process but use the existing wordlist ID
-		wordlistObj = existingWordlistByName
-	} else {
-		// Create wordlist in database
-		req := &models.WordlistAddRequest{
-			Name:         name,
-			Description:  description,
-			WordlistType: wordlistType,
-			Format:       format,
-			FileName:     fileNamePath,
-			MD5Hash:      md5Hash,
-			FileSize:     fileSize,
-			WordCount:    0, // Will be updated during verification
-			Tags:         tags,
-		}
-
-		// Add wordlist to database
-		var err error
-		wordlistObj, err = h.manager.AddWordlist(ctx, req, userID)
-		if err != nil {
-			debug.Error("HandleAddWordlist: Failed to add wordlist: %v", err)
-			httputil.RespondWithError(w, http.StatusInternalServerError, "Failed to add wordlist")
-			return
-		}
-	}
-
-	// Mark upload as successful to prevent cleanup
+	wordlistObj := res.Wordlist
+	destPath := res.FinalPath
 
 	// Automatically trigger verification process
 	debug.Info("HandleAddWordlist: Automatically triggering verification for wordlist ID %d", wordlistObj.ID)

@@ -448,7 +448,9 @@
       "upload": {
         "title": "Upload Wordlist",
         "fileUploadTitle": "Upload a wordlist file",
-        "fileUploadDescription": "Select a wordlist file to upload. Supported formats: .txt, .dict, .dic, .lst, .wordlist, .wl, .gz, .zip"
+        "fileUploadDescription": "Select a wordlist file to upload. Supported formats: .txt, .dict, .dic, .lst, .wordlist, .wl, .gz, .zip",
+        "tab": "Upload File",
+        "tabDescription": "Select a wordlist file to upload."
       },
       "edit": {
         "title": "Edit Wordlist"
@@ -474,6 +476,24 @@
         "confirmationPlaceholder": "Type {{id}} to confirm",
         "idMismatch": "ID does not match",
         "deleteAll": "Delete All"
+      },
+      "importUrl": {
+        "url": "URL",
+        "name": "Name (optional)",
+        "description": "Description (optional)",
+        "tags": "Tags (optional)",
+        "tagsHint": "Comma-separated list of tags",
+        "expectedMd5": "Expected MD5 (optional)",
+        "expectedSha256": "Expected SHA-256 (optional)",
+        "submit": "Start Import",
+        "downloading": "Downloading…",
+        "processing": "Processing import…",
+        "failed": "Import failed",
+        "lost": "Lost track of the import (the server may have restarted).",
+        "clear": "Clear",
+        "success": "Wordlist imported successfully",
+        "duplicate": "An identical wordlist already exists",
+        "tab": "Import from URL"
       }
     },
     "filterForm": {
@@ -598,7 +618,8 @@
       "upload": {
         "title": "Upload Rule",
         "fileUploadTitle": "Upload a rule file",
-        "fileUploadDescription": "Select a rule file to upload. Supported formats: .rule, .rules, .txt"
+        "fileUploadDescription": "Select a rule file to upload. Supported formats: .rule, .rules, .txt",
+        "tab": "Upload File"
       },
       "edit": {
         "title": "Edit Rule"
@@ -624,6 +645,24 @@
         "confirmationPlaceholder": "Type {{id}} to confirm",
         "idMismatch": "ID does not match",
         "deleteAll": "Delete All"
+      },
+      "importUrl": {
+        "url": "URL",
+        "name": "Name (optional)",
+        "description": "Description (optional)",
+        "tags": "Tags (optional)",
+        "tagsHint": "Comma-separated list of tags",
+        "expectedMd5": "Expected MD5 (optional)",
+        "expectedSha256": "Expected SHA-256 (optional)",
+        "submit": "Start Import",
+        "downloading": "Downloading…",
+        "processing": "Processing import…",
+        "failed": "Import failed",
+        "lost": "Lost track of the import (the server may have restarted).",
+        "clear": "Clear",
+        "success": "Rule imported successfully",
+        "duplicate": "An identical rule already exists",
+        "tab": "Import from URL"
       }
     }
   },

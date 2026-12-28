@@ -18,10 +18,13 @@
 package egress
 
 import (
+	"context"
 	"fmt"
 	"net"
 	"net/http"
 	"net/url"
+	"os"
+	"time"
 )
 
 // ValidateOutboundURL checks rawURL against the egress policy. The hostname is
@@ -82,15 +85,24 @@ func allowedIP(ip net.IP) bool {
 	return true
 }
 
-// SecureClient returns a client whose redirects are re-validated against the
-// egress policy, so a permitted initial URL cannot bounce a request into
-// loopback or link-local space. The returned client shares the timeout and
-// transport of the one passed in.
+// SecureClient returns a client that enforces the egress policy on every
+// connection it makes:
+//   - Redirects are re-validated, so a permitted initial URL cannot bounce a
+//     request into loopback or link-local space.
+//   - The dialer resolves, validates, and pins the destination address, so a
+//     DNS answer that changes between policy validation and the actual
+//     connection cannot slip the request onto a disallowed address
+//     (DNS-rebinding SSRF, CWE-918).
+//
+// The returned client keeps the timeout of the one passed in and a pinned clone
+// of its transport. Build one SecureClient and reuse it to keep the underlying
+// connection pool.
 func SecureClient(client *http.Client) *http.Client {
 	if client == nil {
 		client = &http.Client{}
 	}
 	clone := *client
+	clone.Transport = pinnedTransport(clone.Transport)
 	clone.CheckRedirect = func(req *http.Request, via []*http.Request) error {
 		if len(via) >= 10 {
 			return fmt.Errorf("stopped after 10 redirects")
@@ -101,4 +113,92 @@ func SecureClient(client *http.Client) *http.Client {
 		return nil
 	}
 	return &clone
+}
+
+// pinnedTransport returns a transport whose DialContext resolves the host,
+// rejects the connection if any resolved address is disallowed, and then dials a
+// validated address directly. Pinning the dial to an already-checked address
+// closes the window between ValidateOutboundURL and the transport's own name
+// resolution that a DNS-rebinding attacker could otherwise exploit.
+//
+// Proxy mode: when an HTTP(S) proxy is configured, the transport hands
+// DialContext the PROXY address, not the destination -- pinning there would
+// validate the wrong host and would reject a loopback proxy. In that case the
+// transport is returned unpinned: the destination is still host-validated by
+// ValidateOutboundURL before the request, and the proxy's own routing is
+// trusted. Direct (no-proxy) connections get full validated-address pinning.
+//
+// A nil transport is treated as http.DefaultTransport. A non-*http.Transport
+// round tripper is returned unchanged (a custom RoundTripper owns its own
+// dialing; we cannot safely rewrite it).
+func pinnedTransport(base http.RoundTripper) http.RoundTripper {
+	var tr *http.Transport
+	switch b := base.(type) {
+	case *http.Transport:
+		tr = b.Clone()
+	case nil:
+		tr = http.DefaultTransport.(*http.Transport).Clone()
+	default:
+		return base
+	}
+
+	if proxyConfigured() {
+		return tr
+	}
+
+	dialer := &net.Dialer{Timeout: 30 * time.Second, KeepAlive: 30 * time.Second}
+	tr.DialContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
+		host, port, err := net.SplitHostPort(addr)
+		if err != nil {
+			return nil, err
+		}
+		addresses, err := resolveHost(host)
+		if err != nil {
+			return nil, fmt.Errorf("resolve %q: %w", host, err)
+		}
+		// Reject if ANY resolved address is disallowed (matches
+		// ValidateOutboundURL), then connect to a validated address directly.
+		for _, ip := range addresses {
+			if !allowedIP(ip) {
+				return nil, fmt.Errorf("host %q resolves to disallowed address %s", host, ip)
+			}
+		}
+
+		// Bound each attempt so a single stalled address cannot consume the
+		// whole dial budget: this keeps fast fallback between the already
+		// validated addresses (e.g. IPv6 then IPv4) without a second,
+		// unvalidated hostname lookup.
+		perAttempt := dialer.Timeout
+		if n := len(addresses); n > 1 {
+			if perAttempt /= time.Duration(n); perAttempt < 5*time.Second {
+				perAttempt = 5 * time.Second
+			}
+		}
+		var lastErr error
+		for _, ip := range addresses {
+			attemptCtx, cancel := context.WithTimeout(ctx, perAttempt)
+			conn, derr := dialer.DialContext(attemptCtx, network, net.JoinHostPort(ip.String(), port))
+			cancel()
+			if derr == nil {
+				return conn, nil
+			}
+			lastErr = derr
+		}
+		if lastErr != nil {
+			return nil, lastErr
+		}
+		return nil, fmt.Errorf("no address to dial for %q", host)
+	}
+	return tr
+}
+
+// proxyConfigured reports whether an HTTP(S) proxy is selected via the
+// environment. When one is, dial pinning is skipped (see pinnedTransport).
+func proxyConfigured() bool {
+	for _, k := range []string{"HTTP_PROXY", "http_proxy", "HTTPS_PROXY", "https_proxy", "ALL_PROXY", "all_proxy"} {
+		if os.Getenv(k) != "" {
+			return true
+		}
+	}
+	return false
 }

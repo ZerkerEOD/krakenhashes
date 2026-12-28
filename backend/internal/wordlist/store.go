@@ -327,7 +327,17 @@ func (s *Store) CreateWordlist(ctx context.Context, wordlist *models.Wordlist) e
 		ownerJob = *wordlist.OwnerJobID
 	}
 
-	err := s.db.QueryRowContext(ctx, query,
+	// Create the row and its tags atomically: a tag failure (e.g. a tag longer
+	// than the column allows) rolls back the row rather than leaving an orphan
+	// wordlist whose checksum would make a failed import look like a duplicate.
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		debug.Error("Failed to begin transaction for wordlist create: %v", err)
+		return err
+	}
+	defer tx.Rollback()
+
+	err = tx.QueryRowContext(ctx, query,
 		wordlist.Name, wordlist.Description, wordlist.WordlistType, wordlist.Format, wordlist.FileName,
 		wordlist.MD5Hash, wordlist.FileSize, wordlist.WordCount, wordlist.CreatedBy, wordlist.VerificationStatus,
 		wordlist.IsPotfile, parentID, filterSpec, parentMD5, wordlist.IsEphemeral, ownerJob, wordlist.IsStale,
@@ -337,16 +347,28 @@ func (s *Store) CreateWordlist(ctx context.Context, wordlist *models.Wordlist) e
 		return err
 	}
 
-	if len(wordlist.Tags) > 0 {
-		for _, tag := range wordlist.Tags {
-			err := s.AddWordlistTag(ctx, wordlist.ID, tag, wordlist.CreatedBy)
-			if err != nil {
-				debug.Error("Failed to add tag %s to wordlist %d: %v", tag, wordlist.ID, err)
-				return err
-			}
+	// Add tags in the same transaction (mirrors AddWordlistTag's exists-then-insert).
+	for _, tag := range wordlist.Tags {
+		var exists bool
+		if err := tx.QueryRowContext(ctx,
+			"SELECT EXISTS(SELECT 1 FROM wordlist_tags WHERE wordlist_id = $1 AND tag = $2)", wordlist.ID, tag).Scan(&exists); err != nil {
+			debug.Error("Failed to check tag %s on wordlist %d: %v", tag, wordlist.ID, err)
+			return err
+		}
+		if exists {
+			continue
+		}
+		if _, err := tx.ExecContext(ctx,
+			"INSERT INTO wordlist_tags (wordlist_id, tag, created_by) VALUES ($1, $2, $3)", wordlist.ID, tag, wordlist.CreatedBy); err != nil {
+			debug.Error("Failed to add tag %s to wordlist %d: %v", tag, wordlist.ID, err)
+			return err
 		}
 	}
 
+	if err := tx.Commit(); err != nil {
+		debug.Error("Failed to commit wordlist create: %v", err)
+		return err
+	}
 	return nil
 }
 

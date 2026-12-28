@@ -29,7 +29,9 @@ import {
   FormControl,
   InputLabel,
   Select,
-  Autocomplete
+  Autocomplete,
+  Tab,
+  Tabs
 } from '@mui/material';
 import {
   Delete as DeleteIcon,
@@ -42,7 +44,8 @@ import {
 } from '@mui/icons-material';
 import type { GridColDef } from '@mui/x-data-grid';
 import FileUpload from '../components/common/FileUpload';
-import { Wordlist, WordlistType, DeletionImpact, WordlistFilter } from '../types/wordlists';
+import ImportUrlPanel from '../components/common/ImportUrlPanel';
+import { Wordlist, WordlistType, DeletionImpact, WordlistFilter, ImportWordlistFromUrlRequest, ImportStatus } from '../types/wordlists';
 import * as wordlistService from '../services/wordlists';
 import FilterCriteriaForm, { isFilterEmpty } from '../components/wordlists/FilterCriteriaForm';
 import { DataTable, EntityLink, PageHeader, StatusChip, useToast } from '../components/ui';
@@ -73,7 +76,11 @@ export default function WordlistsManagement() {
   const toast = useToast();
   const [uploadDialogOpen, setUploadDialogOpen] = useState(false);
   const [selectedWordlistType, setSelectedWordlistType] = useState<WordlistType>(WordlistType.GENERAL);
+  const [uploadTab, setUploadTab] = useState(0); // 0 = file upload, 1 = import from URL (GH #157)
   const [isLoading, setIsLoading] = useState(false);
+  // True while a URL import is active in the panel; blocks dialog dismissal and
+  // tab changes that would unmount the panel and lose its completion tracking.
+  const [urlImportBusy, setUrlImportBusy] = useState(false);
   const [deleteDialogOpen, setDeleteDialogOpen] = useState(false);
   const [wordlistToDelete, setWordlistToDelete] = useState<{id: string, name: string} | null>(null);
   const [deletionImpact, setDeletionImpact] = useState<DeletionImpact | null>(null);
@@ -237,6 +244,39 @@ export default function WordlistsManagement() {
     } finally {
       setIsLoading(false);
     }
+  };
+
+  // --- Import from URL (GH #157) ---
+
+  const handleImportKickoff = async (
+    req: Omit<ImportWordlistFromUrlRequest, 'wordlist_type'>
+  ): Promise<string> => {
+    const response = await wordlistService.importWordlistFromUrl({
+      ...req,
+      wordlist_type: selectedWordlistType,
+    });
+    return response.data.import_id;
+  };
+
+  const handleImportStatus = useCallback(
+    async (importId: string, signal?: AbortSignal) => {
+      const response = await wordlistService.getWordlistImportStatus(importId, signal);
+      return response.data;
+    },
+    []
+  );
+
+  const handleImportComplete = (status: ImportStatus) => {
+    if (status.state === 'completed') {
+      toast.success(
+        status.duplicate
+          ? (t('wordlists.dialogs.importUrl.duplicate') as string)
+          : (t('wordlists.dialogs.importUrl.success') as string)
+      );
+      fetchWordlists();
+      setUploadDialogOpen(false);
+    }
+    // Failures are presented inline by the import panel.
   };
 
   // Handle wordlist deletion
@@ -698,25 +738,65 @@ export default function WordlistsManagement() {
       {/* Upload Dialog */}
       <Dialog
         open={uploadDialogOpen}
-        onClose={() => !isLoading && setUploadDialogOpen(false)}
+        onClose={() => !isLoading && !urlImportBusy && setUploadDialogOpen(false)}
         maxWidth="md"
         fullWidth
       >
         <DialogTitle>{t('wordlists.dialogs.upload.title') as string}</DialogTitle>
         <DialogContent>
-          <FileUpload
-            title={t('wordlists.dialogs.upload.fileUploadTitle') as string}
-            description={t('wordlists.dialogs.upload.fileUploadDescription') as string}
-            acceptedFileTypes=".txt,.dict,.dic,.lst,.wordlist,.wl,.gz,.zip,text/plain,application/gzip,application/zip"
-            onUpload={handleUploadWordlist}
-            uploadButtonText={t('wordlists.uploadWordlist') as string}
-            additionalFields={
-              <FormControl fullWidth margin="normal">
-                <InputLabel id="wordlist-type-label">{t('wordlists.fields.wordlistType') as string}</InputLabel>
+          <Tabs
+            value={uploadTab}
+            onChange={(_e, v: number) => {
+              // Block switching tabs while a file upload or URL import is in
+              // flight: switching unmounts the active panel and discards its
+              // progress/completion tracking.
+              if (!isLoading && !urlImportBusy) {
+                setUploadTab(v);
+              }
+            }}
+            sx={{ mb: 2 }}
+          >
+            <Tab label={t('wordlists.dialogs.upload.tab') as string} disabled={isLoading || urlImportBusy} />
+            <Tab label={t('wordlists.dialogs.importUrl.tab') as string} disabled={isLoading || urlImportBusy} />
+          </Tabs>
+          {uploadTab === 0 ? (
+            <FileUpload
+              title={t('wordlists.dialogs.upload.fileUploadTitle') as string}
+              description={t('wordlists.dialogs.upload.fileUploadDescription') as string}
+              acceptedFileTypes=".txt,.dict,.dic,.lst,.wordlist,.wl,.gz,.zip,text/plain,application/gzip,application/zip"
+              onUpload={handleUploadWordlist}
+              uploadButtonText={t('wordlists.uploadWordlist') as string}
+              additionalFields={
+                <FormControl fullWidth margin="normal">
+                  <InputLabel id="wordlist-type-label">{t('wordlists.fields.wordlistType') as string}</InputLabel>
+                  <Select
+                    labelId="wordlist-type-label"
+                    id="wordlist-type"
+                    name="wordlist_type"
+                    value={selectedWordlistType}
+                    onChange={(e) => setSelectedWordlistType(e.target.value as WordlistType)}
+                    label={t('wordlists.fields.wordlistType') as string}
+                  >
+                    <MenuItem value={WordlistType.GENERAL}>{t('wordlists.types.general') as string}</MenuItem>
+                    <MenuItem value={WordlistType.SPECIALIZED}>{t('wordlists.types.specialized') as string}</MenuItem>
+                    <MenuItem value={WordlistType.TARGETED}>{t('wordlists.types.targeted') as string}</MenuItem>
+                    <MenuItem value={WordlistType.CUSTOM}>{t('wordlists.types.custom') as string}</MenuItem>
+                  </Select>
+                </FormControl>
+              }
+            />
+          ) : (
+            <ImportUrlPanel
+              onKickOff={handleImportKickoff}
+              fetchStatus={handleImportStatus}
+              onComplete={handleImportComplete}
+              onBusyChange={setUrlImportBusy}
+            >
+              <FormControl fullWidth>
+                <InputLabel id="import-wordlist-type-label">{t('wordlists.fields.wordlistType') as string}</InputLabel>
                 <Select
-                  labelId="wordlist-type-label"
-                  id="wordlist-type"
-                  name="wordlist_type"
+                  labelId="import-wordlist-type-label"
+                  id="import-wordlist-type"
                   value={selectedWordlistType}
                   onChange={(e) => setSelectedWordlistType(e.target.value as WordlistType)}
                   label={t('wordlists.fields.wordlistType') as string}
@@ -727,11 +807,11 @@ export default function WordlistsManagement() {
                   <MenuItem value={WordlistType.CUSTOM}>{t('wordlists.types.custom') as string}</MenuItem>
                 </Select>
               </FormControl>
-            }
-          />
+            </ImportUrlPanel>
+          )}
         </DialogContent>
         <DialogActions>
-          <Button onClick={() => setUploadDialogOpen(false)} color="primary" disabled={isLoading}>
+          <Button onClick={() => setUploadDialogOpen(false)} color="primary" disabled={isLoading || urlImportBusy}>
             {t('common.cancel') as string}
           </Button>
         </DialogActions>

@@ -259,17 +259,27 @@ func (s *Store) GetRuleByMD5Hash(ctx context.Context, md5Hash string) (*models.R
 	return r, nil
 }
 
-// CreateRule creates a new rule
+// CreateRule creates a new rule and its tags atomically: the row insert and
+// every tag insert run in one transaction, so a tag failure (e.g. a tag longer
+// than the column allows) rolls back the row rather than leaving an orphan
+// rule whose checksum would make a failed import look like a duplicate.
 func (s *Store) CreateRule(ctx context.Context, rule *models.Rule) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		debug.Error("Failed to begin transaction for rule create: %v", err)
+		return err
+	}
+	defer tx.Rollback()
+
 	query := `
 		INSERT INTO rules (
-			name, description, rule_type, file_name, 
+			name, description, rule_type, file_name,
 			md5_hash, file_size, rule_count, created_by, verification_status
 		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
 		RETURNING id, created_at, updated_at
 	`
 
-	err := s.db.QueryRowContext(ctx, query,
+	err = tx.QueryRowContext(ctx, query,
 		rule.Name, rule.Description, rule.RuleType, rule.FileName,
 		rule.MD5Hash, rule.FileSize, rule.RuleCount, rule.CreatedBy, rule.VerificationStatus,
 	).Scan(&rule.ID, &rule.CreatedAt, &rule.UpdatedAt)
@@ -278,17 +288,28 @@ func (s *Store) CreateRule(ctx context.Context, rule *models.Rule) error {
 		return err
 	}
 
-	// Add tags if provided
-	if len(rule.Tags) > 0 {
-		for _, tag := range rule.Tags {
-			err := s.AddRuleTag(ctx, rule.ID, tag, rule.CreatedBy)
-			if err != nil {
-				debug.Error("Failed to add tag %s to rule %d: %v", tag, rule.ID, err)
-				return err
-			}
+	// Add tags in the same transaction (mirrors AddRuleTag's exists-then-insert).
+	for _, tag := range rule.Tags {
+		var exists bool
+		if err := tx.QueryRowContext(ctx,
+			"SELECT EXISTS(SELECT 1 FROM rule_tags WHERE rule_id = $1 AND tag = $2)", rule.ID, tag).Scan(&exists); err != nil {
+			debug.Error("Failed to check tag %s on rule %d: %v", tag, rule.ID, err)
+			return err
+		}
+		if exists {
+			continue
+		}
+		if _, err := tx.ExecContext(ctx,
+			"INSERT INTO rule_tags (rule_id, tag, created_by) VALUES ($1, $2, $3)", rule.ID, tag, rule.CreatedBy); err != nil {
+			debug.Error("Failed to add tag %s to rule %d: %v", tag, rule.ID, err)
+			return err
 		}
 	}
 
+	if err := tx.Commit(); err != nil {
+		debug.Error("Failed to commit rule create: %v", err)
+		return err
+	}
 	return nil
 }
 

@@ -37,9 +37,12 @@ type NotificationWebhookService struct {
 // NewNotificationWebhookService creates a new webhook service
 func NewNotificationWebhookService() *NotificationWebhookService {
 	return &NotificationWebhookService{
-		httpClient: &http.Client{
+		// Wrap once so the egress redirect policy and validated-address dialer
+		// apply, and the connection pool is reused across deliveries rather than
+		// re-created per send.
+		httpClient: egress.SecureClient(&http.Client{
 			Timeout: 30 * time.Second,
-		},
+		}),
 	}
 }
 
@@ -305,17 +308,14 @@ func (s *NotificationWebhookService) Send(
 		"platform": string(platform),
 	})
 
-	// Set timeout if specified
+	// The shared client is already egress-secured (redirect policy + validated
+	// dialer). A per-delivery custom timeout needs its own secured client.
 	client := s.httpClient
 	if timeoutSeconds > 0 && timeoutSeconds != 30 {
-		client = &http.Client{
+		client = egress.SecureClient(&http.Client{
 			Timeout: time.Duration(timeoutSeconds) * time.Second,
-		}
+		})
 	}
-
-	// Egress policy: the webhook URL is admin-configured, but a redirect could
-	// still point anywhere, so the check is enforced on every hop.
-	client = egress.SecureClient(client)
 
 	// Egress policy: refuse loopback/link-local targets (SSRF) before the
 	// request; redirects are re-checked by the client wrapper below.
