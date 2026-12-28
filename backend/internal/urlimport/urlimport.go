@@ -13,7 +13,9 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"mime"
 	"net/http"
+	"net/url"
 	"os"
 	"strconv"
 	"strings"
@@ -93,12 +95,39 @@ type FetchOptions struct {
 // FetchResult describes a completed, checksum-verified download. TempPath is
 // owned by the caller: it must be consumed or removed.
 type FetchResult struct {
-	TempPath    string
-	Size        int64
-	MD5         string // lowercase hex of the downloaded bytes
-	SHA256      string // lowercase hex of the downloaded bytes
-	FinalURL    string // post-redirect URL the body came from
-	ContentType string
+	TempPath      string
+	Size          int64
+	MD5           string // lowercase hex of the downloaded bytes
+	SHA256        string // lowercase hex of the downloaded bytes
+	FinalURL      string // post-redirect URL the body came from
+	ContentType   string
+	SuggestedName string // filename from Content-Disposition, if the server set one
+}
+
+// RedactURL returns a log-safe rendering of a URL: scheme://host/path with any
+// embedded credentials and query string removed (query strings and userinfo can
+// carry secrets/signed tokens — CWE-532). Falls back to "<redacted-url>" if the
+// input does not parse.
+func RedactURL(rawURL string) string {
+	u, err := url.Parse(rawURL)
+	if err != nil {
+		return "<redacted-url>"
+	}
+	safe := url.URL{Scheme: u.Scheme, Host: u.Host, Path: u.Path}
+	return safe.String()
+}
+
+// contentDispositionFilename extracts the filename parameter from a
+// Content-Disposition header, or "" when absent/unparseable.
+func contentDispositionFilename(header string) string {
+	if header == "" {
+		return ""
+	}
+	_, params, err := mime.ParseMediaType(header)
+	if err != nil {
+		return ""
+	}
+	return params["filename"]
 }
 
 // statusError converts a non-2xx response into an error carrying the status.
@@ -161,6 +190,13 @@ func FetchToTempFile(ctx context.Context, rawURL string, opts FetchOptions) (*Fe
 
 	if err := egress.ValidateOutboundURL(rawURL); err != nil {
 		return nil, fmt.Errorf("URL rejected by egress policy: %w", err)
+	}
+
+	// Reject URLs with embedded credentials (user:pass@host): on plain http they
+	// would be transmitted in cleartext (CWE-319) and they end up in logs. The
+	// egress policy validates the destination host, not userinfo.
+	if parsed, perr := url.Parse(rawURL); perr == nil && parsed.User != nil {
+		return nil, fmt.Errorf("import URL must not contain embedded credentials")
 	}
 
 	dlCtx, cancel := context.WithTimeout(ctx, timeout)
@@ -232,12 +268,13 @@ func FetchToTempFile(ctx context.Context, rawURL string, opts FetchOptions) (*Fe
 	}
 
 	result := &FetchResult{
-		TempPath:    tmpPath,
-		Size:        copied,
-		MD5:         hex.EncodeToString(md5Hasher.Sum(nil)),
-		SHA256:      hex.EncodeToString(shaHasher.Sum(nil)),
-		FinalURL:    resp.Request.URL.String(),
-		ContentType: resp.Header.Get("Content-Type"),
+		TempPath:      tmpPath,
+		Size:          copied,
+		MD5:           hex.EncodeToString(md5Hasher.Sum(nil)),
+		SHA256:        hex.EncodeToString(shaHasher.Sum(nil)),
+		FinalURL:      resp.Request.URL.String(),
+		ContentType:   resp.Header.Get("Content-Type"),
+		SuggestedName: contentDispositionFilename(resp.Header.Get("Content-Disposition")),
 	}
 
 	// Fail closed on checksum mismatch: remove the download before returning.

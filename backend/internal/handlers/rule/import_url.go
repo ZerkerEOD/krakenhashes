@@ -3,8 +3,10 @@ package rule
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/url"
+	"os"
 	"path"
 
 	"github.com/ZerkerEOD/krakenhashes/backend/internal/models"
@@ -81,7 +83,7 @@ func (h *Handler) HandleImportRuleFromURL(w http.ResponseWriter, r *http.Request
 	// detached context with the registry tracking its lifecycle.
 	go h.runRuleImport(importID, userID, req)
 
-	debug.Info("HandleImportRuleFromURL: started import %s for user %s: %s", importID, userID, req.URL)
+	debug.Info("HandleImportRuleFromURL: started import %s for user %s: %s", importID, userID, urlimport.RedactURL(req.URL))
 	httputil.RespondWithJSON(w, http.StatusAccepted, importsResponse{ImportID: importID})
 }
 
@@ -150,7 +152,13 @@ func (h *Handler) runRuleImport(importID string, userID uuid.UUID, req ImportURL
 
 	// Derive the source file name for storage. Mirrors multipart upload: only
 	// the sanitized basename of the source enters the storage path.
-	sourceName := fsutil.SanitizeFilename(basenameOf(res.FinalURL))
+	// Prefer the server-provided Content-Disposition filename (it carries the
+	// real extension for extensionless endpoints), else the URL basename.
+	rawName := res.SuggestedName
+	if rawName == "" {
+		rawName = basenameOf(res.FinalURL)
+	}
+	sourceName := fsutil.SanitizeFilename(rawName)
 	if sourceName == "" {
 		sourceName = "imported_rules.rule"
 	}
@@ -160,8 +168,12 @@ func (h *Handler) runRuleImport(importID string, userID uuid.UUID, req ImportURL
 	// may recount after normalization or apply the John estimate.
 	streamCount, err := fsutil.CountHashcatRules(res.TempPath)
 	if err != nil {
-		debug.Warning("rule import %s: rule count failed: %v", importID, err)
-		streamCount = 0
+		// Do not store a "verified" count of 0 for a file we could not count
+		// (e.g. a comment longer than the scanner's line limit). Fail instead
+		// so the recorded metadata is never silently wrong.
+		os.Remove(res.TempPath)
+		fail(fmt.Errorf("failed to count rules: %w", err))
+		return
 	}
 
 	res2, herr := h.finalizeRule(ctx, userID, ruleStoreParams{

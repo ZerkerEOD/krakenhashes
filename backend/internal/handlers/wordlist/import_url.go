@@ -74,7 +74,7 @@ func (h *Handler) HandleImportWordlistFromURL(w http.ResponseWriter, r *http.Req
 	// detached context with the registry tracking its lifecycle.
 	go h.runWordlistImport(importID, userID, req)
 
-	debug.Info("HandleImportWordlistFromURL: started import %s for user %s: %s", importID, userID, req.URL)
+	debug.Info("HandleImportWordlistFromURL: started import %s for user %s: %s", importID, userID, urlimport.RedactURL(req.URL))
 	httputil.RespondWithJSON(w, http.StatusAccepted, importsResponse{ImportID: importID})
 }
 
@@ -142,8 +142,14 @@ func (h *Handler) runWordlistImport(importID string, userID uuid.UUID, req Impor
 	debug.Info("wordlist import %s: downloaded %d bytes (md5 %s)", importID, res.Size, res.MD5)
 
 	// Derive the source file name for storage. Mirrors multipart upload: only
-	// the sanitized basename of the source enters the storage path.
-	sourceName := fsutil.SanitizeFilename(basenameOf(res.FinalURL))
+	// the sanitized basename of the source enters the storage path. Prefer the
+	// server-provided Content-Disposition filename (it carries the real
+	// extension for extensionless endpoints), else the URL basename.
+	rawName := res.SuggestedName
+	if rawName == "" {
+		rawName = basenameOf(res.FinalURL)
+	}
+	sourceName := fsutil.SanitizeFilename(rawName)
 	if sourceName == "" {
 		sourceName = "imported_wordlist.txt"
 	}

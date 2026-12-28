@@ -137,16 +137,15 @@ func (h *Handler) finalizeWordlist(ctx context.Context, userID uuid.UUID, p word
 		debug.Error("finalizeWordlist: failed to create destination directory: %v", err)
 		return nil, httputil.Errorf(http.StatusInternalServerError, "Failed to create directory")
 	}
-	// For a replacement, keep a rollback copy of the existing file so a failed
-	// DB update can restore the prior content (file and row stay consistent).
-	var restoreBackup string
-	if isUpdate {
-		restoreBackup, err = fsutil.BackupForReplace(destPath)
-		if err != nil {
-			os.Remove(p.TempPath)
-			debug.Error("finalizeWordlist: failed to back up existing wordlist file: %v", err)
-			return nil, httputil.Errorf(http.StatusInternalServerError, "Failed to save file")
-		}
+	// Back up any existing destination file — even one with no DB row (present
+	// from a manual copy or a monitor that has not indexed it yet) — so a failed
+	// DB write can restore it. BackupForReplace returns "" when nothing exists,
+	// so a brand-new placement still cleans up correctly on failure.
+	restoreBackup, err := fsutil.BackupForReplace(destPath)
+	if err != nil {
+		os.Remove(p.TempPath)
+		debug.Error("finalizeWordlist: failed to back up existing wordlist file: %v", err)
+		return nil, httputil.Errorf(http.StatusInternalServerError, "Failed to save file")
 	}
 	if err := fsutil.MoveFileIntoPlace(p.TempPath, destPath); err != nil {
 		fsutil.DiscardBackup(restoreBackup) // move failure leaves the old file intact
@@ -199,11 +198,13 @@ func (h *Handler) finalizeWordlist(ctx context.Context, userID uuid.UUID, p word
 		}
 		wordlistObj, err = h.manager.AddWordlist(ctx, req, userID)
 		if err != nil {
-			// Roll back the file just placed so the failed import can be retried.
-			os.Remove(destPath)
+			// Restore the prior destination (or remove the newly placed file if
+			// there was none) so a failed import leaves the tree as it was.
+			fsutil.RestoreBackup(restoreBackup, destPath)
 			debug.Error("finalizeWordlist: failed to add wordlist: %v", err)
 			return nil, httputil.Errorf(http.StatusInternalServerError, "Failed to add wordlist")
 		}
+		fsutil.DiscardBackup(restoreBackup)
 	}
 
 	return &wordlistStoreResult{

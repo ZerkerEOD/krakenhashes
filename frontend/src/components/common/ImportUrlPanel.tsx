@@ -96,13 +96,19 @@ export default function ImportUrlPanel({ onKickOff, fetchStatus, onComplete, onB
   }, []);
 
   const isActive = status?.state === 'downloading' || status?.state === 'processing';
+  // An accepted import is "in progress" from kick-off (importId set) until it
+  // reaches a terminal state. This spans the window before the first status
+  // read — and a failed first read — where isActive alone would be false and
+  // would briefly unlock the dialog mid-import.
+  const importInProgress =
+    importId !== null && status?.state !== 'completed' && status?.state !== 'failed';
 
   // Report busy state so the parent can block dialog dismissal and tab changes
   // while an import is active (closing would unmount the panel and discard its
   // poll tracking, so completion/duplicate would go unreported).
   useEffect(() => {
-    onBusyChangeRef.current?.(submitting || isActive);
-  }, [submitting, isActive]);
+    onBusyChangeRef.current?.(submitting || importInProgress);
+  }, [submitting, importInProgress]);
 
   const tick = useCallback(async (id: string, generation: number) => {
     // Serialize: skip if a previous status request has not settled yet, so a
@@ -347,13 +353,12 @@ export default function ImportUrlPanel({ onKickOff, fetchStatus, onComplete, onB
       )}
 
       <Box sx={{ display: 'flex', gap: 1, justifyContent: 'flex-end', alignItems: 'center' }}>
-        {(submitting || isActive) && <CircularProgress size={20} />}
-        {isActive && (
-          <Button onClick={handleReset} color="inherit">
-            {t('common.close') as string}
-          </Button>
-        )}
-        {!isActive && (
+        {(submitting || importInProgress) && <CircularProgress size={20} />}
+        {/* No reset/close while an import is in progress: abandoning it would
+            discard poll tracking while the server-side import keeps running.
+            The import must reach a terminal state first; Clear stays available
+            after a failure. */}
+        {!importInProgress && (
           <>
             {status?.state === 'failed' && (
               <Button onClick={handleReset} color="inherit">

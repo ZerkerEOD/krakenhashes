@@ -208,14 +208,15 @@ func (h *Handler) finalizeRule(ctx context.Context, userID uuid.UUID, p ruleStor
 	// creation and file placement failure-atomic. For a replacement, keep a
 	// rollback copy of the existing file so a failed DB update can restore the
 	// prior content. MoveFileIntoPlace consumes the temp file on every path.
-	var restoreBackup string
-	if isUpdate {
-		restoreBackup, err = fsutil.BackupForReplace(finalPath)
-		if err != nil {
-			os.Remove(p.TempPath)
-			debug.Error("finalizeRule: failed to back up existing rule file: %v", err)
-			return nil, httputil.Errorf(http.StatusInternalServerError, "Failed to save file")
-		}
+	// Back up any existing destination file — even one with no DB row (present
+	// from a manual copy or a monitor that has not indexed it yet) — so a failed
+	// DB write can restore it. BackupForReplace returns "" when nothing exists,
+	// so a brand-new placement still cleans up correctly on failure.
+	restoreBackup, err := fsutil.BackupForReplace(finalPath)
+	if err != nil {
+		os.Remove(p.TempPath)
+		debug.Error("finalizeRule: failed to back up existing rule file: %v", err)
+		return nil, httputil.Errorf(http.StatusInternalServerError, "Failed to save file")
 	}
 	if err := fsutil.MoveFileIntoPlace(p.TempPath, finalPath); err != nil {
 		fsutil.DiscardBackup(restoreBackup) // move failure leaves the old file intact
@@ -265,11 +266,13 @@ func (h *Handler) finalizeRule(ctx context.Context, userID uuid.UUID, p ruleStor
 		}
 		ruleObj, err = h.manager.AddRule(ctx, req, userID)
 		if err != nil {
-			// Roll back the file just placed so the failed import can be retried.
-			os.Remove(finalPath)
+			// Restore the prior destination (or remove the newly placed file if
+			// there was none) so a failed import leaves the tree as it was.
+			fsutil.RestoreBackup(restoreBackup, finalPath)
 			debug.Error("finalizeRule: failed to add rule to database: %v", err)
 			return nil, httputil.Errorf(http.StatusInternalServerError, "Failed to add rule")
 		}
+		fsutil.DiscardBackup(restoreBackup)
 	}
 
 	return &ruleStoreResult{
