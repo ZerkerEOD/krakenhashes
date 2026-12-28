@@ -193,6 +193,10 @@ export default function ImportUrlPanel({ onKickOff, fetchStatus, onComplete, onB
     generationRef.current = generation;
     activeRef.current = false;
     failuresRef.current = 0;
+    // Clear the in-flight guard for the new generation. A prior request may
+    // still be pending (its generation-gated finally will no longer release the
+    // guard), so without this the new generation's polls would all be skipped.
+    inFlightRef.current = false;
     setSubmitting(true);
     setKickoffError(null);
     setStatus(null);

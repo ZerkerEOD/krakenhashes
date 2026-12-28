@@ -191,6 +191,12 @@ func (h *Handler) runWordlistImport(importID string, userID uuid.UUID, req Impor
 		wordCount, err := h.manager.CountWordsInFile(res2.FinalPath)
 		if err != nil {
 			debug.Warning("wordlist import %s: failed to count words: %v", importID, err)
+			// Invalidate any stale verification (mirrors verifyLargeAsync). For a
+			// replacement the file/checksum/size already changed, so leaving the
+			// previous "verified N words" would misdescribe the new content.
+			if verr := h.manager.VerifyWordlist(ctx, wl.ID, &models.WordlistVerifyRequest{Status: "failed"}); verr != nil {
+				debug.Warning("wordlist import %s: failed to invalidate verification for wordlist %d: %v", importID, wl.ID, verr)
+			}
 		} else {
 			verifyReq := &models.WordlistVerifyRequest{Status: "verified", WordCount: &wordCount}
 			if err := h.manager.VerifyWordlist(ctx, wl.ID, verifyReq); err != nil {

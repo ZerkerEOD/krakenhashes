@@ -23,6 +23,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"os"
 	"time"
 )
 
@@ -120,6 +121,13 @@ func SecureClient(client *http.Client) *http.Client {
 // closes the window between ValidateOutboundURL and the transport's own name
 // resolution that a DNS-rebinding attacker could otherwise exploit.
 //
+// Proxy mode: when an HTTP(S) proxy is configured, the transport hands
+// DialContext the PROXY address, not the destination -- pinning there would
+// validate the wrong host and would reject a loopback proxy. In that case the
+// transport is returned unpinned: the destination is still host-validated by
+// ValidateOutboundURL before the request, and the proxy's own routing is
+// trusted. Direct (no-proxy) connections get full validated-address pinning.
+//
 // A nil transport is treated as http.DefaultTransport. A non-*http.Transport
 // round tripper is returned unchanged (a custom RoundTripper owns its own
 // dialing; we cannot safely rewrite it).
@@ -132,6 +140,10 @@ func pinnedTransport(base http.RoundTripper) http.RoundTripper {
 		tr = http.DefaultTransport.(*http.Transport).Clone()
 	default:
 		return base
+	}
+
+	if proxyConfigured() {
+		return tr
 	}
 
 	dialer := &net.Dialer{Timeout: 30 * time.Second, KeepAlive: 30 * time.Second}
@@ -151,14 +163,26 @@ func pinnedTransport(base http.RoundTripper) http.RoundTripper {
 				return nil, fmt.Errorf("host %q resolves to disallowed address %s", host, ip)
 			}
 		}
+
+		// Bound each attempt so a single stalled address cannot consume the
+		// whole dial budget: this keeps fast fallback between the already
+		// validated addresses (e.g. IPv6 then IPv4) without a second,
+		// unvalidated hostname lookup.
+		perAttempt := dialer.Timeout
+		if n := len(addresses); n > 1 {
+			if perAttempt /= time.Duration(n); perAttempt < 5*time.Second {
+				perAttempt = 5 * time.Second
+			}
+		}
 		var lastErr error
 		for _, ip := range addresses {
-			conn, derr := dialer.DialContext(ctx, network, net.JoinHostPort(ip.String(), port))
-			if derr != nil {
-				lastErr = derr
-				continue
+			attemptCtx, cancel := context.WithTimeout(ctx, perAttempt)
+			conn, derr := dialer.DialContext(attemptCtx, network, net.JoinHostPort(ip.String(), port))
+			cancel()
+			if derr == nil {
+				return conn, nil
 			}
-			return conn, nil
+			lastErr = derr
 		}
 		if lastErr != nil {
 			return nil, lastErr
@@ -166,4 +190,15 @@ func pinnedTransport(base http.RoundTripper) http.RoundTripper {
 		return nil, fmt.Errorf("no address to dial for %q", host)
 	}
 	return tr
+}
+
+// proxyConfigured reports whether an HTTP(S) proxy is selected via the
+// environment. When one is, dial pinning is skipped (see pinnedTransport).
+func proxyConfigured() bool {
+	for _, k := range []string{"HTTP_PROXY", "http_proxy", "HTTPS_PROXY", "https_proxy", "ALL_PROXY", "all_proxy"} {
+		if os.Getenv(k) != "" {
+			return true
+		}
+	}
+	return false
 }

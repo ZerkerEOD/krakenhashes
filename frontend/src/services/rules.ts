@@ -98,7 +98,9 @@ export const verifyRule = (id: string, status: 'verified' | 'failed' | 'pending'
 // Kick off a background download of a rule file from a URL. Resolves with the
 // import id to poll via getRuleImportStatus.
 export const importRuleFromUrl = (req: ImportRuleFromUrlRequest) =>
-  api.post<{ import_id: string }>('/api/rules/import-url', req, { withCredentials: true });
+  // Bounded: a stalled kickoff must not hold the dialog's busy lock forever
+  // (polling, with its own timeout, only starts after this resolves).
+  api.post<{ import_id: string }>('/api/rules/import-url', req, { withCredentials: true, timeout: 30000 });
 
 // Poll the status of a background rule import. Scoped to the owning user:
 // another user's (or an expired) import id yields 404.
