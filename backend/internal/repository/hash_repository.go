@@ -1032,9 +1032,12 @@ func (r *HashRepository) GetCrackedHashes(ctx context.Context, params CrackedHas
 				domain ILIKE $1
 			)
 			ORDER BY COALESCE(cracked_at, last_updated) DESC, id DESC
-			LIMIT $2 OFFSET $3
 		`
-		queryArgs = []interface{}{searchPattern, params.Limit, params.Offset}
+		queryArgs = []interface{}{searchPattern}
+		if params.Limit > 0 {
+			query += fmt.Sprintf(" LIMIT $%d OFFSET $%d", len(queryArgs)+1, len(queryArgs)+2)
+			queryArgs = append(queryArgs, params.Limit, params.Offset)
+		}
 	} else {
 		countQuery = `SELECT COUNT(*) FROM hashes WHERE is_cracked = true`
 		countArgs = nil
@@ -1044,9 +1047,12 @@ func (r *HashRepository) GetCrackedHashes(ctx context.Context, params CrackedHas
 			FROM hashes
 			WHERE is_cracked = true
 			ORDER BY COALESCE(cracked_at, last_updated) DESC, id DESC
-			LIMIT $1 OFFSET $2
 		`
-		queryArgs = []interface{}{params.Limit, params.Offset}
+		queryArgs = []interface{}{}
+		if params.Limit > 0 {
+			query += fmt.Sprintf(" LIMIT $%d OFFSET $%d", len(queryArgs)+1, len(queryArgs)+2)
+			queryArgs = append(queryArgs, params.Limit, params.Offset)
+		}
 	}
 
 	// First, get the total count
@@ -1132,9 +1138,12 @@ func (r *HashRepository) GetCrackedHashesByHashlist(ctx context.Context, hashlis
 				h.domain ILIKE $2
 			)
 			ORDER BY COALESCE(h.cracked_at, h.last_updated) DESC, h.id DESC
-			LIMIT $3 OFFSET $4
 		`
-		queryArgs = []interface{}{hashlistID, searchPattern, params.Limit, params.Offset}
+		queryArgs = []interface{}{hashlistID, searchPattern}
+		if params.Limit > 0 {
+			query += fmt.Sprintf(" LIMIT $%d OFFSET $%d", len(queryArgs)+1, len(queryArgs)+2)
+			queryArgs = append(queryArgs, params.Limit, params.Offset)
+		}
 	} else {
 		countQuery = `
 			SELECT COUNT(*)
@@ -1150,9 +1159,12 @@ func (r *HashRepository) GetCrackedHashesByHashlist(ctx context.Context, hashlis
 			JOIN hashlist_hashes hh ON h.id = hh.hash_id
 			WHERE hh.hashlist_id = $1 AND h.is_cracked = true
 			ORDER BY COALESCE(h.cracked_at, h.last_updated) DESC, h.id DESC
-			LIMIT $2 OFFSET $3
 		`
-		queryArgs = []interface{}{hashlistID, params.Limit, params.Offset}
+		queryArgs = []interface{}{hashlistID}
+		if params.Limit > 0 {
+			query += fmt.Sprintf(" LIMIT $%d OFFSET $%d", len(queryArgs)+1, len(queryArgs)+2)
+			queryArgs = append(queryArgs, params.Limit, params.Offset)
+		}
 	}
 
 	// First, get the total count
@@ -1232,9 +1244,12 @@ func (r *HashRepository) GetCrackedHashesByClient(ctx context.Context, clientID 
 				h.domain ILIKE $2
 			)
 			ORDER BY COALESCE(h.cracked_at, h.last_updated) DESC, h.id DESC
-			LIMIT $3 OFFSET $4
 		`
-		queryArgs = []interface{}{clientID, searchPattern, params.Limit, params.Offset}
+		queryArgs = []interface{}{clientID, searchPattern}
+		if params.Limit > 0 {
+			query += fmt.Sprintf(" LIMIT $%d OFFSET $%d", len(queryArgs)+1, len(queryArgs)+2)
+			queryArgs = append(queryArgs, params.Limit, params.Offset)
+		}
 	} else {
 		countQuery = `
 			SELECT COUNT(*)
@@ -1252,9 +1267,12 @@ func (r *HashRepository) GetCrackedHashesByClient(ctx context.Context, clientID 
 			JOIN hashlists hl ON hh.hashlist_id = hl.id
 			WHERE hl.client_id = $1 AND h.is_cracked = true
 			ORDER BY COALESCE(h.cracked_at, h.last_updated) DESC, h.id DESC
-			LIMIT $2 OFFSET $3
 		`
-		queryArgs = []interface{}{clientID, params.Limit, params.Offset}
+		queryArgs = []interface{}{clientID}
+		if params.Limit > 0 {
+			query += fmt.Sprintf(" LIMIT $%d OFFSET $%d", len(queryArgs)+1, len(queryArgs)+2)
+			queryArgs = append(queryArgs, params.Limit, params.Offset)
+		}
 	}
 
 	// First, get the total count
@@ -1347,9 +1365,12 @@ func (r *HashRepository) GetCrackedHashesByClientIDs(ctx context.Context, client
 				ORDER BY h.id, COALESCE(h.cracked_at, h.last_updated) DESC
 			) sub
 			ORDER BY COALESCE(sub.cracked_at, sub.last_updated) DESC, sub.id DESC
-			LIMIT $3 OFFSET $4
 		`
-		queryArgs = []interface{}{pq.Array(idStrs), searchPattern, params.Limit, params.Offset}
+		queryArgs = []interface{}{pq.Array(idStrs), searchPattern}
+		if params.Limit > 0 {
+			query += fmt.Sprintf(" LIMIT $%d OFFSET $%d", len(queryArgs)+1, len(queryArgs)+2)
+			queryArgs = append(queryArgs, params.Limit, params.Offset)
+		}
 	} else {
 		countQuery = `
 			SELECT COUNT(DISTINCT h.id)
@@ -1371,9 +1392,12 @@ func (r *HashRepository) GetCrackedHashesByClientIDs(ctx context.Context, client
 				ORDER BY h.id, COALESCE(h.cracked_at, h.last_updated) DESC
 			) sub
 			ORDER BY COALESCE(sub.cracked_at, sub.last_updated) DESC, sub.id DESC
-			LIMIT $2 OFFSET $3
 		`
-		queryArgs = []interface{}{pq.Array(idStrs), params.Limit, params.Offset}
+		queryArgs = []interface{}{pq.Array(idStrs)}
+		if params.Limit > 0 {
+			query += fmt.Sprintf(" LIMIT $%d OFFSET $%d", len(queryArgs)+1, len(queryArgs)+2)
+			queryArgs = append(queryArgs, params.Limit, params.Offset)
+		}
 	}
 
 	var totalCount int64
@@ -1451,9 +1475,12 @@ func (r *HashRepository) GetCrackedHashesByJob(ctx context.Context, jobID uuid.U
 				h.domain ILIKE $2
 			)
 			ORDER BY COALESCE(h.cracked_at, h.last_updated) DESC, h.id DESC
-			LIMIT $3 OFFSET $4
 		`
-		queryArgs = []interface{}{jobID, searchPattern, params.Limit, params.Offset}
+		queryArgs = []interface{}{jobID, searchPattern}
+		if params.Limit > 0 {
+			query += fmt.Sprintf(" LIMIT $%d OFFSET $%d", len(queryArgs)+1, len(queryArgs)+2)
+			queryArgs = append(queryArgs, params.Limit, params.Offset)
+		}
 	} else {
 		countQuery = `
 			SELECT COUNT(*)
@@ -1469,9 +1496,12 @@ func (r *HashRepository) GetCrackedHashesByJob(ctx context.Context, jobID uuid.U
 			JOIN job_tasks jt ON jt.id = h.cracked_by_task_id
 			WHERE jt.job_execution_id = $1 AND h.is_cracked = true
 			ORDER BY COALESCE(h.cracked_at, h.last_updated) DESC, h.id DESC
-			LIMIT $2 OFFSET $3
 		`
-		queryArgs = []interface{}{jobID, params.Limit, params.Offset}
+		queryArgs = []interface{}{jobID}
+		if params.Limit > 0 {
+			query += fmt.Sprintf(" LIMIT $%d OFFSET $%d", len(queryArgs)+1, len(queryArgs)+2)
+			queryArgs = append(queryArgs, params.Limit, params.Offset)
+		}
 	}
 
 	// First, get the total count
@@ -1513,6 +1543,350 @@ func (r *HashRepository) GetCrackedHashesByJob(ctx context.Context, jobID uuid.U
 	}
 
 	return hashes, totalCount, nil
+}
+
+// scanCrackedHash scans a single cracked-hash row using the exact 10-column
+// projection shared by the GetCrackedHashes* / StreamCrackedHashes* queries.
+func scanCrackedHash(rows *sql.Rows) (*models.Hash, error) {
+	var h models.Hash
+	if err := rows.Scan(
+		&h.ID,
+		&h.HashValue,
+		&h.OriginalHash,
+		&h.Username,
+		&h.Domain,
+		&h.HashTypeID,
+		&h.IsCracked,
+		&h.Password,
+		&h.LastUpdated,
+		&h.CrackedAt,
+	); err != nil {
+		return nil, err
+	}
+	return &h, nil
+}
+
+// StreamCrackedHashes streams all cracked hashes, emitting each row via emit.
+// It mirrors GetCrackedHashes' SELECT/WHERE/ORDER BY (and optional search +
+// Limit>0 guard) exactly, but runs no COUNT query and builds no slice, so memory
+// stays O(1) regardless of result size. Downloads pass Limit:0 (no LIMIT/OFFSET).
+func (r *HashRepository) StreamCrackedHashes(ctx context.Context, params CrackedHashParams, emit func(*models.Hash) error) error {
+	var query string
+	var queryArgs []interface{}
+
+	if params.Search != "" {
+		searchPattern := "%" + escapeILIKE(params.Search) + "%"
+
+		query = `
+			SELECT id, hash_value, original_hash, username, domain, hash_type_id, is_cracked, password, last_updated, cracked_at
+			FROM hashes
+			WHERE is_cracked = true AND (
+				original_hash ILIKE $1 OR
+				password ILIKE $1 OR
+				username ILIKE $1 OR
+				domain ILIKE $1
+			)
+			ORDER BY COALESCE(cracked_at, last_updated) DESC, id DESC
+		`
+		queryArgs = []interface{}{searchPattern}
+		if params.Limit > 0 {
+			query += fmt.Sprintf(" LIMIT $%d OFFSET $%d", len(queryArgs)+1, len(queryArgs)+2)
+			queryArgs = append(queryArgs, params.Limit, params.Offset)
+		}
+	} else {
+		query = `
+			SELECT id, hash_value, original_hash, username, domain, hash_type_id, is_cracked, password, last_updated, cracked_at
+			FROM hashes
+			WHERE is_cracked = true
+			ORDER BY COALESCE(cracked_at, last_updated) DESC, id DESC
+		`
+		queryArgs = []interface{}{}
+		if params.Limit > 0 {
+			query += fmt.Sprintf(" LIMIT $%d OFFSET $%d", len(queryArgs)+1, len(queryArgs)+2)
+			queryArgs = append(queryArgs, params.Limit, params.Offset)
+		}
+	}
+
+	rows, err := r.db.QueryContext(ctx, query, queryArgs...)
+	if err != nil {
+		return fmt.Errorf("stream cracked hashes: %w", err)
+	}
+	defer rows.Close()
+
+	for rows.Next() {
+		h, err := scanCrackedHash(rows)
+		if err != nil {
+			return err
+		}
+		if err := emit(h); err != nil {
+			return err
+		}
+	}
+	return rows.Err()
+}
+
+// StreamCrackedHashesByClientIDs streams cracked hashes scoped to the given client
+// IDs, emitting each row via emit. It mirrors GetCrackedHashesByClientIDs' query
+// (wrapped DISTINCT ON team path, optional search + Limit>0 guard) exactly, with no
+// COUNT query and O(1) memory. An empty clientIDs slice emits nothing.
+func (r *HashRepository) StreamCrackedHashesByClientIDs(ctx context.Context, clientIDs []uuid.UUID, params CrackedHashParams, emit func(*models.Hash) error) error {
+	if len(clientIDs) == 0 {
+		return nil
+	}
+
+	// Convert UUIDs to strings for pq.Array
+	idStrs := make([]string, len(clientIDs))
+	for i, id := range clientIDs {
+		idStrs[i] = id.String()
+	}
+
+	var query string
+	var queryArgs []interface{}
+
+	if params.Search != "" {
+		searchPattern := "%" + escapeILIKE(params.Search) + "%"
+
+		query = `
+			SELECT sub.id, sub.hash_value, sub.original_hash, sub.username, sub.domain, sub.hash_type_id, sub.is_cracked, sub.password, sub.last_updated, sub.cracked_at
+			FROM (
+				SELECT DISTINCT ON (h.id) h.id, h.hash_value, h.original_hash, h.username, h.domain, h.hash_type_id, h.is_cracked, h.password, h.last_updated, h.cracked_at
+				FROM hashes h
+				JOIN hashlist_hashes hh ON h.id = hh.hash_id
+				JOIN hashlists hl ON hh.hashlist_id = hl.id
+				WHERE hl.client_id = ANY($1) AND h.is_cracked = true AND (
+					h.original_hash ILIKE $2 OR
+					h.password ILIKE $2 OR
+					h.username ILIKE $2 OR
+					h.domain ILIKE $2
+				)
+				ORDER BY h.id, COALESCE(h.cracked_at, h.last_updated) DESC
+			) sub
+			ORDER BY COALESCE(sub.cracked_at, sub.last_updated) DESC, sub.id DESC
+		`
+		queryArgs = []interface{}{pq.Array(idStrs), searchPattern}
+		if params.Limit > 0 {
+			query += fmt.Sprintf(" LIMIT $%d OFFSET $%d", len(queryArgs)+1, len(queryArgs)+2)
+			queryArgs = append(queryArgs, params.Limit, params.Offset)
+		}
+	} else {
+		query = `
+			SELECT sub.id, sub.hash_value, sub.original_hash, sub.username, sub.domain, sub.hash_type_id, sub.is_cracked, sub.password, sub.last_updated, sub.cracked_at
+			FROM (
+				SELECT DISTINCT ON (h.id) h.id, h.hash_value, h.original_hash, h.username, h.domain, h.hash_type_id, h.is_cracked, h.password, h.last_updated, h.cracked_at
+				FROM hashes h
+				JOIN hashlist_hashes hh ON h.id = hh.hash_id
+				JOIN hashlists hl ON hh.hashlist_id = hl.id
+				WHERE hl.client_id = ANY($1) AND h.is_cracked = true
+				ORDER BY h.id, COALESCE(h.cracked_at, h.last_updated) DESC
+			) sub
+			ORDER BY COALESCE(sub.cracked_at, sub.last_updated) DESC, sub.id DESC
+		`
+		queryArgs = []interface{}{pq.Array(idStrs)}
+		if params.Limit > 0 {
+			query += fmt.Sprintf(" LIMIT $%d OFFSET $%d", len(queryArgs)+1, len(queryArgs)+2)
+			queryArgs = append(queryArgs, params.Limit, params.Offset)
+		}
+	}
+
+	rows, err := r.db.QueryContext(ctx, query, queryArgs...)
+	if err != nil {
+		return fmt.Errorf("stream cracked hashes for client IDs: %w", err)
+	}
+	defer rows.Close()
+
+	for rows.Next() {
+		h, err := scanCrackedHash(rows)
+		if err != nil {
+			return err
+		}
+		if err := emit(h); err != nil {
+			return err
+		}
+	}
+	return rows.Err()
+}
+
+// StreamCrackedHashesByHashlist streams cracked hashes for a specific hashlist,
+// emitting each row via emit. It mirrors GetCrackedHashesByHashlist' query exactly
+// (optional search + Limit>0 guard), with no COUNT query and O(1) memory.
+func (r *HashRepository) StreamCrackedHashesByHashlist(ctx context.Context, hashlistID int64, params CrackedHashParams, emit func(*models.Hash) error) error {
+	var query string
+	var queryArgs []interface{}
+
+	if params.Search != "" {
+		searchPattern := "%" + escapeILIKE(params.Search) + "%"
+
+		query = `
+			SELECT h.id, h.hash_value, h.original_hash, h.username, h.domain, h.hash_type_id, h.is_cracked, h.password, h.last_updated, h.cracked_at
+			FROM hashes h
+			JOIN hashlist_hashes hh ON h.id = hh.hash_id
+			WHERE hh.hashlist_id = $1 AND h.is_cracked = true AND (
+				h.original_hash ILIKE $2 OR
+				h.password ILIKE $2 OR
+				h.username ILIKE $2 OR
+				h.domain ILIKE $2
+			)
+			ORDER BY COALESCE(h.cracked_at, h.last_updated) DESC, h.id DESC
+		`
+		queryArgs = []interface{}{hashlistID, searchPattern}
+		if params.Limit > 0 {
+			query += fmt.Sprintf(" LIMIT $%d OFFSET $%d", len(queryArgs)+1, len(queryArgs)+2)
+			queryArgs = append(queryArgs, params.Limit, params.Offset)
+		}
+	} else {
+		query = `
+			SELECT h.id, h.hash_value, h.original_hash, h.username, h.domain, h.hash_type_id, h.is_cracked, h.password, h.last_updated, h.cracked_at
+			FROM hashes h
+			JOIN hashlist_hashes hh ON h.id = hh.hash_id
+			WHERE hh.hashlist_id = $1 AND h.is_cracked = true
+			ORDER BY COALESCE(h.cracked_at, h.last_updated) DESC, h.id DESC
+		`
+		queryArgs = []interface{}{hashlistID}
+		if params.Limit > 0 {
+			query += fmt.Sprintf(" LIMIT $%d OFFSET $%d", len(queryArgs)+1, len(queryArgs)+2)
+			queryArgs = append(queryArgs, params.Limit, params.Offset)
+		}
+	}
+
+	rows, err := r.db.QueryContext(ctx, query, queryArgs...)
+	if err != nil {
+		return fmt.Errorf("stream cracked hashes (hashlist %d): %w", hashlistID, err)
+	}
+	defer rows.Close()
+
+	for rows.Next() {
+		h, err := scanCrackedHash(rows)
+		if err != nil {
+			return err
+		}
+		if err := emit(h); err != nil {
+			return err
+		}
+	}
+	return rows.Err()
+}
+
+// StreamCrackedHashesByClient streams cracked hashes for a specific client,
+// emitting each row via emit. It mirrors GetCrackedHashesByClient' query exactly
+// (optional search + Limit>0 guard), with no COUNT query and O(1) memory.
+func (r *HashRepository) StreamCrackedHashesByClient(ctx context.Context, clientID uuid.UUID, params CrackedHashParams, emit func(*models.Hash) error) error {
+	var query string
+	var queryArgs []interface{}
+
+	if params.Search != "" {
+		searchPattern := "%" + escapeILIKE(params.Search) + "%"
+
+		query = `
+			SELECT h.id, h.hash_value, h.original_hash, h.username, h.domain, h.hash_type_id, h.is_cracked, h.password, h.last_updated, h.cracked_at
+			FROM hashes h
+			JOIN hashlist_hashes hh ON h.id = hh.hash_id
+			JOIN hashlists hl ON hh.hashlist_id = hl.id
+			WHERE hl.client_id = $1 AND h.is_cracked = true AND (
+				h.original_hash ILIKE $2 OR
+				h.password ILIKE $2 OR
+				h.username ILIKE $2 OR
+				h.domain ILIKE $2
+			)
+			ORDER BY COALESCE(h.cracked_at, h.last_updated) DESC, h.id DESC
+		`
+		queryArgs = []interface{}{clientID, searchPattern}
+		if params.Limit > 0 {
+			query += fmt.Sprintf(" LIMIT $%d OFFSET $%d", len(queryArgs)+1, len(queryArgs)+2)
+			queryArgs = append(queryArgs, params.Limit, params.Offset)
+		}
+	} else {
+		query = `
+			SELECT h.id, h.hash_value, h.original_hash, h.username, h.domain, h.hash_type_id, h.is_cracked, h.password, h.last_updated, h.cracked_at
+			FROM hashes h
+			JOIN hashlist_hashes hh ON h.id = hh.hash_id
+			JOIN hashlists hl ON hh.hashlist_id = hl.id
+			WHERE hl.client_id = $1 AND h.is_cracked = true
+			ORDER BY COALESCE(h.cracked_at, h.last_updated) DESC, h.id DESC
+		`
+		queryArgs = []interface{}{clientID}
+		if params.Limit > 0 {
+			query += fmt.Sprintf(" LIMIT $%d OFFSET $%d", len(queryArgs)+1, len(queryArgs)+2)
+			queryArgs = append(queryArgs, params.Limit, params.Offset)
+		}
+	}
+
+	rows, err := r.db.QueryContext(ctx, query, queryArgs...)
+	if err != nil {
+		return fmt.Errorf("stream cracked hashes for client %s: %w", clientID, err)
+	}
+	defer rows.Close()
+
+	for rows.Next() {
+		h, err := scanCrackedHash(rows)
+		if err != nil {
+			return err
+		}
+		if err := emit(h); err != nil {
+			return err
+		}
+	}
+	return rows.Err()
+}
+
+// StreamCrackedHashesByJob streams cracked hashes for a specific job execution,
+// emitting each row via emit. It mirrors GetCrackedHashesByJob' query exactly
+// (optional search + Limit>0 guard), with no COUNT query and O(1) memory. Only
+// hashes attributed to this job's tasks (hashes.cracked_by_task_id) are returned.
+func (r *HashRepository) StreamCrackedHashesByJob(ctx context.Context, jobID uuid.UUID, params CrackedHashParams, emit func(*models.Hash) error) error {
+	var query string
+	var queryArgs []interface{}
+
+	if params.Search != "" {
+		searchPattern := "%" + escapeILIKE(params.Search) + "%"
+
+		query = `
+			SELECT h.id, h.hash_value, h.original_hash, h.username, h.domain, h.hash_type_id, h.is_cracked, h.password, h.last_updated, h.cracked_at
+			FROM hashes h
+			JOIN job_tasks jt ON jt.id = h.cracked_by_task_id
+			WHERE jt.job_execution_id = $1 AND h.is_cracked = true AND (
+				h.original_hash ILIKE $2 OR
+				h.password ILIKE $2 OR
+				h.username ILIKE $2 OR
+				h.domain ILIKE $2
+			)
+			ORDER BY COALESCE(h.cracked_at, h.last_updated) DESC, h.id DESC
+		`
+		queryArgs = []interface{}{jobID, searchPattern}
+		if params.Limit > 0 {
+			query += fmt.Sprintf(" LIMIT $%d OFFSET $%d", len(queryArgs)+1, len(queryArgs)+2)
+			queryArgs = append(queryArgs, params.Limit, params.Offset)
+		}
+	} else {
+		query = `
+			SELECT h.id, h.hash_value, h.original_hash, h.username, h.domain, h.hash_type_id, h.is_cracked, h.password, h.last_updated, h.cracked_at
+			FROM hashes h
+			JOIN job_tasks jt ON jt.id = h.cracked_by_task_id
+			WHERE jt.job_execution_id = $1 AND h.is_cracked = true
+			ORDER BY COALESCE(h.cracked_at, h.last_updated) DESC, h.id DESC
+		`
+		queryArgs = []interface{}{jobID}
+		if params.Limit > 0 {
+			query += fmt.Sprintf(" LIMIT $%d OFFSET $%d", len(queryArgs)+1, len(queryArgs)+2)
+			queryArgs = append(queryArgs, params.Limit, params.Offset)
+		}
+	}
+
+	rows, err := r.db.QueryContext(ctx, query, queryArgs...)
+	if err != nil {
+		return fmt.Errorf("stream cracked hashes for job %s: %w", jobID, err)
+	}
+	defer rows.Close()
+
+	for rows.Next() {
+		h, err := scanCrackedHash(rows)
+		if err != nil {
+			return err
+		}
+		if err := emit(h); err != nil {
+			return err
+		}
+	}
+	return rows.Err()
 }
 
 // StreamHashesForHashlist streams all hashes for a hashlist with their original format.
