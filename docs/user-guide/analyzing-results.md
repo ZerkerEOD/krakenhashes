@@ -187,7 +187,7 @@ Welcome123
 
 Exports can be performed at different levels:
 - **Current View**: Export only visible/filtered results
-- **Full Dataset**: Export all results for the current context (client/hashlist/master)
+- **Full Dataset**: Export every cracked hash for the current context (master, client, hashlist, or job). There is no row limit — the complete set is exported even for very large hashlists with millions of cracks.
 
 ### Practical Export Examples
 
