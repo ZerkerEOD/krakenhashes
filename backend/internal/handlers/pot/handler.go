@@ -1244,6 +1244,31 @@ func (h *Handler) HandleDownloadPotfileByJob(w http.ResponseWriter, r *http.Requ
 // is likewise logged rather than surfaced as a 500, since the headers are already
 // set. Callers that need a pre-header 500 (e.g. an access/scoping failure) must
 // perform that check before calling streamDownload.
+// commitTrackingWriter wraps an http.ResponseWriter to record whether any
+// response body bytes have actually reached the client. Setting headers does
+// not commit the response; the first non-empty Write does. streamDownload uses
+// this to decide, on a stream error, whether it can still return a clean error
+// status or must abort an already-started transfer.
+type commitTrackingWriter struct {
+	w         http.ResponseWriter
+	committed bool
+}
+
+func (c *commitTrackingWriter) Write(p []byte) (int, error) {
+	if len(p) > 0 {
+		c.committed = true
+	}
+	return c.w.Write(p)
+}
+
+// streamDownload streams cracked-hash rows to the client as a file attachment,
+// formatting each row via format and buffering through a 256 KiB writer so
+// memory stays O(1) regardless of result size. Headers are written lazily (on
+// the first row, or on an empty result) so a query failure before any bytes are
+// sent surfaces as a real 500 instead of a truncated "successful" empty
+// download. If a failure happens after bytes are already on the wire, the
+// response is aborted so the client detects an incomplete transfer rather than
+// saving a partial file as complete.
 func (h *Handler) streamDownload(
 	w http.ResponseWriter,
 	r *http.Request,
@@ -1251,15 +1276,44 @@ func (h *Handler) streamDownload(
 	open func(ctx context.Context, emit func(*models.Hash) error) error,
 	format func(bw *bufio.Writer, hash *models.Hash),
 ) {
-	w.Header().Set("Content-Type", "text/plain")
-	w.Header().Set("Content-Disposition", fmt.Sprintf("attachment; filename=\"%s\"", filename))
+	cw := &commitTrackingWriter{w: w}
+	bw := bufio.NewWriterSize(cw, 256*1024)
 
-	bw := bufio.NewWriterSize(w, 256*1024)
-	if err := open(r.Context(), func(hash *models.Hash) error {
+	headersSet := false
+	setHeaders := func() {
+		w.Header().Set("Content-Type", "text/plain")
+		w.Header().Set("Content-Disposition", fmt.Sprintf("attachment; filename=\"%s\"", filename))
+		headersSet = true
+	}
+
+	streamErr := open(r.Context(), func(hash *models.Hash) error {
+		if !headersSet {
+			setHeaders()
+		}
 		format(bw, hash)
 		return nil
-	}); err != nil {
-		debug.Error("pot stream download %q failed (response may be partial): %v", filename, err)
+	})
+
+	if streamErr != nil {
+		if !cw.committed {
+			// No body bytes have reached the client yet; any buffered prefix is
+			// discarded by not flushing. Surface the failure as a real error.
+			w.Header().Del("Content-Type")
+			w.Header().Del("Content-Disposition")
+			debug.Error("pot stream download %q failed before any bytes were sent: %v", filename, streamErr)
+			http.Error(w, "Failed to retrieve cracked hashes", http.StatusInternalServerError)
+			return
+		}
+		// Part of the body is already on the wire; abort so the client sees an
+		// incomplete transfer rather than saving a truncated file as complete.
+		debug.Error("pot stream download %q failed mid-stream; aborting response: %v", filename, streamErr)
+		panic(http.ErrAbortHandler)
+	}
+
+	// Success. An empty result still emits the attachment headers with an empty
+	// body, matching the pre-streaming behavior.
+	if !headersSet {
+		setHeaders()
 	}
 	if err := bw.Flush(); err != nil {
 		debug.Error("pot stream download %q flush failed: %v", filename, err)
