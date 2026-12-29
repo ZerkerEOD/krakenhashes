@@ -2495,10 +2495,16 @@ func (r *JobTaskRepository) GetTaskCountForJob(ctx context.Context, jobExecution
 // incident row's cracking_completed_at timestamp, set only here, is the
 // fingerprint of exactly that resurrection.)
 func (r *JobTaskRepository) SetTaskProcessing(ctx context.Context, taskID uuid.UUID, expectedCracks int) error {
+	// expected_crack_count is set monotonically (GREATEST): several paths report
+	// this count (status-6 progress, keyspace-exhausted progress, the
+	// crack_batches_complete signal) and they can arrive in any order. A later one
+	// carrying 0 (e.g. a fast/large crack whose recovered count the final status
+	// message under-reports) must never erase a real count an earlier path already
+	// recorded — doing so would reopen the "completes while still ingesting" bug.
 	query := `
 		UPDATE job_tasks
 		SET status = $2,
-		    expected_crack_count = $3,
+		    expected_crack_count = GREATEST(COALESCE(expected_crack_count, 0), $3),
 		    cracking_completed_at = CURRENT_TIMESTAMP,
 		    updated_at = CURRENT_TIMESTAMP
 		WHERE id = $1

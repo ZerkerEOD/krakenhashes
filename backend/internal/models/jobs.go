@@ -655,6 +655,12 @@ type CrackBatch struct {
 type CrackBatchesComplete struct {
 	TaskID       uuid.UUID `json:"task_id"`
 	IsRetransmit bool      `json:"is_retransmit,omitempty"` // True if this is from a retransmission
+	// TotalCracks is the agent's authoritative count of cracks it drained and sent
+	// for this task. The backend records it as expected_crack_count so the
+	// completion gate (received >= expected) holds the task in 'processing' until
+	// every batch is ingested. Older agents omit it (0) and fall back to the
+	// progress-message path.
+	TotalCracks int `json:"total_cracks,omitempty"`
 }
 
 // CrackedHash represents a cracked hash with all available information

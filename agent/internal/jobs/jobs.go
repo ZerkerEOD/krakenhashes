@@ -1001,13 +1001,23 @@ func (jm *JobManager) ensureHashlist(ctx context.Context, assignment *JobTaskAss
 		return fmt.Errorf("failed to download hashlist: %w", err)
 	}
 
-	// Verify the file was created
-	if info, err := os.Stat(localPath); err == nil {
-		debug.Info("Successfully downloaded hashlist: %s (size: %d bytes)", hashlistFileName, info.Size())
-	} else {
+	// Verify the file was created AND is non-empty. A hashlist that lands at
+	// 0 bytes (an interrupted/raced download that still reported "success")
+	// must never reach hashcat: it exits 255 ("No hashes loaded"), the task
+	// fails spuriously, and cleanupSensitiveFiles then deletes the file — which
+	// the backend answers by re-dispatching, so the agent re-streams the whole
+	// list again and again (an observed retry storm on a large hashlist). Fail
+	// here instead, so the task reports a clean error and retries from scratch.
+	info, err := os.Stat(localPath)
+	if err != nil {
 		debug.Error("Hashlist file not found after download: %s", localPath)
 		return fmt.Errorf("hashlist file not found after download")
 	}
+	if info.Size() == 0 {
+		debug.Error("Downloaded hashlist is empty (0 bytes): %s", localPath)
+		return fmt.Errorf("downloaded hashlist %s is empty (0 bytes)", hashlistFileName)
+	}
+	debug.Info("Successfully downloaded hashlist: %s (size: %d bytes)", hashlistFileName, info.Size())
 
 	return nil
 }
@@ -1755,6 +1765,14 @@ func (jm *JobManager) monitorJobProgress(ctx context.Context, jobExecution *JobE
 	// Track retry attempts for "already running" errors
 	retryCount := 0
 
+	// Total cracks sent to the backend for this task across its whole run
+	// (incremental sends during cracking + the end-of-run drain). Reported in the
+	// crack_batches_complete signal so the backend records it as
+	// expected_crack_count and holds the task/job in 'processing' until every
+	// crack is ingested. hashcat's recovered count in the final status message is
+	// unreliable for a fast, large crack (observed 0), so we count sends directly.
+	totalCracksSent := 0
+
 	for {
 		select {
 		case <-ctx.Done():
@@ -1921,6 +1939,7 @@ func (jm *JobManager) monitorJobProgress(ctx context.Context, jobExecution *JobE
 							TaskID:        progress.TaskID,
 							CrackedHashes: progress.CrackedHashes,
 						}
+						totalCracksSent += len(progress.CrackedHashes)
 						jm.crackCallback(batch)
 					}
 				} else if hasLegacyCallback {
@@ -1958,6 +1977,7 @@ func (jm *JobManager) monitorJobProgress(ctx context.Context, jobExecution *JobE
 										TaskID:        remaining.TaskID,
 										CrackedHashes: remaining.CrackedHashes,
 									}
+									totalCracksSent += len(remaining.CrackedHashes)
 									jm.crackCallback(batch)
 								}
 							}
@@ -1973,12 +1993,28 @@ func (jm *JobManager) monitorJobProgress(ctx context.Context, jobExecution *JobE
 					debug.Info("Drain complete for task %s: processed %d batches with %d total cracks",
 						progress.TaskID, drainedBatches, drainedCracks)
 
-					// Send crack_batches_complete signal to backend
+					// Send crack_batches_complete signal to backend. Report the
+					// AUTHORITATIVE crack total from the outfile line count (the same
+					// source the retransmit path uses), not totalCracksSent: a fast
+					// crack can finish the drain before every crack has been read and
+					// sent, so totalCracksSent can undercount. Setting
+					// expected_crack_count from an undercount lets the task complete
+					// before all cracks are ingested (the job briefly shows
+					// 'completed' and a retransmit then has to recover the rest).
+					// The outfile is the complete record; fall back to the sent count
+					// only if it can't be read.
 					if jm.crackBatchesCompleteCallback != nil {
-						completionSignal := &CrackBatchesComplete{
-							TaskID: progress.TaskID,
+						totalCracks := totalCracksSent
+						if n, err := jm.GetOutfileLineCount(progress.TaskID); err != nil {
+							debug.Warning("GetOutfileLineCount failed for task %s: %v; using sent-count %d", progress.TaskID, err, totalCracksSent)
+						} else if int(n) > totalCracks {
+							totalCracks = int(n)
 						}
-						debug.Info("Sending crack_batches_complete signal for task %s", progress.TaskID)
+						completionSignal := &CrackBatchesComplete{
+							TaskID:      progress.TaskID,
+							TotalCracks: totalCracks,
+						}
+						debug.Info("Sending crack_batches_complete signal for task %s (total_cracks=%d from outfile; sent=%d)", progress.TaskID, totalCracks, totalCracksSent)
 						jm.crackBatchesCompleteCallback(completionSignal)
 					} else {
 						debug.Warning("No crack_batches_complete callback set for task %s", progress.TaskID)

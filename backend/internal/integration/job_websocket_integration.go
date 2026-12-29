@@ -2752,6 +2752,22 @@ func (s *JobWebSocketIntegration) HandleCrackBatchesComplete(ctx context.Context
 		return fmt.Errorf("task not assigned to this agent")
 	}
 
+	// Record the agent's authoritative crack total as expected_crack_count BEFORE
+	// marking batches complete, so the verification gate below (received >=
+	// expected) engages and holds the task in 'processing' until every batch is
+	// ingested. The progress-message path (SetTaskProcessing from
+	// progress.CrackedCount, with a hashlist-cracked fallback) can report 0 for a
+	// large, fast crack whose results are still ingesting; a 0 there skips
+	// verification entirely and completes the task early, so the job shows
+	// "completed" while cracks keep landing. The agent's drained-sends count
+	// arrives with this signal and is the reliable source.
+	if message.TotalCracks > 0 {
+		if err := s.jobTaskRepo.UpdateExpectedCrackCount(ctx, message.TaskID, message.TotalCracks); err != nil {
+			debug.Warning("Failed to set expected_crack_count=%d from crack_batches_complete for task %s: %v",
+				message.TotalCracks, message.TaskID, err)
+		}
+	}
+
 	// Mark batches complete
 	err = s.jobTaskRepo.MarkBatchesComplete(ctx, message.TaskID)
 	if err != nil {
