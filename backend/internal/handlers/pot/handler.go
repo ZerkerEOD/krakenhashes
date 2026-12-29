@@ -1,6 +1,7 @@
 package pot
 
 import (
+	"bufio"
 	"context"
 	"encoding/hex"
 	"encoding/json"
@@ -431,23 +432,33 @@ func (h *Handler) formatPotResponse(hashes []*models.Hash, totalCount int64, lim
 	}
 }
 
-// getMasterCrackedHashes retrieves all cracked hashes with team filtering applied.
-// Returns nil hashes and an error string if retrieval fails.
-func (h *Handler) getMasterCrackedHashes(ctx context.Context, params repository.CrackedHashParams) ([]*models.Hash, error) {
+// streamMasterOpen resolves team scoping for a master (all cracked hashes) download
+// and returns an open func that streams the correctly scoped rows. The scoping
+// mirrors the former getMasterCrackedHashes exactly: accessibleClientIDs nil =
+// unrestricted (StreamCrackedHashes), non-nil empty = no accessible clients (emit
+// nothing, headers only), non-empty = client-filtered (StreamCrackedHashesByClientIDs).
+// An error resolving the accessible client IDs is returned to the caller so it can
+// send a clean 500 before any header is written.
+func (h *Handler) streamMasterOpen(ctx context.Context) (func(ctx context.Context, emit func(*models.Hash) error) error, error) {
 	accessibleClientIDs, err := h.getAccessibleClientIDs(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("failed to get accessible client IDs: %w", err)
 	}
 
-	var hashes []*models.Hash
 	if accessibleClientIDs == nil {
-		hashes, _, err = h.hashRepo.GetCrackedHashes(ctx, params)
-	} else if len(accessibleClientIDs) == 0 {
-		return []*models.Hash{}, nil
-	} else {
-		hashes, _, err = h.hashRepo.GetCrackedHashesByClientIDs(ctx, accessibleClientIDs, params)
+		return func(ctx context.Context, emit func(*models.Hash) error) error {
+			return h.hashRepo.StreamCrackedHashes(ctx, repository.CrackedHashParams{Limit: 0}, emit)
+		}, nil
 	}
-	return hashes, err
+	if len(accessibleClientIDs) == 0 {
+		// No accessible clients: emit nothing (headers-only, empty body).
+		return func(ctx context.Context, emit func(*models.Hash) error) error {
+			return nil
+		}, nil
+	}
+	return func(ctx context.Context, emit func(*models.Hash) error) error {
+		return h.hashRepo.StreamCrackedHashesByClientIDs(ctx, accessibleClientIDs, repository.CrackedHashParams{Limit: 0}, emit)
+	}, nil
 }
 
 // Download handlers for all cracked hashes
@@ -455,73 +466,53 @@ func (h *Handler) getMasterCrackedHashes(ctx context.Context, params repository.
 func (h *Handler) HandleDownloadHashPass(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 
-	params := repository.CrackedHashParams{
-		Limit:  0,
-		Offset: 0,
-	}
-
-	hashes, err := h.getMasterCrackedHashes(ctx, params)
+	open, err := h.streamMasterOpen(ctx)
 	if err != nil {
 		debug.Error("Failed to get cracked hashes for download: %v", err)
 		http.Error(w, "Failed to retrieve cracked hashes", http.StatusInternalServerError)
 		return
 	}
 
-	h.writeHashPassFormat(w, hashes, "master")
+	h.streamDownload(w, r, "master-h-p.lst", open, formatHashPass)
 }
 
 func (h *Handler) HandleDownloadUserPass(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 
-	params := repository.CrackedHashParams{
-		Limit:  0,
-		Offset: 0,
-	}
-
-	hashes, err := h.getMasterCrackedHashes(ctx, params)
+	open, err := h.streamMasterOpen(ctx)
 	if err != nil {
 		debug.Error("Failed to get cracked hashes for download: %v", err)
 		http.Error(w, "Failed to retrieve cracked hashes", http.StatusInternalServerError)
 		return
 	}
 
-	h.writeUserPassFormat(w, hashes, "master")
+	h.streamDownload(w, r, "master-u-p.lst", open, formatUserPass)
 }
 
 func (h *Handler) HandleDownloadUser(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 
-	params := repository.CrackedHashParams{
-		Limit:  0,
-		Offset: 0,
-	}
-
-	hashes, err := h.getMasterCrackedHashes(ctx, params)
+	open, err := h.streamMasterOpen(ctx)
 	if err != nil {
 		debug.Error("Failed to get cracked hashes for download: %v", err)
 		http.Error(w, "Failed to retrieve cracked hashes", http.StatusInternalServerError)
 		return
 	}
 
-	h.writeUserFormat(w, hashes, "master")
+	h.streamDownload(w, r, "master-u.lst", open, formatUser)
 }
 
 func (h *Handler) HandleDownloadPass(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 
-	params := repository.CrackedHashParams{
-		Limit:  0,
-		Offset: 0,
-	}
-
-	hashes, err := h.getMasterCrackedHashes(ctx, params)
+	open, err := h.streamMasterOpen(ctx)
 	if err != nil {
 		debug.Error("Failed to get cracked hashes for download: %v", err)
 		http.Error(w, "Failed to retrieve cracked hashes", http.StatusInternalServerError)
 		return
 	}
 
-	h.writePassFormat(w, hashes, "master")
+	h.streamDownload(w, r, "master-p.lst", open, formatPass)
 }
 
 // Download handlers for hashlist-specific cracked hashes
@@ -551,19 +542,11 @@ func (h *Handler) HandleDownloadHashPassByHashlist(w http.ResponseWriter, r *htt
 		return
 	}
 
-	params := repository.CrackedHashParams{
-		Limit:  0,
-		Offset: 0,
-	}
-
-	hashes, _, err := h.hashRepo.GetCrackedHashesByHashlist(ctx, hashlistID, params)
-	if err != nil {
-		debug.Error("Failed to get cracked hashes for download: %v", err)
-		http.Error(w, "Failed to retrieve cracked hashes", http.StatusInternalServerError)
-		return
-	}
-
-	h.writeHashPassFormat(w, hashes, sanitizeFilename(hashlist.Name))
+	h.streamDownload(w, r, sanitizeFilename(hashlist.Name)+"-h-p.lst",
+		func(ctx context.Context, emit func(*models.Hash) error) error {
+			return h.hashRepo.StreamCrackedHashesByHashlist(ctx, hashlistID, repository.CrackedHashParams{Limit: 0}, emit)
+		},
+		formatHashPass)
 }
 
 func (h *Handler) HandleDownloadUserPassByHashlist(w http.ResponseWriter, r *http.Request) {
@@ -590,19 +573,11 @@ func (h *Handler) HandleDownloadUserPassByHashlist(w http.ResponseWriter, r *htt
 		return
 	}
 
-	params := repository.CrackedHashParams{
-		Limit:  0,
-		Offset: 0,
-	}
-
-	hashes, _, err := h.hashRepo.GetCrackedHashesByHashlist(ctx, hashlistID, params)
-	if err != nil {
-		debug.Error("Failed to get cracked hashes for download: %v", err)
-		http.Error(w, "Failed to retrieve cracked hashes", http.StatusInternalServerError)
-		return
-	}
-
-	h.writeUserPassFormat(w, hashes, sanitizeFilename(hashlist.Name))
+	h.streamDownload(w, r, sanitizeFilename(hashlist.Name)+"-u-p.lst",
+		func(ctx context.Context, emit func(*models.Hash) error) error {
+			return h.hashRepo.StreamCrackedHashesByHashlist(ctx, hashlistID, repository.CrackedHashParams{Limit: 0}, emit)
+		},
+		formatUserPass)
 }
 
 func (h *Handler) HandleDownloadUserByHashlist(w http.ResponseWriter, r *http.Request) {
@@ -629,19 +604,11 @@ func (h *Handler) HandleDownloadUserByHashlist(w http.ResponseWriter, r *http.Re
 		return
 	}
 
-	params := repository.CrackedHashParams{
-		Limit:  0,
-		Offset: 0,
-	}
-
-	hashes, _, err := h.hashRepo.GetCrackedHashesByHashlist(ctx, hashlistID, params)
-	if err != nil {
-		debug.Error("Failed to get cracked hashes for download: %v", err)
-		http.Error(w, "Failed to retrieve cracked hashes", http.StatusInternalServerError)
-		return
-	}
-
-	h.writeUserFormat(w, hashes, sanitizeFilename(hashlist.Name))
+	h.streamDownload(w, r, sanitizeFilename(hashlist.Name)+"-u.lst",
+		func(ctx context.Context, emit func(*models.Hash) error) error {
+			return h.hashRepo.StreamCrackedHashesByHashlist(ctx, hashlistID, repository.CrackedHashParams{Limit: 0}, emit)
+		},
+		formatUser)
 }
 
 func (h *Handler) HandleDownloadPassByHashlist(w http.ResponseWriter, r *http.Request) {
@@ -668,19 +635,11 @@ func (h *Handler) HandleDownloadPassByHashlist(w http.ResponseWriter, r *http.Re
 		return
 	}
 
-	params := repository.CrackedHashParams{
-		Limit:  0,
-		Offset: 0,
-	}
-
-	hashes, _, err := h.hashRepo.GetCrackedHashesByHashlist(ctx, hashlistID, params)
-	if err != nil {
-		debug.Error("Failed to get cracked hashes for download: %v", err)
-		http.Error(w, "Failed to retrieve cracked hashes", http.StatusInternalServerError)
-		return
-	}
-
-	h.writePassFormat(w, hashes, sanitizeFilename(hashlist.Name))
+	h.streamDownload(w, r, sanitizeFilename(hashlist.Name)+"-p.lst",
+		func(ctx context.Context, emit func(*models.Hash) error) error {
+			return h.hashRepo.StreamCrackedHashesByHashlist(ctx, hashlistID, repository.CrackedHashParams{Limit: 0}, emit)
+		},
+		formatPass)
 }
 
 // Download handlers for client-specific cracked hashes
@@ -710,19 +669,11 @@ func (h *Handler) HandleDownloadHashPassByClient(w http.ResponseWriter, r *http.
 		return
 	}
 
-	params := repository.CrackedHashParams{
-		Limit:  0,
-		Offset: 0,
-	}
-
-	hashes, _, err := h.hashRepo.GetCrackedHashesByClient(ctx, clientID, params)
-	if err != nil {
-		debug.Error("Failed to get cracked hashes for download: %v", err)
-		http.Error(w, "Failed to retrieve cracked hashes", http.StatusInternalServerError)
-		return
-	}
-
-	h.writeHashPassFormat(w, hashes, sanitizeFilename(client.Name))
+	h.streamDownload(w, r, sanitizeFilename(client.Name)+"-h-p.lst",
+		func(ctx context.Context, emit func(*models.Hash) error) error {
+			return h.hashRepo.StreamCrackedHashesByClient(ctx, clientID, repository.CrackedHashParams{Limit: 0}, emit)
+		},
+		formatHashPass)
 }
 
 func (h *Handler) HandleDownloadUserPassByClient(w http.ResponseWriter, r *http.Request) {
@@ -749,19 +700,11 @@ func (h *Handler) HandleDownloadUserPassByClient(w http.ResponseWriter, r *http.
 		return
 	}
 
-	params := repository.CrackedHashParams{
-		Limit:  0,
-		Offset: 0,
-	}
-
-	hashes, _, err := h.hashRepo.GetCrackedHashesByClient(ctx, clientID, params)
-	if err != nil {
-		debug.Error("Failed to get cracked hashes for download: %v", err)
-		http.Error(w, "Failed to retrieve cracked hashes", http.StatusInternalServerError)
-		return
-	}
-
-	h.writeUserPassFormat(w, hashes, sanitizeFilename(client.Name))
+	h.streamDownload(w, r, sanitizeFilename(client.Name)+"-u-p.lst",
+		func(ctx context.Context, emit func(*models.Hash) error) error {
+			return h.hashRepo.StreamCrackedHashesByClient(ctx, clientID, repository.CrackedHashParams{Limit: 0}, emit)
+		},
+		formatUserPass)
 }
 
 func (h *Handler) HandleDownloadUserByClient(w http.ResponseWriter, r *http.Request) {
@@ -788,19 +731,11 @@ func (h *Handler) HandleDownloadUserByClient(w http.ResponseWriter, r *http.Requ
 		return
 	}
 
-	params := repository.CrackedHashParams{
-		Limit:  0,
-		Offset: 0,
-	}
-
-	hashes, _, err := h.hashRepo.GetCrackedHashesByClient(ctx, clientID, params)
-	if err != nil {
-		debug.Error("Failed to get cracked hashes for download: %v", err)
-		http.Error(w, "Failed to retrieve cracked hashes", http.StatusInternalServerError)
-		return
-	}
-
-	h.writeUserFormat(w, hashes, sanitizeFilename(client.Name))
+	h.streamDownload(w, r, sanitizeFilename(client.Name)+"-u.lst",
+		func(ctx context.Context, emit func(*models.Hash) error) error {
+			return h.hashRepo.StreamCrackedHashesByClient(ctx, clientID, repository.CrackedHashParams{Limit: 0}, emit)
+		},
+		formatUser)
 }
 
 func (h *Handler) HandleDownloadPassByClient(w http.ResponseWriter, r *http.Request) {
@@ -827,19 +762,11 @@ func (h *Handler) HandleDownloadPassByClient(w http.ResponseWriter, r *http.Requ
 		return
 	}
 
-	params := repository.CrackedHashParams{
-		Limit:  0,
-		Offset: 0,
-	}
-
-	hashes, _, err := h.hashRepo.GetCrackedHashesByClient(ctx, clientID, params)
-	if err != nil {
-		debug.Error("Failed to get cracked hashes for download: %v", err)
-		http.Error(w, "Failed to retrieve cracked hashes", http.StatusInternalServerError)
-		return
-	}
-
-	h.writePassFormat(w, hashes, sanitizeFilename(client.Name))
+	h.streamDownload(w, r, sanitizeFilename(client.Name)+"-p.lst",
+		func(ctx context.Context, emit func(*models.Hash) error) error {
+			return h.hashRepo.StreamCrackedHashesByClient(ctx, clientID, repository.CrackedHashParams{Limit: 0}, emit)
+		},
+		formatPass)
 }
 
 // Job-specific download handlers
@@ -869,19 +796,11 @@ func (h *Handler) HandleDownloadHashPassByJob(w http.ResponseWriter, r *http.Req
 		return
 	}
 
-	params := repository.CrackedHashParams{
-		Limit:  0,
-		Offset: 0,
-	}
-
-	hashes, _, err := h.hashRepo.GetCrackedHashesByJob(ctx, jobID, params)
-	if err != nil {
-		debug.Error("Failed to get cracked hashes for download: %v", err)
-		http.Error(w, "Failed to retrieve cracked hashes", http.StatusInternalServerError)
-		return
-	}
-
-	h.writeHashPassFormat(w, hashes, sanitizeFilename(job.Name))
+	h.streamDownload(w, r, sanitizeFilename(job.Name)+"-h-p.lst",
+		func(ctx context.Context, emit func(*models.Hash) error) error {
+			return h.hashRepo.StreamCrackedHashesByJob(ctx, jobID, repository.CrackedHashParams{Limit: 0}, emit)
+		},
+		formatHashPass)
 }
 
 func (h *Handler) HandleDownloadUserPassByJob(w http.ResponseWriter, r *http.Request) {
@@ -909,19 +828,11 @@ func (h *Handler) HandleDownloadUserPassByJob(w http.ResponseWriter, r *http.Req
 		return
 	}
 
-	params := repository.CrackedHashParams{
-		Limit:  0,
-		Offset: 0,
-	}
-
-	hashes, _, err := h.hashRepo.GetCrackedHashesByJob(ctx, jobID, params)
-	if err != nil {
-		debug.Error("Failed to get cracked hashes for download: %v", err)
-		http.Error(w, "Failed to retrieve cracked hashes", http.StatusInternalServerError)
-		return
-	}
-
-	h.writeUserPassFormat(w, hashes, sanitizeFilename(job.Name))
+	h.streamDownload(w, r, sanitizeFilename(job.Name)+"-u-p.lst",
+		func(ctx context.Context, emit func(*models.Hash) error) error {
+			return h.hashRepo.StreamCrackedHashesByJob(ctx, jobID, repository.CrackedHashParams{Limit: 0}, emit)
+		},
+		formatUserPass)
 }
 
 func (h *Handler) HandleDownloadUserByJob(w http.ResponseWriter, r *http.Request) {
@@ -949,19 +860,11 @@ func (h *Handler) HandleDownloadUserByJob(w http.ResponseWriter, r *http.Request
 		return
 	}
 
-	params := repository.CrackedHashParams{
-		Limit:  0,
-		Offset: 0,
-	}
-
-	hashes, _, err := h.hashRepo.GetCrackedHashesByJob(ctx, jobID, params)
-	if err != nil {
-		debug.Error("Failed to get cracked hashes for download: %v", err)
-		http.Error(w, "Failed to retrieve cracked hashes", http.StatusInternalServerError)
-		return
-	}
-
-	h.writeUserFormat(w, hashes, sanitizeFilename(job.Name))
+	h.streamDownload(w, r, sanitizeFilename(job.Name)+"-u.lst",
+		func(ctx context.Context, emit func(*models.Hash) error) error {
+			return h.hashRepo.StreamCrackedHashesByJob(ctx, jobID, repository.CrackedHashParams{Limit: 0}, emit)
+		},
+		formatUser)
 }
 
 func (h *Handler) HandleDownloadPassByJob(w http.ResponseWriter, r *http.Request) {
@@ -989,19 +892,11 @@ func (h *Handler) HandleDownloadPassByJob(w http.ResponseWriter, r *http.Request
 		return
 	}
 
-	params := repository.CrackedHashParams{
-		Limit:  0,
-		Offset: 0,
-	}
-
-	hashes, _, err := h.hashRepo.GetCrackedHashesByJob(ctx, jobID, params)
-	if err != nil {
-		debug.Error("Failed to get cracked hashes for download: %v", err)
-		http.Error(w, "Failed to retrieve cracked hashes", http.StatusInternalServerError)
-		return
-	}
-
-	h.writePassFormat(w, hashes, sanitizeFilename(job.Name))
+	h.streamDownload(w, r, sanitizeFilename(job.Name)+"-p.lst",
+		func(ctx context.Context, emit func(*models.Hash) error) error {
+			return h.hashRepo.StreamCrackedHashesByJob(ctx, jobID, repository.CrackedHashParams{Limit: 0}, emit)
+		},
+		formatPass)
 }
 
 // Domain download handlers for all cracked hashes
@@ -1009,37 +904,27 @@ func (h *Handler) HandleDownloadPassByJob(w http.ResponseWriter, r *http.Request
 func (h *Handler) HandleDownloadDomainUser(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 
-	params := repository.CrackedHashParams{
-		Limit:  0,
-		Offset: 0,
-	}
-
-	hashes, err := h.getMasterCrackedHashes(ctx, params)
+	open, err := h.streamMasterOpen(ctx)
 	if err != nil {
 		debug.Error("Failed to get cracked hashes for download: %v", err)
 		http.Error(w, "Failed to retrieve cracked hashes", http.StatusInternalServerError)
 		return
 	}
 
-	h.writeDomainUserFormat(w, hashes, "master")
+	h.streamDownload(w, r, "master-d-u.lst", open, formatDomainUser)
 }
 
 func (h *Handler) HandleDownloadDomainUserPass(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 
-	params := repository.CrackedHashParams{
-		Limit:  0,
-		Offset: 0,
-	}
-
-	hashes, err := h.getMasterCrackedHashes(ctx, params)
+	open, err := h.streamMasterOpen(ctx)
 	if err != nil {
 		debug.Error("Failed to get cracked hashes for download: %v", err)
 		http.Error(w, "Failed to retrieve cracked hashes", http.StatusInternalServerError)
 		return
 	}
 
-	h.writeDomainUserPassFormat(w, hashes, "master")
+	h.streamDownload(w, r, "master-d-u-p.lst", open, formatDomainUserPass)
 }
 
 // Domain download handlers for hashlist-specific cracked hashes
@@ -1068,19 +953,11 @@ func (h *Handler) HandleDownloadDomainUserByHashlist(w http.ResponseWriter, r *h
 		return
 	}
 
-	params := repository.CrackedHashParams{
-		Limit:  0,
-		Offset: 0,
-	}
-
-	hashes, _, err := h.hashRepo.GetCrackedHashesByHashlist(ctx, hashlistID, params)
-	if err != nil {
-		debug.Error("Failed to get cracked hashes for download: %v", err)
-		http.Error(w, "Failed to retrieve cracked hashes", http.StatusInternalServerError)
-		return
-	}
-
-	h.writeDomainUserFormat(w, hashes, sanitizeFilename(hashlist.Name))
+	h.streamDownload(w, r, sanitizeFilename(hashlist.Name)+"-d-u.lst",
+		func(ctx context.Context, emit func(*models.Hash) error) error {
+			return h.hashRepo.StreamCrackedHashesByHashlist(ctx, hashlistID, repository.CrackedHashParams{Limit: 0}, emit)
+		},
+		formatDomainUser)
 }
 
 func (h *Handler) HandleDownloadDomainUserPassByHashlist(w http.ResponseWriter, r *http.Request) {
@@ -1107,19 +984,11 @@ func (h *Handler) HandleDownloadDomainUserPassByHashlist(w http.ResponseWriter, 
 		return
 	}
 
-	params := repository.CrackedHashParams{
-		Limit:  0,
-		Offset: 0,
-	}
-
-	hashes, _, err := h.hashRepo.GetCrackedHashesByHashlist(ctx, hashlistID, params)
-	if err != nil {
-		debug.Error("Failed to get cracked hashes for download: %v", err)
-		http.Error(w, "Failed to retrieve cracked hashes", http.StatusInternalServerError)
-		return
-	}
-
-	h.writeDomainUserPassFormat(w, hashes, sanitizeFilename(hashlist.Name))
+	h.streamDownload(w, r, sanitizeFilename(hashlist.Name)+"-d-u-p.lst",
+		func(ctx context.Context, emit func(*models.Hash) error) error {
+			return h.hashRepo.StreamCrackedHashesByHashlist(ctx, hashlistID, repository.CrackedHashParams{Limit: 0}, emit)
+		},
+		formatDomainUserPass)
 }
 
 // Domain download handlers for client-specific cracked hashes
@@ -1148,19 +1017,11 @@ func (h *Handler) HandleDownloadDomainUserByClient(w http.ResponseWriter, r *htt
 		return
 	}
 
-	params := repository.CrackedHashParams{
-		Limit:  0,
-		Offset: 0,
-	}
-
-	hashes, _, err := h.hashRepo.GetCrackedHashesByClient(ctx, clientID, params)
-	if err != nil {
-		debug.Error("Failed to get cracked hashes for download: %v", err)
-		http.Error(w, "Failed to retrieve cracked hashes", http.StatusInternalServerError)
-		return
-	}
-
-	h.writeDomainUserFormat(w, hashes, sanitizeFilename(client.Name))
+	h.streamDownload(w, r, sanitizeFilename(client.Name)+"-d-u.lst",
+		func(ctx context.Context, emit func(*models.Hash) error) error {
+			return h.hashRepo.StreamCrackedHashesByClient(ctx, clientID, repository.CrackedHashParams{Limit: 0}, emit)
+		},
+		formatDomainUser)
 }
 
 func (h *Handler) HandleDownloadDomainUserPassByClient(w http.ResponseWriter, r *http.Request) {
@@ -1187,19 +1048,11 @@ func (h *Handler) HandleDownloadDomainUserPassByClient(w http.ResponseWriter, r 
 		return
 	}
 
-	params := repository.CrackedHashParams{
-		Limit:  0,
-		Offset: 0,
-	}
-
-	hashes, _, err := h.hashRepo.GetCrackedHashesByClient(ctx, clientID, params)
-	if err != nil {
-		debug.Error("Failed to get cracked hashes for download: %v", err)
-		http.Error(w, "Failed to retrieve cracked hashes", http.StatusInternalServerError)
-		return
-	}
-
-	h.writeDomainUserPassFormat(w, hashes, sanitizeFilename(client.Name))
+	h.streamDownload(w, r, sanitizeFilename(client.Name)+"-d-u-p.lst",
+		func(ctx context.Context, emit func(*models.Hash) error) error {
+			return h.hashRepo.StreamCrackedHashesByClient(ctx, clientID, repository.CrackedHashParams{Limit: 0}, emit)
+		},
+		formatDomainUserPass)
 }
 
 // Domain download handlers for job-specific cracked hashes
@@ -1228,19 +1081,11 @@ func (h *Handler) HandleDownloadDomainUserByJob(w http.ResponseWriter, r *http.R
 		return
 	}
 
-	params := repository.CrackedHashParams{
-		Limit:  0,
-		Offset: 0,
-	}
-
-	hashes, _, err := h.hashRepo.GetCrackedHashesByJob(ctx, jobID, params)
-	if err != nil {
-		debug.Error("Failed to get cracked hashes for download: %v", err)
-		http.Error(w, "Failed to retrieve cracked hashes", http.StatusInternalServerError)
-		return
-	}
-
-	h.writeDomainUserFormat(w, hashes, sanitizeFilename(job.Name))
+	h.streamDownload(w, r, sanitizeFilename(job.Name)+"-d-u.lst",
+		func(ctx context.Context, emit func(*models.Hash) error) error {
+			return h.hashRepo.StreamCrackedHashesByJob(ctx, jobID, repository.CrackedHashParams{Limit: 0}, emit)
+		},
+		formatDomainUser)
 }
 
 func (h *Handler) HandleDownloadDomainUserPassByJob(w http.ResponseWriter, r *http.Request) {
@@ -1267,19 +1112,11 @@ func (h *Handler) HandleDownloadDomainUserPassByJob(w http.ResponseWriter, r *ht
 		return
 	}
 
-	params := repository.CrackedHashParams{
-		Limit:  0,
-		Offset: 0,
-	}
-
-	hashes, _, err := h.hashRepo.GetCrackedHashesByJob(ctx, jobID, params)
-	if err != nil {
-		debug.Error("Failed to get cracked hashes for download: %v", err)
-		http.Error(w, "Failed to retrieve cracked hashes", http.StatusInternalServerError)
-		return
-	}
-
-	h.writeDomainUserPassFormat(w, hashes, sanitizeFilename(job.Name))
+	h.streamDownload(w, r, sanitizeFilename(job.Name)+"-d-u-p.lst",
+		func(ctx context.Context, emit func(*models.Hash) error) error {
+			return h.hashRepo.StreamCrackedHashesByJob(ctx, jobID, repository.CrackedHashParams{Limit: 0}, emit)
+		},
+		formatDomainUserPass)
 }
 
 // Potfile download handlers for all cracked hashes
@@ -1287,19 +1124,14 @@ func (h *Handler) HandleDownloadDomainUserPassByJob(w http.ResponseWriter, r *ht
 func (h *Handler) HandleDownloadPotfile(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 
-	params := repository.CrackedHashParams{
-		Limit:  0,
-		Offset: 0,
-	}
-
-	hashes, err := h.getMasterCrackedHashes(ctx, params)
+	open, err := h.streamMasterOpen(ctx)
 	if err != nil {
 		debug.Error("Failed to get cracked hashes for potfile download: %v", err)
 		http.Error(w, "Failed to retrieve cracked hashes", http.StatusInternalServerError)
 		return
 	}
 
-	h.writePotfileFormat(w, hashes, "master")
+	h.streamDownload(w, r, "master.potfile", open, formatPotfile)
 }
 
 // Potfile download handlers for hashlist-specific cracked hashes
@@ -1328,19 +1160,11 @@ func (h *Handler) HandleDownloadPotfileByHashlist(w http.ResponseWriter, r *http
 		return
 	}
 
-	params := repository.CrackedHashParams{
-		Limit:  0,
-		Offset: 0,
-	}
-
-	hashes, _, err := h.hashRepo.GetCrackedHashesByHashlist(ctx, hashlistID, params)
-	if err != nil {
-		debug.Error("Failed to get cracked hashes for potfile download: %v", err)
-		http.Error(w, "Failed to retrieve cracked hashes", http.StatusInternalServerError)
-		return
-	}
-
-	h.writePotfileFormat(w, hashes, sanitizeFilename(hashlist.Name))
+	h.streamDownload(w, r, sanitizeFilename(hashlist.Name)+".potfile",
+		func(ctx context.Context, emit func(*models.Hash) error) error {
+			return h.hashRepo.StreamCrackedHashesByHashlist(ctx, hashlistID, repository.CrackedHashParams{Limit: 0}, emit)
+		},
+		formatPotfile)
 }
 
 // Potfile download handlers for client-specific cracked hashes
@@ -1369,19 +1193,11 @@ func (h *Handler) HandleDownloadPotfileByClient(w http.ResponseWriter, r *http.R
 		return
 	}
 
-	params := repository.CrackedHashParams{
-		Limit:  0,
-		Offset: 0,
-	}
-
-	hashes, _, err := h.hashRepo.GetCrackedHashesByClient(ctx, clientID, params)
-	if err != nil {
-		debug.Error("Failed to get cracked hashes for potfile download: %v", err)
-		http.Error(w, "Failed to retrieve cracked hashes", http.StatusInternalServerError)
-		return
-	}
-
-	h.writePotfileFormat(w, hashes, sanitizeFilename(client.Name))
+	h.streamDownload(w, r, sanitizeFilename(client.Name)+".potfile",
+		func(ctx context.Context, emit func(*models.Hash) error) error {
+			return h.hashRepo.StreamCrackedHashesByClient(ctx, clientID, repository.CrackedHashParams{Limit: 0}, emit)
+		},
+		formatPotfile)
 }
 
 // Potfile download handlers for job-specific cracked hashes
@@ -1410,117 +1226,108 @@ func (h *Handler) HandleDownloadPotfileByJob(w http.ResponseWriter, r *http.Requ
 		return
 	}
 
-	params := repository.CrackedHashParams{
-		Limit:  0,
-		Offset: 0,
-	}
-
-	hashes, _, err := h.hashRepo.GetCrackedHashesByJob(ctx, jobID, params)
-	if err != nil {
-		debug.Error("Failed to get cracked hashes for potfile download: %v", err)
-		http.Error(w, "Failed to retrieve cracked hashes", http.StatusInternalServerError)
-		return
-	}
-
-	h.writePotfileFormat(w, hashes, sanitizeFilename(job.Name))
+	h.streamDownload(w, r, sanitizeFilename(job.Name)+".potfile",
+		func(ctx context.Context, emit func(*models.Hash) error) error {
+			return h.hashRepo.StreamCrackedHashesByJob(ctx, jobID, repository.CrackedHashParams{Limit: 0}, emit)
+		},
+		formatPotfile)
 }
 
-// Helper functions for writing different formats
-
-func (h *Handler) writeHashPassFormat(w http.ResponseWriter, hashes []*models.Hash, context string) {
+// streamDownload writes a cracked-hash download by streaming rows row-by-row so
+// memory stays O(1) regardless of result size. It sets the text/plain +
+// attachment headers once up front (preserving today's behavior: an empty result
+// still returns the attachment header with an empty body), wraps the response in a
+// buffered writer, streams each row through format via open's emit callback, and
+// flushes at the end. Because headers are written before iteration, a DB error
+// that occurs after the stream has started is logged and yields a truncated 200
+// (the status cannot be changed mid-stream); an initial open/QueryContext failure
+// is likewise logged rather than surfaced as a 500, since the headers are already
+// set. Callers that need a pre-header 500 (e.g. an access/scoping failure) must
+// perform that check before calling streamDownload.
+func (h *Handler) streamDownload(
+	w http.ResponseWriter,
+	r *http.Request,
+	filename string,
+	open func(ctx context.Context, emit func(*models.Hash) error) error,
+	format func(bw *bufio.Writer, hash *models.Hash),
+) {
 	w.Header().Set("Content-Type", "text/plain")
-	w.Header().Set("Content-Disposition", fmt.Sprintf("attachment; filename=\"%s-h-p.lst\"", context))
+	w.Header().Set("Content-Disposition", fmt.Sprintf("attachment; filename=\"%s\"", filename))
 
-	for _, hash := range hashes {
-		displayHash := hash.HashValue
-		if hash.OriginalHash != "" {
-			displayHash = hash.OriginalHash
-		}
-		if hash.HashTypeID == 1000 && hash.OriginalHash != "" {
-			displayHash = hash.OriginalHash
-		}
-
-		fmt.Fprintf(w, "%s:%s\n", displayHash, *hash.Password)
+	bw := bufio.NewWriterSize(w, 256*1024)
+	if err := open(r.Context(), func(hash *models.Hash) error {
+		format(bw, hash)
+		return nil
+	}); err != nil {
+		debug.Error("pot stream download %q failed (response may be partial): %v", filename, err)
 	}
-}
-
-func (h *Handler) writeUserPassFormat(w http.ResponseWriter, hashes []*models.Hash, context string) {
-	w.Header().Set("Content-Type", "text/plain")
-	w.Header().Set("Content-Disposition", fmt.Sprintf("attachment; filename=\"%s-u-p.lst\"", context))
-
-	for _, hash := range hashes {
-		if hash.Username != nil && *hash.Username != "" {
-			fmt.Fprintf(w, "%s:%s\n", *hash.Username, *hash.Password)
-		}
+	if err := bw.Flush(); err != nil {
+		debug.Error("pot stream download %q flush failed: %v", filename, err)
 	}
 }
 
-func (h *Handler) writeUserFormat(w http.ResponseWriter, hashes []*models.Hash, context string) {
-	w.Header().Set("Content-Type", "text/plain")
-	w.Header().Set("Content-Disposition", fmt.Sprintf("attachment; filename=\"%s-u.lst\"", context))
+// Per-row formatters. Each reproduces the per-iteration body of the former
+// write*Format helpers byte-for-byte, writing one row to the buffered writer.
 
-	for _, hash := range hashes {
-		if hash.Username != nil && *hash.Username != "" {
-			fmt.Fprintf(w, "%s\n", *hash.Username)
-		}
+func formatHashPass(bw *bufio.Writer, hash *models.Hash) {
+	displayHash := hash.HashValue
+	if hash.OriginalHash != "" {
+		displayHash = hash.OriginalHash
+	}
+	if hash.HashTypeID == 1000 && hash.OriginalHash != "" {
+		displayHash = hash.OriginalHash
+	}
+
+	fmt.Fprintf(bw, "%s:%s\n", displayHash, *hash.Password)
+}
+
+func formatUserPass(bw *bufio.Writer, hash *models.Hash) {
+	if hash.Username != nil && *hash.Username != "" {
+		fmt.Fprintf(bw, "%s:%s\n", *hash.Username, *hash.Password)
 	}
 }
 
-func (h *Handler) writePassFormat(w http.ResponseWriter, hashes []*models.Hash, context string) {
-	w.Header().Set("Content-Type", "text/plain")
-	w.Header().Set("Content-Disposition", fmt.Sprintf("attachment; filename=\"%s-p.lst\"", context))
-
-	for _, hash := range hashes {
-		fmt.Fprintf(w, "%s\n", *hash.Password)
+func formatUser(bw *bufio.Writer, hash *models.Hash) {
+	if hash.Username != nil && *hash.Username != "" {
+		fmt.Fprintf(bw, "%s\n", *hash.Username)
 	}
 }
 
-func (h *Handler) writeDomainUserFormat(w http.ResponseWriter, hashes []*models.Hash, context string) {
-	w.Header().Set("Content-Type", "text/plain")
-	w.Header().Set("Content-Disposition", fmt.Sprintf("attachment; filename=\"%s-d-u.lst\"", context))
+func formatPass(bw *bufio.Writer, hash *models.Hash) {
+	fmt.Fprintf(bw, "%s\n", *hash.Password)
+}
 
-	for _, hash := range hashes {
-		if hash.Username == nil || *hash.Username == "" {
-			continue // Skip if no username
-		}
-		if hash.Domain != nil && *hash.Domain != "" {
-			fmt.Fprintf(w, "%s\\%s\n", *hash.Domain, *hash.Username)
-		} else {
-			fmt.Fprintf(w, "%s\n", *hash.Username)
-		}
+func formatDomainUser(bw *bufio.Writer, hash *models.Hash) {
+	if hash.Username == nil || *hash.Username == "" {
+		return // Skip if no username
+	}
+	if hash.Domain != nil && *hash.Domain != "" {
+		fmt.Fprintf(bw, "%s\\%s\n", *hash.Domain, *hash.Username)
+	} else {
+		fmt.Fprintf(bw, "%s\n", *hash.Username)
 	}
 }
 
-func (h *Handler) writeDomainUserPassFormat(w http.ResponseWriter, hashes []*models.Hash, context string) {
-	w.Header().Set("Content-Type", "text/plain")
-	w.Header().Set("Content-Disposition", fmt.Sprintf("attachment; filename=\"%s-d-u-p.lst\"", context))
-
-	for _, hash := range hashes {
-		if hash.Username == nil || *hash.Username == "" {
-			continue // Skip if no username
-		}
-		if hash.Domain != nil && *hash.Domain != "" {
-			fmt.Fprintf(w, "%s\\%s:%s\n", *hash.Domain, *hash.Username, *hash.Password)
-		} else {
-			fmt.Fprintf(w, "%s:%s\n", *hash.Username, *hash.Password)
-		}
+func formatDomainUserPass(bw *bufio.Writer, hash *models.Hash) {
+	if hash.Username == nil || *hash.Username == "" {
+		return // Skip if no username
+	}
+	if hash.Domain != nil && *hash.Domain != "" {
+		fmt.Fprintf(bw, "%s\\%s:%s\n", *hash.Domain, *hash.Username, *hash.Password)
+	} else {
+		fmt.Fprintf(bw, "%s:%s\n", *hash.Username, *hash.Password)
 	}
 }
 
-func (h *Handler) writePotfileFormat(w http.ResponseWriter, hashes []*models.Hash, context string) {
-	w.Header().Set("Content-Type", "text/plain")
-	w.Header().Set("Content-Disposition", fmt.Sprintf("attachment; filename=\"%s.potfile\"", context))
-
-	for _, hash := range hashes {
-		password := ""
-		if hash.Password != nil {
-			password = *hash.Password
-		}
-		if needsHexEncoding(password) {
-			password = hexEncodePassword(password)
-		}
-		fmt.Fprintf(w, "%s:%s\n", hash.HashValue, password)
+func formatPotfile(bw *bufio.Writer, hash *models.Hash) {
+	password := ""
+	if hash.Password != nil {
+		password = *hash.Password
 	}
+	if needsHexEncoding(password) {
+		password = hexEncodePassword(password)
+	}
+	fmt.Fprintf(bw, "%s:%s\n", hash.HashValue, password)
 }
 
 // needsHexEncoding checks if a password contains characters that require
