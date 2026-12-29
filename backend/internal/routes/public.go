@@ -5,6 +5,7 @@ import (
 	"net/http"
 
 	"github.com/ZerkerEOD/krakenhashes/backend/internal/config"
+	khdatabase "github.com/ZerkerEOD/krakenhashes/backend/internal/database"
 	"github.com/ZerkerEOD/krakenhashes/backend/internal/db"
 	"github.com/ZerkerEOD/krakenhashes/backend/internal/email"
 	"github.com/ZerkerEOD/krakenhashes/backend/internal/handlers"
@@ -49,6 +50,23 @@ func SetupPublicRoutes(apiRouter *mux.Router, database *db.DB, agentService *ser
 		w.Write([]byte("OK"))
 	}).Methods("GET", "OPTIONS")
 	debug.Info("Configured health check endpoint: /health")
+
+	// Ref-count backfill status - publicly accessible, informational only.
+	// Reports the startup ref_count backfill snapshot (see internal/database/backfill.go).
+	// Body intentionally kept OUT of /health so its plain-"OK" contract is unchanged.
+	publicRouter.HandleFunc("/health/backfill", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		status := khdatabase.GetBackfillStatus()
+		if status.Completed && status.Error == "" {
+			w.WriteHeader(http.StatusOK)
+		} else if status.Error != "" {
+			w.WriteHeader(http.StatusServiceUnavailable)
+		} else {
+			w.WriteHeader(http.StatusOK)
+		}
+		json.NewEncoder(w).Encode(status)
+	}).Methods("GET", "OPTIONS")
+	debug.Info("Configured health backfill status endpoint: /health/backfill")
 
 	// Version endpoint - publicly accessible
 	publicRouter.HandleFunc("/version", handlers.GetVersion).Methods("GET", "OPTIONS")

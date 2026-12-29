@@ -417,6 +417,22 @@ func main() {
 	}
 	debug.Info("System user verified")
 
+	// Ref-count backfill gate (BLOCKING, before serving).
+	//
+	// The app must not serve traffic until hashes.ref_count is consistent with
+	// hashlist_hashes: deletion, import, and crack-ingestion paths rely on it.
+	// This runs once per upgrade; schema_backfill_state makes it resumable and
+	// skippable, so subsequent startups return immediately. While this runs the
+	// listeners below are not yet open, so the container simply shows as
+	// starting; the health endpoint exposes the resulting status snapshot.
+	debug.Info("Running ref_count backfill gate (blocks until consistent)...")
+	if err := database.RunRefCountBackfillContext(context.Background(), sqlDB); err != nil {
+		debug.Error("ref_count backfill failed: %v", err)
+		debug.Error("Restart the server to resume the backfill from its last committed chunk.")
+		os.Exit(1)
+	}
+	debug.Info("ref_count backfill gate passed")
+
 	// Initialize agent cleanup service and mark all agents as inactive on startup
 	debug.Info("Creating agent cleanup service...")
 	agentCleanupService := services.NewAgentCleanupService(agentRepo)
