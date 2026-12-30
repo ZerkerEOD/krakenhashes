@@ -55,8 +55,10 @@ type retransmitCollectionState struct {
 	agentID           int
 	collectedHashes   []models.CrackedHash // All hashes from all batches
 	batchesReceived   int
+	expected          int // task.ExpectedCrackCount, cached once so per-batch checks need no DB hit
 	lastBatchTime     time.Time
 	processingStarted bool
+	completeTriggered bool // completion already kicked off once collected >= expected (Fix B)
 	mu                sync.Mutex
 }
 
@@ -2155,7 +2157,7 @@ func (s *JobWebSocketIntegration) HandleJobProgress(ctx context.Context, agentID
 				// This ensures the final crack that triggered AllHashesCracked is added to potfile.
 				// Without this, the early return would skip processCrackedHashes at the end of the function.
 				if progress.CrackedCount > 0 && len(progress.CrackedHashes) > 0 {
-					if err := s.processCrackedHashes(ctx, progress.TaskID, progress.CrackedHashes); err != nil {
+					if _, err := s.processCrackedHashes(ctx, progress.TaskID, progress.CrackedHashes); err != nil {
 						debug.Error("Failed to process cracked hashes on AllHashesCracked: %v", err)
 					} else {
 						debug.Info("Processed %d cracked hashes from AllHashesCracked message for task %s",
@@ -2447,7 +2449,7 @@ func (s *JobWebSocketIntegration) HandleJobProgress(ctx context.Context, agentID
 
 	// Process cracked hashes if any
 	if progress.CrackedCount > 0 && len(progress.CrackedHashes) > 0 {
-		err = s.processCrackedHashes(ctx, progress.TaskID, progress.CrackedHashes)
+		_, err = s.processCrackedHashes(ctx, progress.TaskID, progress.CrackedHashes)
 		if err != nil {
 			debug.Log("Failed to process cracked hashes", map[string]interface{}{
 				"task_id": progress.TaskID,
@@ -2550,7 +2552,7 @@ func (s *JobWebSocketIntegration) HandleCrackBatch(ctx context.Context, agentID 
 
 	// Process cracked hashes with retry logic (normal flow)
 	if len(crackBatch.CrackedHashes) > 0 {
-		err = s.retryProcessCrackedHashes(ctx, agentID, crackBatch.TaskID, crackBatch.CrackedHashes)
+		_, err = s.retryProcessCrackedHashes(ctx, agentID, crackBatch.TaskID, crackBatch.CrackedHashes)
 		if err != nil {
 			debug.Error("CRITICAL: Crack batch permanently failed after retries [agent_id=%d, task_id=%s, batch_size=%d, error=%v]",
 				agentID, crackBatch.TaskID, len(crackBatch.CrackedHashes), err)
@@ -2634,11 +2636,12 @@ func (s *JobWebSocketIntegration) HandleCrackBatch(ctx context.Context, agentID 
 }
 
 // retryProcessCrackedHashes wraps processCrackedHashes with retry logic for transient database errors
-func (s *JobWebSocketIntegration) retryProcessCrackedHashes(ctx context.Context, agentID int, taskID uuid.UUID, crackedHashes []models.CrackedHash) error {
+func (s *JobWebSocketIntegration) retryProcessCrackedHashes(ctx context.Context, agentID int, taskID uuid.UUID, crackedHashes []models.CrackedHash) (int, error) {
 	const maxRetries = 3
 	backoffDelays := []time.Duration{0, 1 * time.Second, 2 * time.Second} // Exponential backoff
 
 	var lastErr error
+	var lastStored int
 	for attempt := 1; attempt <= maxRetries; attempt++ {
 		// Wait before retry (skip on first attempt)
 		if attempt > 1 {
@@ -2649,14 +2652,15 @@ func (s *JobWebSocketIntegration) retryProcessCrackedHashes(ctx context.Context,
 		}
 
 		// Attempt to process cracks
-		err := s.processCrackedHashes(ctx, taskID, crackedHashes)
+		stored, err := s.processCrackedHashes(ctx, taskID, crackedHashes)
+		lastStored = stored
 		if err == nil {
 			// Success!
 			if attempt > 1 {
 				debug.Info("Crack batch processed successfully after %d retries [agent_id=%d, task_id=%s, batch_size=%d]",
 					attempt, agentID, taskID, len(crackedHashes))
 			}
-			return nil
+			return stored, nil
 		}
 
 		// Check if error is transient and retryable
@@ -2664,7 +2668,7 @@ func (s *JobWebSocketIntegration) retryProcessCrackedHashes(ctx context.Context,
 			// Non-transient error, fail immediately
 			debug.Error("Non-retryable error processing crack batch [agent_id=%d, task_id=%s, batch_size=%d, error=%v]",
 				agentID, taskID, len(crackedHashes), err)
-			return err
+			return stored, err
 		}
 
 		// Transient error, log and retry
@@ -2674,7 +2678,7 @@ func (s *JobWebSocketIntegration) retryProcessCrackedHashes(ctx context.Context,
 	}
 
 	// All retries exhausted
-	return fmt.Errorf("max retries exhausted: %w", lastErr)
+	return lastStored, fmt.Errorf("max retries exhausted: %w", lastErr)
 }
 
 // isTransientDatabaseError determines if an error is transient and should be retried
@@ -3971,17 +3975,23 @@ func getCrackIngestBatchSize() int {
 }
 
 // processCrackedHashes processes cracked hashes from a job progress update
-func (s *JobWebSocketIntegration) processCrackedHashes(ctx context.Context, taskID uuid.UUID, crackedHashes []models.CrackedHash) error {
+//
+// Returns the number of hashes actually stored (newly marked cracked) by this
+// call. The retransmit-recovery path uses this to reconcile STORED coverage
+// against the agent's expected count: a crack the agent sent but that we could
+// not store (its hash is not in the DB) must never be counted as received, or
+// the task would complete while that password is missing.
+func (s *JobWebSocketIntegration) processCrackedHashes(ctx context.Context, taskID uuid.UUID, crackedHashes []models.CrackedHash) (int, error) {
 	// Get task details
 	task, err := s.jobTaskRepo.GetByID(ctx, taskID)
 	if err != nil {
-		return fmt.Errorf("failed to get task: %w", err)
+		return 0, fmt.Errorf("failed to get task: %w", err)
 	}
 
 	// Get job execution details
 	jobExecution, err := s.jobExecutionService.GetJobExecutionByID(ctx, task.JobExecutionID)
 	if err != nil {
-		return fmt.Errorf("failed to get job execution: %w", err)
+		return 0, fmt.Errorf("failed to get job execution: %w", err)
 	}
 
 	// John-engine crack attribution. For a John task the incoming crack "hash"
@@ -3997,7 +4007,7 @@ func (s *JobWebSocketIntegration) processCrackedHashes(ctx context.Context, task
 	if models.NormalizeEngine(jobExecution.Engine) == models.BinaryTypeJohn {
 		crackedHashes, err = s.translateJohnCrackTags(ctx, crackedHashes)
 		if err != nil {
-			return fmt.Errorf("failed to map john crack tags to hash values: %w", err)
+			return 0, fmt.Errorf("failed to map john crack tags to hash values: %w", err)
 		}
 	}
 
@@ -4022,14 +4032,14 @@ func (s *JobWebSocketIntegration) processCrackedHashes(ctx context.Context, task
 		// For LM hashes, use partial matching (16-char halves)
 		lmHashMatches, err = s.hashRepo.GetByHashValuesLMPartial(ctx, hashValues)
 		if err != nil {
-			return fmt.Errorf("failed to bulk lookup LM hashes: %w", err)
+			return crackedCount, fmt.Errorf("failed to bulk lookup LM hashes: %w", err)
 		}
 		debug.Info("LM hash lookup found %d matches for %d half-hashes", len(lmHashMatches), len(hashValues))
 	} else {
 		// For other hash types, use exact matching
 		allHashes, err = s.hashRepo.GetByHashValues(ctx, hashValues)
 		if err != nil {
-			return fmt.Errorf("failed to bulk lookup hashes: %w", err)
+			return crackedCount, fmt.Errorf("failed to bulk lookup hashes: %w", err)
 		}
 	}
 
@@ -4063,7 +4073,7 @@ func (s *JobWebSocketIntegration) processCrackedHashes(ctx context.Context, task
 	if isNTLM {
 		linkedLMMap, err = s.hashRepo.GetLinkedHashesBatch(ctx, resolvedIDs, "lm_ntlm")
 		if err != nil {
-			return fmt.Errorf("failed to bulk lookup linked LM hashes: %w", err)
+			return crackedCount, fmt.Errorf("failed to bulk lookup linked LM hashes: %w", err)
 		}
 		// Linked LM ids also need membership counts for hashlist counters.
 		for _, lmHash := range linkedLMMap {
@@ -4082,7 +4092,7 @@ func (s *JobWebSocketIntegration) processCrackedHashes(ctx context.Context, task
 
 	membershipIdx, err := s.hashRepo.GetHashlistMemberships(ctx, resolvedIDs)
 	if err != nil {
-		return fmt.Errorf("failed to prefetch hashlist memberships: %w", err)
+		return crackedCount, fmt.Errorf("failed to prefetch hashlist memberships: %w", err)
 	}
 	// --- end prefetches -------------------------------------------------------
 
@@ -4227,7 +4237,7 @@ func (s *JobWebSocketIntegration) processCrackedHashes(ctx context.Context, task
 
 		lmMetadataMap, err := s.lmHashRepo.GetLMMetadataByHashes(ctx, hashIDs)
 		if err != nil {
-			return fmt.Errorf("failed to get LM metadata: %w", err)
+			return crackedCount, fmt.Errorf("failed to get LM metadata: %w", err)
 		}
 
 		// Process each LM half-hash crack
@@ -4268,7 +4278,7 @@ func (s *JobWebSocketIntegration) processCrackedHashes(ctx context.Context, task
 				if tx == nil {
 					tx, err = s.db.Begin()
 					if err != nil {
-						return fmt.Errorf("failed to start transaction: %w", err)
+						return crackedCount, fmt.Errorf("failed to start transaction: %w", err)
 					}
 					txHashCount = 0
 				}
@@ -4364,7 +4374,7 @@ func (s *JobWebSocketIntegration) processCrackedHashes(ctx context.Context, task
 						batchLen := len(hashUpdateBatch)
 						rowsAffected, err := s.hashRepo.UpdateCrackStatusBatch(tx, hashUpdateBatch)
 						if err != nil {
-							return fmt.Errorf("failed to batch update hashes: %w", err)
+							return crackedCount, fmt.Errorf("failed to batch update hashes: %w", err)
 						}
 						debug.Info("Batch updated %d LM hashes out of %d queued", rowsAffected, batchLen)
 
@@ -4375,7 +4385,7 @@ func (s *JobWebSocketIntegration) processCrackedHashes(ctx context.Context, task
 					}
 
 					if err := commitTx(); err != nil {
-						return err
+						return crackedCount, err
 					}
 				}
 			}
@@ -4418,7 +4428,7 @@ func (s *JobWebSocketIntegration) processCrackedHashes(ctx context.Context, task
 				if tx == nil {
 					tx, err = s.db.Begin()
 					if err != nil {
-						return fmt.Errorf("failed to start transaction: %w", err)
+						return crackedCount, fmt.Errorf("failed to start transaction: %w", err)
 					}
 					txHashCount = 0
 				}
@@ -4490,7 +4500,7 @@ func (s *JobWebSocketIntegration) processCrackedHashes(ctx context.Context, task
 					batchLen := len(hashUpdateBatch)
 					rowsAffected, err := s.hashRepo.UpdateCrackStatusBatch(tx, hashUpdateBatch)
 					if err != nil {
-						return fmt.Errorf("failed to batch update hashes: %w", err)
+						return crackedCount, fmt.Errorf("failed to batch update hashes: %w", err)
 					}
 					debug.Info("Batch updated %d hashes out of %d queued", rowsAffected, batchLen)
 
@@ -4501,7 +4511,7 @@ func (s *JobWebSocketIntegration) processCrackedHashes(ctx context.Context, task
 					hashUpdateBatch = nil // Reset batch
 
 					if err := commitTx(); err != nil {
-						return err
+						return crackedCount, err
 					}
 				}
 			}
@@ -4536,7 +4546,7 @@ func (s *JobWebSocketIntegration) processCrackedHashes(ctx context.Context, task
 		batchLen := len(hashUpdateBatch)
 		rowsAffected, err := s.hashRepo.UpdateCrackStatusBatch(tx, hashUpdateBatch)
 		if err != nil {
-			return fmt.Errorf("failed to batch update final hashes: %w", err)
+			return crackedCount, fmt.Errorf("failed to batch update final hashes: %w", err)
 		}
 		debug.Info("Final batch updated %d hashes out of %d queued", rowsAffected, batchLen)
 
@@ -4559,7 +4569,7 @@ func (s *JobWebSocketIntegration) processCrackedHashes(ctx context.Context, task
 
 	// Commit any remaining updates
 	if err := commitTx(); err != nil {
-		return err
+		return crackedCount, err
 	}
 
 	// Update cracked count for ALL affected hashlists AFTER all hashes are processed
@@ -4603,7 +4613,7 @@ func (s *JobWebSocketIntegration) processCrackedHashes(ctx context.Context, task
 		debug.Debug("No new cracks to update counters for task %s", taskID)
 	}
 
-	return nil
+	return crackedCount, nil
 }
 
 // dispatchFirstCrackNotification sends a notification when the first hash is cracked in a hashlist
@@ -5266,6 +5276,13 @@ func (s *JobWebSocketIntegration) requestCrackRetransmit(ctx context.Context, ag
 		// Continue anyway - the retransmit is still important
 	}
 
+	// Fix A: a fresh retransmit cycle must start from a clean buffer. Dropping any
+	// prior collection prevents batches from an earlier (delayed) cycle stacking
+	// with this one, and re-reads a fresh expected count on the first new batch.
+	retransmitCollectionMu.Lock()
+	delete(retransmitCollection, taskID)
+	retransmitCollectionMu.Unlock()
+
 	payload := map[string]interface{}{
 		"task_id":        taskID.String(),
 		"expected_count": expectedCount,
@@ -5340,33 +5357,34 @@ func (s *JobWebSocketIntegration) handleCrackCountMismatch(ctx context.Context, 
 	}
 
 	if retransmitCount >= retransmitMaxRetries {
-		// Exhausted retries - abandon the crack handshake for this task.
-		//
-		// We deliberately write NO status here. The previous code called
-		// SetTaskProcessingError, which was broken twice over:
+		// Exhausted retries - recovery via retransmit is not completing. We write
+		// NO status here. The previous code called SetTaskProcessingError, which
+		// was broken twice over:
 		//  1. 'processing_error' is not in the valid_task_status CHECK
 		//     constraint on job_tasks, so the UPDATE always failed with a
 		//     constraint violation and the task never moved at all; and
 		//  2. had it worked, HasFailedTasks counts processing_error, so
 		//     FailExecution would have permanently failed the whole job over a
-		//     keyspace range that is perfectly recoverable — the cracks we do
-		//     have are already persisted, and the range can simply be re-run.
+		//     keyspace range that is perfectly recoverable.
 		//
-		// The task is now owned by the stale-processing backstop in
+		// The task is owned by the stale-processing backstop in
 		// services/job_cleanup_service.go, which terminalises tasks stuck in
 		// 'processing' without poisoning their job.
-		debug.Error("Task %s: exhausted %d retransmit retries (expected %d, received %d) - abandoning crack handshake; leaving task for the stale-processing backstop",
+		//
+		// NO-LOSS: we must NOT approve outfile deletion while still short. The
+		// agent's outfile is the only place the un-stored cracks still exist, so
+		// deleting it would lose cracked passwords. The backstop re-dispatches the
+		// keyspace for a re-crack (recovery by recomputation) rather than dropping
+		// anything, so the outfile must survive until recovery completes or the
+		// range is re-run. (The previous code sent sendOutfileDeleteApproval here,
+		// which is exactly the data-losing step we now forbid.)
+		debug.Error("Task %s: exhausted %d retransmit retries (expected %d, stored %d) - recovery stalled. Outfile PRESERVED (deletion NOT approved) so no crack is lost; leaving task for the stale-processing backstop to re-dispatch for re-crack.",
 			taskID, retransmitMaxRetries, expected, received)
-
-		// Send delete approval to the agent that sent the message (they have the outfile)
-		// Use agentID (sender) instead of task.AgentID which may be NULL
-		// Use received count as expected - agent should have at least this many in outfile
-		s.sendOutfileDeleteApproval(ctx, agentID, taskID, received, true)
 
 		return nil
 	}
 
-	debug.Warning("Task %s: retry %d/%d for crack retransmission (expected %d, received %d)",
+	debug.Warning("Task %s: retry %d/%d for crack retransmission (expected %d, stored %d)",
 		taskID, retransmitCount+1, retransmitMaxRetries, expected, received)
 
 	return s.requestCrackRetransmit(ctx, agentID, taskID, expected)
@@ -5388,22 +5406,65 @@ func (s *JobWebSocketIntegration) handleRetransmitBatch(ctx context.Context, age
 			agentID:         agentID,
 			collectedHashes: make([]models.CrackedHash, 0, 100000), // Pre-allocate for performance
 		}
+		// Cache the authoritative expected count once so the per-batch readiness
+		// and memory-cap checks below need no DB hit. The agent only retransmits
+		// AFTER the original crack_batches_complete, so expected is already set.
+		if task, terr := s.jobTaskRepo.GetByID(ctx, crackBatch.TaskID); terr == nil {
+			state.expected = task.ExpectedCrackCount
+		}
 		retransmitCollection[crackBatch.TaskID] = state
 	}
 	retransmitCollectionMu.Unlock()
 
 	state.mu.Lock()
-	defer state.mu.Unlock()
+
+	// Fix A memory guard: the agent retransmits its FULL outfile (= expected) per
+	// cycle. If completion is delayed and the agent retransmits again, batches can
+	// stack without bound (observed at ~2x expected in the incident). Once we hold
+	// a full outfile we already have everything; drop the excess rather than grow.
+	if state.expected > 0 && len(state.collectedHashes) >= state.expected+state.expected/4 {
+		batches := state.batchesReceived
+		collected := len(state.collectedHashes)
+		state.mu.Unlock()
+		debug.Warning("Retransmit collection for task %s already holds %d hashes (>= 1.25x expected %d, %d batches) - dropping excess batch to bound memory",
+			crackBatch.TaskID, collected, state.expected, batches)
+		return nil
+	}
 
 	// Collect hashes from this batch
 	state.collectedHashes = append(state.collectedHashes, crackBatch.CrackedHashes...)
 	state.batchesReceived++
 	state.lastBatchTime = time.Now()
+	collected := len(state.collectedHashes)
+	expected := state.expected
+	batchNum := state.batchesReceived
+	// Fix B: drive completion as soon as we hold the full outfile, so recovery
+	// never depends on the losable crack_batches_complete signal.
+	shouldTrigger := expected > 0 && collected >= expected && !state.processingStarted && !state.completeTriggered
+	if shouldTrigger {
+		state.completeTriggered = true
+	}
+	state.mu.Unlock()
 
 	debug.Info("Collected retransmit batch %d with %d hashes (total collected: %d) [task=%s]",
-		state.batchesReceived, len(crackBatch.CrackedHashes), len(state.collectedHashes), crackBatch.TaskID)
+		batchNum, len(crackBatch.CrackedHashes), collected, crackBatch.TaskID)
 
-	// Don't process yet - wait for crack_batches_complete signal
+	// Fix B: the crack_batches_complete signal that normally drives completion can
+	// be lost on reconnect/backlog (the incident's root cause). Once the full
+	// outfile is collected we have everything we need, so drive recovery directly.
+	// The signal path still exists as a second trigger; both are made idempotent
+	// by processingStarted inside processRetransmitCompletion.
+	if shouldTrigger {
+		task, terr := s.jobTaskRepo.GetByID(ctx, crackBatch.TaskID)
+		if terr != nil {
+			debug.Warning("Collected full retransmit for task %s but failed to load task to finalize: %v", crackBatch.TaskID, terr)
+			return nil
+		}
+		debug.Info("Collected full retransmit for task %s (%d >= expected %d) - driving recovery without waiting for the complete signal",
+			crackBatch.TaskID, collected, expected)
+		go s.processRetransmitCompletionAsync(agentID, crackBatch.TaskID, task)
+	}
+
 	return nil
 }
 
@@ -5448,6 +5509,27 @@ func (s *JobWebSocketIntegration) processRetransmitCompletion(ctx context.Contex
 	batchesReceived := state.batchesReceived
 	state.mu.Unlock()
 
+	// Skip only a redundant late cycle: a task that is already terminal AND whose
+	// cracks are already fully stored (received >= expected). Free the buffer and
+	// return before the expensive existing-hash reload.
+	//
+	// A terminal-but-SHORT task is NOT skipped: ProcessPendingOutfiles deliberately
+	// re-requests a retransmit for a terminal task whose DB is short of its cracks
+	// (see its received-count guard), so a reconnecting agent can recover the
+	// missing plaintexts even after the stale backstop terminalised the task. That
+	// is a load-bearing no-loss path - recovery ingests the cracks and approves
+	// outfile deletion; TryFinalizeTask simply no-ops because the row is terminal.
+	if fresh, ferr := s.jobTaskRepo.GetByID(ctx, taskID); ferr == nil &&
+		fresh.Status != models.JobTaskStatusProcessing &&
+		fresh.ReceivedCrackCount >= fresh.ExpectedCrackCount {
+		retransmitCollectionMu.Lock()
+		delete(retransmitCollection, taskID)
+		retransmitCollectionMu.Unlock()
+		debug.Info("Skipping retransmit completion for task %s: status=%s and cracks already stored (received %d >= expected %d)",
+			taskID, fresh.Status, fresh.ReceivedCrackCount, fresh.ExpectedCrackCount)
+		return nil
+	}
+
 	debug.Info("Processing retransmit: %d batches, %d total hashes collected [task=%s]",
 		batchesReceived, totalCollected, taskID)
 
@@ -5482,10 +5564,14 @@ func (s *JobWebSocketIntegration) processRetransmitCompletion(ctx context.Contex
 	debug.Info("Deduplication complete: %d duplicates, %d new cracks [task=%s]",
 		duplicateCount, len(newCracks), taskID)
 
-	// Step 3: Save non-duplicates in 10K batches (PostgreSQL 65K parameter limit)
+	// Step 3: Save non-duplicates in 10K batches (PostgreSQL 65K parameter limit).
+	// Track how many actually STORED (matched a dispatched hash and were marked
+	// cracked). A crack we cannot store - its hash is not in the DB - must never
+	// count toward coverage, or the task would complete while that password is
+	// still missing.
+	storedNew := 0
 	if len(newCracks) > 0 {
 		const batchSize = 10000
-		totalSaved := 0
 
 		for start := 0; start < len(newCracks); start += batchSize {
 			end := start + batchSize
@@ -5494,82 +5580,113 @@ func (s *JobWebSocketIntegration) processRetransmitCompletion(ctx context.Contex
 			}
 
 			batch := newCracks[start:end]
-			err = s.retryProcessCrackedHashes(ctx, agentID, taskID, batch)
-			if err != nil {
+			stored, serr := s.retryProcessCrackedHashes(ctx, agentID, taskID, batch)
+			storedNew += stored
+			if serr != nil {
 				debug.Error("Failed to save batch %d-%d of %d new cracks: %v",
-					start, end, len(newCracks), err)
+					start, end, len(newCracks), serr)
 				// Reset state for retry
 				state.mu.Lock()
 				state.processingStarted = false
 				state.mu.Unlock()
-				return fmt.Errorf("failed to save new cracks batch: %w", err)
+				return fmt.Errorf("failed to save new cracks batch: %w", serr)
 			}
-			totalSaved += len(batch)
-			debug.Info("Saved batch %d-%d of %d new cracks [task=%s]",
-				start, end, len(newCracks), taskID)
+			debug.Info("Saved batch %d-%d of %d new cracks (stored %d) [task=%s]",
+				start, end, len(newCracks), stored, taskID)
 		}
 
-		debug.Info("All %d new cracks saved successfully [task=%s]", totalSaved, taskID)
+		debug.Info("All %d new cracks processed, %d newly stored [task=%s]", len(newCracks), storedNew, taskID)
 	}
 
-	// Step 4: Verify total processed matches expected
-	totalVerified := duplicateCount + len(newCracks)
-	if totalVerified < task.ExpectedCrackCount {
-		debug.Warning("Retransmit verification FAILED: only verified %d of %d expected [task=%s]",
-			totalVerified, task.ExpectedCrackCount, taskID)
-		// Clean up collection state for retry
+	// Step 4: Reconcile on STORED coverage, never on transmitted count. coverage
+	// is how many of this task's expected cracks are now provably in the DB.
+	coverage := duplicateCount + storedNew
+	unmatched := len(newCracks) - storedNew
+
+	if coverage < task.ExpectedCrackCount {
+		// Short of the agent's authoritative outfile total. In every case we must
+		// NOT approve outfile deletion and must NOT complete: the agent's outfile
+		// stays the durable backup until every crack is stored. Free the in-memory
+		// buffer; the outfile on the agent remains.
 		retransmitCollectionMu.Lock()
 		delete(retransmitCollection, taskID)
 		retransmitCollectionMu.Unlock()
+
+		if unmatched > 0 {
+			// DETERMINISTIC DEFECT: cracks the agent sent whose hash we cannot find.
+			// Every crack is for a hash we dispatched, so this should be impossible;
+			// it signals a hash-matching/normalization bug. Re-requesting the SAME
+			// outfile would reproduce the SAME miss, so we must NOT loop on it.
+			// Surface loud, preserve the outfile, and leave the task for the
+			// backstop/operator. Fixing the round-trip is the real remedy.
+			sample := make([]string, 0, 5)
+			seen := make(map[string]bool)
+			for _, c := range newCracks {
+				if len(sample) >= 5 {
+					break
+				}
+				if !seen[c.Hash] {
+					seen[c.Hash] = true
+					sample = append(sample, c.Hash)
+				}
+			}
+			debug.Error("NO-LOSS ALERT: retransmit for task %s stored %d of %d collected cracks; %d could NOT be matched to a dispatched hash (coverage %d < expected %d). This is a hash-matching DEFECT, not acceptable loss - the outfile is PRESERVED (deletion NOT approved) and the task will NOT complete. NOT re-requesting (the same outfile would miss identically). Fix the hash round-trip (hex-case / $HEX[] / John TAG map / LM halves). Representative collected hashes: %v",
+				taskID, storedNew, len(newCracks), unmatched, coverage, task.ExpectedCrackCount, sample)
+			return nil
+		}
+
+		// TRANSPORT SHORT: the full outfile has not fully arrived (batches lost in
+		// transit). Another retransmit is the right response, and it self-terminates
+		// once the whole outfile lands (Fix B completes at collected >= expected).
+		// handleCrackCountMismatch must NOT approve outfile deletion while short.
+		debug.Warning("Retransmit incomplete for task %s: stored coverage %d < expected %d - keeping outfile, re-requesting",
+			taskID, coverage, task.ExpectedCrackCount)
 		return s.handleCrackCountMismatch(ctx, agentID, taskID,
-			task.ExpectedCrackCount, totalVerified)
+			task.ExpectedCrackCount, coverage)
 	}
 
-	// Step 5: All verified - clean up and send approval
+	// Step 5: Every expected crack is stored - clean up, reconcile, approve delete, finalize.
 	retransmitCollectionMu.Lock()
 	delete(retransmitCollection, taskID)
 	retransmitCollectionMu.Unlock()
 
-	debug.Info("Retransmit verification PASSED: %d duplicates + %d new = %d total (expected %d) [task=%s]",
-		duplicateCount, len(newCracks), totalVerified, task.ExpectedCrackCount, taskID)
+	debug.Info("Retransmit recovery COMPLETE for task %s: %d duplicates + %d newly stored = %d coverage (expected %d)",
+		taskID, duplicateCount, storedNew, coverage, task.ExpectedCrackCount)
 
-	// handleRetransmitBatch collects batches instead of processing them per
-	// message, so it never calls IncrementReceivedCrackCount; and the
-	// crack_batches_complete that drove us here short-circuited on
-	// IsRetransmit before MarkBatchesComplete. Both counters therefore still
-	// claim the handshake is unsatisfied even though we have just PROVEN
-	// every crack is accounted for. Without this reconciliation the task can
-	// never leave 'processing' by any path.
-	if err := s.jobTaskRepo.SetReceivedCrackCount(ctx, taskID, totalVerified); err != nil {
+	// Reconcile received to STORED coverage. handleRetransmitBatch collects
+	// batches rather than processing them per message, so it never called
+	// IncrementReceivedCrackCount, and the crack_batches_complete that drove us
+	// here short-circuited on IsRetransmit before MarkBatchesComplete. Without
+	// this reconciliation the task can never leave 'processing'.
+	// SetReceivedCrackCount is monotonic (GREATEST); because coverage counts only
+	// STORED cracks, received == expected always means every crack is persisted.
+	if err := s.jobTaskRepo.SetReceivedCrackCount(ctx, taskID, coverage); err != nil {
 		// Log, don't return: the cracks are safely persisted, and the
 		// stale-processing backstop can still terminalise the task. Returning
-		// here would also skip the delete approval and strand the agent's
-		// outfile.
-		debug.Error("Failed to reconcile received crack count to %d after verified retransmit [task=%s]: %v",
-			totalVerified, taskID, err)
+		// here would also skip the delete approval and strand the agent's outfile.
+		debug.Error("Failed to reconcile received crack count to %d after recovered retransmit [task=%s]: %v",
+			coverage, taskID, err)
 	}
 	if err := s.jobTaskRepo.MarkBatchesComplete(ctx, taskID); err != nil {
-		debug.Error("Failed to mark batches complete after verified retransmit [task=%s]: %v", taskID, err)
+		debug.Error("Failed to mark batches complete after recovered retransmit [task=%s]: %v", taskID, err)
 	}
 
-	// Use task.ExpectedCrackCount directly - we already verified totalVerified matches it
-	// Don't use CountCrackedByTaskID as it returns 0 when the crack was originally from a different task
+	// Safe to delete the outfile now: every crack is stored.
 	if err := s.sendOutfileDeleteApproval(ctx, agentID, taskID, task.ExpectedCrackCount, true); err != nil {
 		debug.Warning("Failed to send outfile delete approval: %v", err)
-		// Don't fail - cracks are already processed
+		// Don't fail - cracks are already stored
 	}
 
-	// No exit path in this function used to perform ANY terminal transition,
-	// and the post-retransmit crack_batches_complete carries IsRetransmit=true
-	// so HandleCrackBatchesComplete short-circuits before its own completion
-	// logic and is never re-entered for this task. This call is therefore the
-	// ONLY thing that can finish a task recovered by retransmit.
+	// The post-retransmit crack_batches_complete carries IsRetransmit=true so
+	// HandleCrackBatchesComplete short-circuits before its own completion logic
+	// and is never re-entered for this task. This call is therefore the ONLY
+	// thing that can finish a task recovered by retransmit.
 	if finalized, ferr := s.TryFinalizeTask(ctx, taskID); ferr != nil {
-		debug.Warning("Finalization re-check after verified retransmit failed for task %s: %v", taskID, ferr)
+		debug.Warning("Finalization re-check after recovered retransmit failed for task %s: %v", taskID, ferr)
 	} else if finalized {
-		debug.Info("Task %s completed after verified retransmit recovery", taskID)
+		debug.Info("Task %s completed after retransmit recovery", taskID)
 	} else {
-		debug.Debug("Task %s not finalized after verified retransmit (not in processing or handshake still unsatisfied)", taskID)
+		debug.Debug("Task %s not finalized after recovered retransmit (not in processing or handshake still unsatisfied)", taskID)
 	}
 
 	return nil
