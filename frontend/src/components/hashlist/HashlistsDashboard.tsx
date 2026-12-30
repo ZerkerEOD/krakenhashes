@@ -27,6 +27,7 @@ import { useMutation, useQueryClient, keepPreviousData } from '@tanstack/react-q
 import type { GridColDef, GridRowId, GridSortModel } from '@mui/x-data-grid';
 import { AxiosError } from 'axios';
 import { api, deleteHashlist, archiveHashlist, unarchiveHashlist } from '../../services/api';
+import { triggerDirectDownload } from '../../utils/download';
 import { useDeletionProgress } from '../../contexts/DeletionProgressContext';
 import { useTeamFilter } from '../../contexts/TeamFilterContext';
 import useDebounce from '../../hooks/useDebounce';
@@ -72,14 +73,6 @@ interface ApiHashlistResponse {
   limit: number;
   offset: number;
 }
-
-const getFilenameFromContentDisposition = (contentDisposition: string | undefined): string | null => {
-  if (!contentDisposition) return null;
-  const m = contentDisposition.match(/filename[^;=\n]*=((['"])(.*?)\2|[^;\n]*)/i);
-  if (m && m[3]) return m[3];
-  const fallback = contentDisposition.match(/filename=([^;\n]*)/i);
-  return fallback && fallback[1] ? fallback[1].trim() : null;
-};
 
 interface HashlistsDashboardProps {
   uploadDialogOpen: boolean;
@@ -221,44 +214,18 @@ export default function HashlistsDashboard({ uploadDialogOpen, setUploadDialogOp
 
   // ---- handlers -----------------------------------------------------------
   const handleDownload = useCallback(
-    async (hashlist: Hashlist) => {
+    (hashlist: Hashlist) => {
       if (downloadingId === hashlist.id) return;
       setDownloadingId(hashlist.id);
+      // Stream to disk via direct anchor navigation instead of buffering the
+      // whole list as a Blob in the tab (24M-hash lists ≈ 770 MB — Phase 6).
+      // Auth rides on the session cookie; the filename comes from the server's
+      // Content-Disposition header.
       try {
-        const response = await api.get(`/api/hashlists/${hashlist.id}/download`, { responseType: 'blob' });
-        if (response.data.type === 'application/json') {
-          const text = await (response.data as Blob).text();
-          let message = 'Failed to download file';
-          try {
-            message = JSON.parse(text).error || message;
-          } catch {
-            /* keep default */
-          }
-          toast.error(message);
-          return;
-        }
-        const filename = getFilenameFromContentDisposition(response.headers['content-disposition']) || `hashlist-${hashlist.id}.hash`;
-        const url = window.URL.createObjectURL(new Blob([response.data]));
-        const link = document.createElement('a');
-        link.href = url;
-        link.setAttribute('download', filename);
-        document.body.appendChild(link);
-        link.click();
-        link.parentNode?.removeChild(link);
-        window.URL.revokeObjectURL(url);
-        toast.success(t('notifications.downloaded', { filename }) as string);
+        triggerDirectDownload(`/api/hashlists/${hashlist.id}/download`);
+        toast.success(t('notifications.downloadStarted') as string);
       } catch (error) {
-        let message = 'Failed to download hashlist';
-        if (error instanceof AxiosError && error.response?.data instanceof Blob) {
-          try {
-            message = JSON.parse(await error.response.data.text()).error || `Server error (${error.response.status})`;
-          } catch {
-            message = `Server error (${error.response.status})`;
-          }
-        } else {
-          message = getErrorMessage(error) || message;
-        }
-        toast.error(message);
+        toast.error(getErrorMessage(error) || 'Failed to download hashlist');
       } finally {
         setDownloadingId(null);
       }

@@ -321,7 +321,8 @@
     "bulkArchiveSuccess_one": "{{count}} hashlist archived successfully",
     "bulkArchiveSuccess_other": "{{count}} hashlists archived successfully",
     "bulkUnarchiveSuccess_one": "{{count}} hashlist unarchived successfully",
-    "bulkUnarchiveSuccess_other": "{{count}} hashlists unarchived successfully"
+    "bulkUnarchiveSuccess_other": "{{count}} hashlists unarchived successfully",
+    "downloadStarted": "Download started"
   },
   "errors": {
     "loadFailed": "Error fetching hashlists.",

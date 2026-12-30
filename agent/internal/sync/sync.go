@@ -615,6 +615,234 @@ func (fs *FileSync) DownloadFileFromInfo(ctx context.Context, fileInfo *FileInfo
 	return fs.DownloadFileWithInfoRetry(ctx, fileInfo, 0)
 }
 
+// hashlistDownloadURL builds the agent hashlist download URL for a FileInfo,
+// matching the endpoint selection in DownloadFileWithInfoRetry: mode 9 pulls
+// the ORIGINAL file (line order matters for association attacks), engine=john
+// pulls the TAG-embedded variant, everything else the deduped uncracked stream.
+func (fs *FileSync) hashlistDownloadURL(fileInfo *FileInfo) string {
+	if fileInfo.AttackMode == 9 {
+		return fmt.Sprintf("%s/api/agent/hashlists/%d/original", fs.urlConfig.BaseURL, fileInfo.ID)
+	}
+	if fileInfo.Engine == "john" {
+		return fmt.Sprintf("%s/api/agent/hashlists/%d/download?engine=john", fs.urlConfig.BaseURL, fileInfo.ID)
+	}
+	return fmt.Sprintf("%s/api/agent/hashlists/%d/download", fs.urlConfig.BaseURL, fileInfo.ID)
+}
+
+// HashlistCachePaths returns the cache file + etag sidecar paths for a hashlist
+// download. The key distinguishes the byte-distinct variants (engine, mode-9
+// original) so a hashlist's plain and John forms never collide.
+func HashlistCachePaths(dataDirs *config.DataDirs, fileInfo *FileInfo) (cachePath, etagPath string) {
+	variant := "hashcat"
+	if fileInfo.AttackMode == 9 {
+		variant = "original"
+	} else if fileInfo.Engine != "" {
+		variant = fileInfo.Engine
+	}
+	cacheDir := filepath.Join(dataDirs.Hashlists, "cache")
+	base := fmt.Sprintf("%d.%s", fileInfo.ID, variant)
+	return filepath.Join(cacheDir, base+".cache"), filepath.Join(cacheDir, base+".etag")
+}
+
+// materializeFromCache links cachePath to destPath (hardlink: same filesystem,
+// zero copy). Falls back to a copy across filesystems or on link failure.
+func materializeFromCache(cachePath, destPath string) error {
+	if err := os.Remove(destPath); err != nil && !os.IsNotExist(err) {
+		debug.Warning("Failed to remove existing file before cache materialization %s: %v", destPath, err)
+	}
+	if lerr := os.Link(cachePath, destPath); lerr == nil {
+		return nil
+	}
+	src, err := os.Open(cachePath)
+	if err != nil {
+		return fmt.Errorf("failed to open cache file for copy: %w", err)
+	}
+	defer src.Close()
+	dst, err := os.OpenFile(destPath, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0600)
+	if err != nil {
+		return fmt.Errorf("failed to create destination for cache copy: %w", err)
+	}
+	defer dst.Close()
+	if _, err = io.Copy(dst, src); err != nil {
+		return fmt.Errorf("failed to copy cache file: %w", err)
+	}
+	return nil
+}
+
+// SweepHashlistCache removes hashlist cache entries older than the configured
+// TTL (KH_AGENT_HASHLIST_CACHE_TTL_HOURS, default 24; <=0 empties the whole
+// cache). Opportunistic: called before each hashlist download, so no dedicated
+// goroutine lifecycle is introduced. Best-effort - errors are logged, never
+// propagated (a stuck cache entry just re-validates via ETag next time).
+func (fs *FileSync) SweepHashlistCache() {
+	ttlHours := 24
+	if raw := os.Getenv("KH_AGENT_HASHLIST_CACHE_TTL_HOURS"); raw != "" {
+		if n, err := strconv.Atoi(raw); err == nil {
+			ttlHours = n
+		}
+	}
+	cacheDir := filepath.Join(fs.dataDirs.Hashlists, "cache")
+	entries, err := os.ReadDir(cacheDir)
+	if err != nil {
+		return // no cache dir yet
+	}
+	cutoff := time.Now().Add(-time.Duration(ttlHours) * time.Hour)
+	for _, e := range entries {
+		if e.IsDir() {
+			continue
+		}
+		path := filepath.Join(cacheDir, e.Name())
+		info, err := e.Info()
+		if err != nil {
+			continue
+		}
+		if ttlHours <= 0 || info.ModTime().Before(cutoff) {
+			if rmErr := os.Remove(path); rmErr == nil {
+				debug.Info("Removed expired hashlist cache entry: %s", path)
+			}
+		}
+	}
+}
+
+// DownloadHashlistCached downloads the hashlist for a task, reusing a cached
+// copy when the backend confirms the uncracked set is unchanged (ETag /
+// If-None-Match → 304). On 200 the fresh body replaces the cache atomically
+// and the new ETag is recorded. The destination is ALWAYS materialized
+// (hardlink, copy fallback) so the caller's integrity checks and hashcat
+// invocation behave exactly as with a plain download.
+//
+// Integrity: the existing download guarantees are preserved - after this
+// returns, the caller's Stat + 0-byte checks (ensureHashlist) still gate the
+// file, and a 0-byte cache entry is never trusted (we refetch instead).
+//
+// Failure posture: any conditional-request problem falls back to the plain
+// retrying download path, so this can only ever make downloads cheaper,
+// never less reliable.
+func (fs *FileSync) DownloadHashlistCached(ctx context.Context, fileInfo *FileInfo, destPath string) error {
+	cachePath, etagPath := HashlistCachePaths(fs.dataDirs, fileInfo)
+	url := fs.hashlistDownloadURL(fileInfo)
+
+	// Opportunistic TTL housekeeping (cheap stat walk; see SweepHashlistCache).
+	fs.SweepHashlistCache()
+
+	// Respect the download-concurrency semaphore like every other download.
+	if fs.sem != nil {
+		select {
+		case fs.sem <- struct{}{}:
+			defer func() { <-fs.sem }()
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+
+	buildRequest := func(ifNoneMatch string) (*http.Request, error) {
+		req, err := http.NewRequestWithContext(ctx, "GET", url, nil)
+		if err != nil {
+			return nil, err
+		}
+		req.Header.Set("X-API-Key", fs.apiKey)
+		req.Header.Set("X-Agent-ID", fs.agentID)
+		if ifNoneMatch != "" {
+			req.Header.Set("If-None-Match", ifNoneMatch)
+		}
+		return req, nil
+	}
+
+	storeFromResponse := func(resp *http.Response) error {
+		if err := os.MkdirAll(filepath.Dir(cachePath), 0700); err != nil {
+			return fmt.Errorf("failed to create hashlist cache dir: %w", err)
+		}
+		tmp := cachePath + ".tmp"
+		tmpFile, err := os.OpenFile(tmp, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0600)
+		if err != nil {
+			return fmt.Errorf("failed to create cache temp file: %w", err)
+		}
+		size, copyErr := io.Copy(tmpFile, resp.Body)
+		closeErr := tmpFile.Close()
+		if copyErr != nil || closeErr != nil {
+			_ = os.Remove(tmp)
+			return fmt.Errorf("failed to write cache file: %v/%v", copyErr, closeErr)
+		}
+		if size == 0 {
+			_ = os.Remove(tmp)
+			return fmt.Errorf("refusing to cache empty (0 bytes) hashlist response")
+		}
+		if err := os.Rename(tmp, cachePath); err != nil {
+			_ = os.Remove(tmp)
+			return fmt.Errorf("failed to promote cache temp file: %w", err)
+		}
+		newETag := resp.Header.Get("ETag")
+		if newETag == "" {
+			// No ETag (older backend): cache the bytes but skip the sidecar so
+			// the next attempt re-downloads rather than trusting an unmarked file.
+			_ = os.Remove(etagPath)
+			return nil
+		}
+		if err := os.WriteFile(etagPath, []byte(newETag), 0600); err != nil {
+			debug.Warning("Failed to store hashlist cache ETag: %v", err)
+		}
+		return nil
+	}
+
+	// Conditional revalidation when a trustworthy cache entry exists.
+	if etagBytes, rerr := os.ReadFile(etagPath); rerr == nil && len(etagBytes) > 0 {
+		if st, serr := os.Stat(cachePath); serr == nil && st.Size() > 0 {
+			etag := strings.TrimSpace(string(etagBytes))
+			req, berr := buildRequest(etag)
+			if berr == nil {
+				if resp, derr := fs.client.Do(req); derr == nil {
+					switch resp.StatusCode {
+					case http.StatusNotModified:
+						resp.Body.Close()
+						debug.Info("Hashlist %d unchanged (ETag hit), reusing cache for %s", fileInfo.ID, fileInfo.Name)
+						if merr := materializeFromCache(cachePath, destPath); merr == nil {
+							return nil
+						} else {
+							debug.Warning("Cache materialization failed (%v); falling back to full download", merr)
+						}
+					case http.StatusOK:
+						// Changed: refresh the cache from THIS response.
+						if serr := storeFromResponse(resp); serr == nil {
+							resp.Body.Close()
+							debug.Info("Hashlist %d changed; refreshed cache and downloaded fresh copy", fileInfo.ID)
+							return materializeFromCache(cachePath, destPath)
+						}
+						debug.Warning("Cache refresh failed (%v); falling back to full download", serr)
+						resp.Body.Close()
+					default:
+						debug.Warning("Unexpected cache revalidation status %d; falling back to full download", resp.StatusCode)
+						resp.Body.Close()
+					}
+				} else {
+					debug.Warning("Cache revalidation request failed (%v); falling back to full download", derr)
+				}
+			}
+		}
+	}
+
+	// Plain download (no cache, invalid cache, or any fallback above).
+	req, err := buildRequest("")
+	if err != nil {
+		return fmt.Errorf("failed to create request: %w", err)
+	}
+	resp, err := fs.client.Do(req)
+	if err != nil {
+		return fmt.Errorf("download failed: %w", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		body, _ := io.ReadAll(io.LimitReader(resp.Body, 1024))
+		return fmt.Errorf("download failed with status %d: %s", resp.StatusCode, body)
+	}
+	if err := storeFromResponse(resp); err != nil {
+		// Bytes already consumed; retry via the hardened path below would need
+		// a new request - do it explicitly so the caller still gets its file.
+		debug.Warning("Direct cache store failed (%v); retrying via standard download path", err)
+		return fs.DownloadFileFromInfo(ctx, fileInfo)
+	}
+	return materializeFromCache(cachePath, destPath)
+}
+
 // DownloadFileWithInfoRetry downloads a file with retry logic using FileInfo struct
 func (fs *FileSync) DownloadFileWithInfoRetry(ctx context.Context, fileInfo *FileInfo, retryCount int) error {
 	// Note: Empty MD5Hash means skip verification (used for hashlists)

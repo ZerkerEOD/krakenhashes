@@ -972,17 +972,14 @@ func (jm *JobManager) ensureHashlist(ctx context.Context, assignment *JobTaskAss
 		return fmt.Errorf("failed to create hashlist directory: %w", err)
 	}
 
-	// Always re-download hashlist for each task to ensure we have a fresh copy
-	// This prevents issues with stale/modified hashlists from previous tasks
-	if _, err := os.Stat(localPath); err == nil {
-		debug.Info("Removing existing hashlist to download fresh copy: %s", localPath)
-		if err := os.Remove(localPath); err != nil {
-			debug.Warning("Failed to remove existing hashlist (will overwrite): %v", err)
-			// Continue anyway - download will overwrite
-		}
-	}
-
-	debug.Info("Downloading hashlist: %s", hashlistFileName)
+	// Phase 6: cache-aware fetch. Previously the file was unconditionally
+	// deleted and re-downloaded for EVERY task (~770 MB per chunk on a 24M
+	// hashlist). Now the download revalidates the backend's freshness ETag
+	// (uncracked_count + updated_at): unchanged → 304 → zero-byte-transfer
+	// reuse of the cached copy; changed → fresh download that refreshes the
+	// cache. Integrity guarantees are unchanged — the checks below still
+	// gate the materialized file, and a 0-byte cache entry is never trusted.
+	debug.Info("Fetching hashlist (cache-aware): %s", hashlistFileName)
 
 	// Create FileInfo for download
 	// AttackMode is passed through - download function picks right endpoint (mode 9 = original file)
@@ -995,19 +992,20 @@ func (jm *JobManager) ensureHashlist(ctx context.Context, assignment *JobTaskAss
 		Engine:     downloadEngine, // "" for hashcat; "john" selects the tag-embedded variant
 	}
 
-	// Download the hashlist file
-	if err := jm.fileSync.DownloadFileFromInfo(ctx, fileInfo); err != nil {
-		debug.Error("Failed to download hashlist: %v", err)
+	// Fetch (cache-reuse or fresh download), materialized at localPath.
+	if err := jm.fileSync.DownloadHashlistCached(ctx, fileInfo, localPath); err != nil {
+		debug.Error("Failed to fetch hashlist: %v", err)
 		return fmt.Errorf("failed to download hashlist: %w", err)
 	}
 
 	// Verify the file was created AND is non-empty. A hashlist that lands at
-	// 0 bytes (an interrupted/raced download that still reported "success")
-	// must never reach hashcat: it exits 255 ("No hashes loaded"), the task
-	// fails spuriously, and cleanupSensitiveFiles then deletes the file — which
-	// the backend answers by re-dispatching, so the agent re-streams the whole
-	// list again and again (an observed retry storm on a large hashlist). Fail
-	// here instead, so the task reports a clean error and retries from scratch.
+	// 0 bytes (an interrupted/raced download that still reported "success",
+	// or a corrupted cache entry) must never reach hashcat: it exits 255
+	// ("No hashes loaded"), the task fails spuriously, and
+	// cleanupSensitiveFiles then deletes the file — which the backend answers
+	// by re-dispatching, so the agent re-streams the whole list again and
+	// again (an observed retry storm on a large hashlist). Fail here instead,
+	// so the task reports a clean error and retries from scratch.
 	info, err := os.Stat(localPath)
 	if err != nil {
 		debug.Error("Hashlist file not found after download: %s", localPath)
@@ -1015,6 +1013,14 @@ func (jm *JobManager) ensureHashlist(ctx context.Context, assignment *JobTaskAss
 	}
 	if info.Size() == 0 {
 		debug.Error("Downloaded hashlist is empty (0 bytes): %s", localPath)
+		// Poisoned cache entry would reproduce this forever: drop cache copies
+		// so the next attempt downloads fresh.
+		if dataDirs, derr := config.GetDataDirs(); derr == nil {
+			cacheFile, etagFile := filesync.HashlistCachePaths(dataDirs, fileInfo)
+			os.Remove(cacheFile)
+			os.Remove(etagFile)
+			debug.Info("Dropped possibly-poisoned hashlist cache entry for %s", hashlistFileName)
+		}
 		return fmt.Errorf("downloaded hashlist %s is empty (0 bytes)", hashlistFileName)
 	}
 	debug.Info("Successfully downloaded hashlist: %s (size: %d bytes)", hashlistFileName, info.Size())

@@ -480,11 +480,42 @@ func SetupFileDownloadRoutes(r *mux.Router, sqlDB *sql.DB, cfg *config.Config, a
 		// ONLY on an explicit engine=john; a hashcat download has no engine param
 		// (or engine=hashcat) and falls through to the byte-identical path below.
 		if r.URL.Query().Get("engine") == string(models.BinaryTypeJohn) {
+			// Freshness negotiation mirrors the plain path below; the ETag is
+			// salted with "john" because this variant is a different byte stream
+			// for the same hashlist (the agent caches them under distinct keys).
+			if johnCount, jerr := hashRepo.CountUncrackedHashesForHashlist(ctx, hashlist.ID); jerr == nil {
+				johnETag := fmt.Sprintf(`"john-%d-%d"`, johnCount, hashlist.UpdatedAt.Unix())
+				if r.Header.Get("If-None-Match") == johnETag {
+					debug.Info("John hashlist %d uncracked set unchanged for agent (ETag %s), replying 304", hashlist.ID, johnETag)
+					w.WriteHeader(http.StatusNotModified)
+					return
+				}
+				w.Header().Set("ETag", johnETag)
+			}
 			serveJohnHashlist(ctx, w, hashRepo, hashTypeRepo, hashlist)
 			return
 		}
 
 		debug.Info("Streaming uncracked hashes for hashlist %d to agent", hashlist.ID)
+
+		// Freshness negotiation (Phase 6): the agent caches the downloaded list
+		// across chunks of a job and re-validates with If-None-Match. The ETag
+		// combines the CURRENT uncracked count with the hashlist's updated_at,
+		// so any crack ingest or hashlist modification forces a re-download,
+		// while an unchanged uncracked set revalidates cheaply (304, no body).
+		uncrackedCount, err := hashRepo.CountUncrackedHashesForHashlist(ctx, hashlist.ID)
+		if err != nil {
+			debug.Error("Failed to count uncracked hashes for hashlist %d ETag: %v", hashlist.ID, err)
+			// Non-fatal: serve without ETag rather than refusing the download.
+		} else {
+			etag := fmt.Sprintf(`"%d-%d"`, uncrackedCount, hashlist.UpdatedAt.Unix())
+			if r.Header.Get("If-None-Match") == etag {
+				debug.Info("Hashlist %d uncracked set unchanged for agent (ETag %s), replying 304", hashlist.ID, etag)
+				w.WriteHeader(http.StatusNotModified)
+				return
+			}
+			w.Header().Set("ETag", etag)
+		}
 
 		// Set response headers for streaming
 		filename := fmt.Sprintf("%d.hash", hashlist.ID)
@@ -584,6 +615,16 @@ func SetupFileDownloadRoutes(r *mux.Router, sqlDB *sql.DB, cfg *config.Config, a
 			return
 		}
 		defer file.Close()
+
+		// Freshness negotiation (Phase 6): the original file is a static
+		// artifact, so size+mtime identify its bytes exactly.
+		origETag := fmt.Sprintf(`"%d-%d"`, fileInfo.Size(), fileInfo.ModTime().Unix())
+		if r.Header.Get("If-None-Match") == origETag {
+			debug.Info("Original hashlist %d unchanged for agent (ETag %s), replying 304", hashlistID, origETag)
+			w.WriteHeader(http.StatusNotModified)
+			return
+		}
+		w.Header().Set("ETag", origETag)
 
 		// Set response headers
 		originalFileName := filepath.Base(originalPath)

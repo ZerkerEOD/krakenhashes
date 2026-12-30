@@ -24,6 +24,7 @@ import { api } from '../../services/api';
 import { CrackedHash, PotResponse } from '../../services/pot';
 import CrackedPassword from '../common/CrackedPassword';
 import { toPotfilePlain } from '../../utils/hexPlain';
+import { triggerDirectDownload } from '../../utils/download';
 import { formatDateTime } from '../../utils/formatters';
 import { DataTable, useToast } from '../ui';
 
@@ -140,29 +141,12 @@ export default function PotTable({ title, fetchData, filterParam, filterValue, c
       else if (contextType === 'client' && contextId) url = `/api/pot/client/${contextId}/download/${format}`;
       else if (contextType === 'job' && contextId) url = `/api/pot/job/${contextId}/download/${format}`;
 
-      const response = await api.get(url, { responseType: 'blob' });
-      const blob = new Blob([response.data], { type: 'text/plain' });
-      const downloadUrl = window.URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = downloadUrl;
-
-      const contentDisposition = response.headers['content-disposition'];
-      let filename = `${contextName}-${format}.lst`;
-      if (contentDisposition) {
-        const m = contentDisposition.match(/filename[^;=\n]*=((['"])(.*?)\2|[^;\n]*)/i);
-        if (m && m[3]) filename = m[3];
-        else {
-          const fallback = contentDisposition.match(/filename=([^;\n]*)/i);
-          if (fallback && fallback[1]) filename = fallback[1].trim();
-        }
-      }
-
-      a.download = filename;
-      document.body.appendChild(a);
-      a.click();
-      document.body.removeChild(a);
-      window.URL.revokeObjectURL(downloadUrl);
-      toast.success(t('export.downloaded', { filename }) as string);
+      // Stream to disk via a direct anchor navigation instead of buffering the
+      // whole file as a Blob in the tab (potfiles can exceed 1 GB — Phase 6).
+      // Auth rides on the session cookie; the filename comes from the server's
+      // Content-Disposition header.
+      triggerDirectDownload(url);
+      toast.success(t('export.downloadStarted') as string);
     } catch (err) {
       console.error('Error downloading format:', err);
       toast.error(t('export.downloadFailed') as string);

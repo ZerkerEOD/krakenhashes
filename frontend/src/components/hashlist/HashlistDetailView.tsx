@@ -29,6 +29,7 @@ import { useTranslation, Trans } from 'react-i18next';
 import { useQuery, useMutation, useQueryClient, keepPreviousData } from '@tanstack/react-query';
 import { api, deleteHashlist, getProcessingProgress, ProcessingProgressResponse } from '../../services/api';
 import { useLiveQuery } from '../../hooks/useLiveQuery';
+import { triggerDirectDownload } from '../../utils/download';
 import { useProgressRate } from '../../hooks/useProgressRate';
 import { EntityLink, OperationProgress, SectionCard, StatusChip, useToast } from '../ui';
 import JobsDataTable from '../jobs/JobsDataTable';
@@ -233,73 +234,18 @@ export default function HashlistDetailView() {
     setEditClientDialogOpen(false);
   };
 
-  const handleDownloadClick = async () => {
+  const handleDownloadClick = () => {
     if (!id || downloadingHashlist) return;
     setDownloadingHashlist(true);
-
+    // Stream to disk via direct anchor navigation instead of buffering the
+    // whole list as a Blob in the tab (Phase 6). Auth rides on the session
+    // cookie; the filename comes from the server's Content-Disposition header.
     try {
-      const response = await api.get(`/api/hashlists/${id}/download`, {
-        responseType: 'blob',
-      });
-
-      // Check if the response looks like an error
-      if (response.data.type === 'application/json') {
-        const reader = new FileReader();
-        reader.onload = () => {
-          try {
-            const errorJson = JSON.parse(reader.result as string);
-            toast.error(errorJson.error || (t('detail.errors.downloadFailed') as string));
-          } catch {
-            toast.error(t('detail.errors.downloadFailed') as string);
-          }
-        };
-        reader.readAsText(response.data);
-        setDownloadingHashlist(false);
-        return;
-      }
-
-      const blob = new Blob([response.data]);
-      const contentDisposition = response.headers['content-disposition'];
-
-      // Extract filename from Content-Disposition header
-      let filename = `${hashlist?.name || 'hashlist'}.txt`;
-      if (contentDisposition) {
-        const filenameMatch = contentDisposition.match(/filename[^;=\n]*=((['"])(.*?)\2|[^;\n]*)/i);
-        if (filenameMatch && filenameMatch[3]) {
-          filename = filenameMatch[3];
-        }
-      }
-
-      // Create download link
-      const url = window.URL.createObjectURL(blob);
-      const link = document.createElement('a');
-      link.href = url;
-      link.setAttribute('download', filename);
-      document.body.appendChild(link);
-      link.click();
-
-      // Cleanup
-      link.parentNode?.removeChild(link);
-      window.URL.revokeObjectURL(url);
-      toast.success(t('notifications.downloaded', { filename }) as string);
-
+      triggerDirectDownload(`/api/hashlists/${id}/download`);
+      toast.success(t('notifications.downloadStarted') as string);
     } catch (error: any) {
       console.error("Error downloading hashlist:", error);
-      let errorMsg = t('detail.errors.downloadHashlistFailed') as string;
-      if (error.response?.data instanceof Blob && error.response.data.type === 'application/json') {
-        try {
-          const errorJsonText = await error.response.data.text();
-          const errorJson = JSON.parse(errorJsonText);
-          errorMsg = errorJson.error || (t('detail.errors.serverError', { status: error.response.status }) as string);
-        } catch {
-          errorMsg = t('detail.errors.serverError', { status: error.response.status }) as string;
-        }
-      } else if (error.response?.data?.error) {
-        errorMsg = error.response.data.error;
-      } else if (error.message) {
-        errorMsg = error.message;
-      }
-      toast.error(errorMsg);
+      toast.error(t('detail.errors.downloadHashlistFailed') as string);
     } finally {
       setDownloadingHashlist(false);
     }

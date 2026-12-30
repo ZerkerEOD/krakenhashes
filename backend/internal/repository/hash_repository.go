@@ -2360,6 +2360,23 @@ func (r *HashRepository) GetLinkedHashesBatch(ctx context.Context, hashIDs []uui
 	return result, nil
 }
 
+// CountUncrackedHashesForHashlist returns the number of uncracked hashes linked
+// to a hashlist. Rides idx_hashlist_hashes_hashlist_id + the hashes PK; used to
+// derive the freshness ETag for agent hashlist downloads (Phase 6).
+func (r *HashRepository) CountUncrackedHashesForHashlist(ctx context.Context, hashlistID int64) (int64, error) {
+	var count int64
+	err := r.db.QueryRowContext(ctx, `
+		SELECT COUNT(*)
+		FROM hashes h
+		INNER JOIN hashlist_hashes hh ON hh.hash_id = h.id
+		WHERE hh.hashlist_id = $1 AND h.is_cracked = FALSE
+	`, hashlistID).Scan(&count)
+	if err != nil {
+		return 0, fmt.Errorf("failed to count uncracked hashes for hashlist %d: %w", hashlistID, err)
+	}
+	return count, nil
+}
+
 // BatchLinkHashes creates links between pairs of hashes in bulk
 func (r *HashRepository) BatchLinkHashes(ctx context.Context, links []struct {
 	HashID1  uuid.UUID

@@ -63,7 +63,8 @@
     "potfile": "Potfile (Hashcat)",
     "exportVisible": "Export visible results",
     "downloaded": "Downloaded {{filename}}",
-    "downloadFailed": "Failed to download file"
+    "downloadFailed": "Failed to download file",
+    "downloadStarted": "Download started"
   },
   "tooltips": {
     "copyHash": "Copy hash:password",
