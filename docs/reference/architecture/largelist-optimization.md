@@ -15,39 +15,73 @@ and restart the server — it rescans and corrects every row.
 
 ---
 
-## Phase 1 — `ref_count` column + resumable gated backfill
-
-**Commit:** `764055d4` — migration, backfill, startup gate, health exposure.
+## Phase 1 — `ref_count` column + async readiness-gated populate migration
 
 **Files**
 - `backend/db/migrations/20261229090000_add_hashes_ref_count.{up,down}.sql`
-- `backend/internal/database/backfill.go` (new)
-- `backend/cmd/server/main.go` (gate call after `EnsureSystemUser`, before listeners)
-- `backend/internal/routes/public.go` (GET `/api/health/backfill`)
+- `backend/internal/database/backfill.go`
+- `backend/internal/readiness/readiness.go` (new) — process-wide readiness/progress snapshot
+- `backend/cmd/server/main.go` (async startup work + readiness gate on the HTTPS handler)
+- `backend/internal/routes/public.go` (GET `/api/health/ready`)
+- `frontend/src/components/MigrationGate.tsx` (new) + `frontend/src/App.tsx`
+- `deploy/helm/krakenhashes-server/values.yaml` (readiness probe → `/api/health/ready`)
 
-**Approach**
-- `hashes.ref_count INTEGER NOT NULL DEFAULT 0`; partial index
-  `idx_hashes_ref_count_zero ON hashes(id) WHERE ref_count = 0`;
-  `schema_backfill_state(name, last_id, completed, updated_at)` for resume.
-- `RunRefCountBackfill` walks `hashes` in uuid keyset order, one transaction
-  per chunk (default 50 000): arm 1 recomputes ref_count from the junction for
-  ids in range; arm 2 zeroes ids in range with no junction rows; the cursor
-  advance rides the SAME transaction, so a crash never desynchronizes
-  data-vs-cursor. Completed state short-circuits later startups.
-- Server blocks on the backfill before binding listeners (the app gate).
-  `GET /api/health/backfill` exposes the in-process snapshot (JSON; 503 on
-  recorded error). `GET /api/health` body is unchanged (`OK`).
+**Why this shape.** `hashes` carries ~10 indexes/~11 GB at fillfactor 100, so an
+in-place `UPDATE` of `ref_count` on 24M rows is non-HOT and rewrites every index
+→ hours of WAL. And a *blocking* startup gate (the original design) is actively
+unsafe on Kubernetes: the migration can exceed the startup-probe budget, the pod
+gets killed and restarted, and the migration never completes. So the populate is
+(a) made cheap by dropping indexes around it and (b) run **asynchronously behind a
+readiness gate** so the app is *up* (answering liveness) while it runs.
 
-**Knobs**
-- `KH_REF_COUNT_BACKFILL_BATCH` (default 50000, floor 1000).
+**Migration SQL.** Adds `ref_count INTEGER NOT NULL DEFAULT 0` (fast metadata
+default) and a resumable `schema_backfill_state(name, phase, cursor_block,
+total_blocks, index_defs, indexes_done, completed, started_at, updated_at)`. It
+does **not** create `idx_hashes_ref_count_zero` — the populate creates that at the
+end (so it is tiny, covering only true orphans).
 
-**Owner validation**
-- Migration up/down on a backup DB (down assumes feature revert as a whole).
-- Kill the server mid-backfill and restart: it resumes from the committed
-  cursor; verify `ref_count` matches
-  `SELECT hash_id, COUNT(*) FROM hashlist_hashes GROUP BY hash_id` on sampled
-  ids, including hashes with zero junction rows.
-- Subsequent startups: instant skip (`completed=true`).
+**Populate (approach B), resumable + failure-safe.** `RunRefCountBackfill`
+drives a phase machine (`pending → indexes_dropped → backfilling → backfilled →
+recreating_indexes → completed`), each step persisting a resume point:
+1. **Capture + drop** every `hashes` index except the FK-pinned `hashes_pkey`
+   (its definition stored in `index_defs` *before* the drop), in one transaction.
+2. **Populate** `ref_count` from a `ref_count_staging(hash_id, cnt)` count table
+   (one junction scan, UNLOGGED), walking `hashes` in physical **ctid block**
+   order (`KH_REF_COUNT_BACKFILL_BLOCKS`, default 10000 blocks/tx) — sequential
+   I/O, only the PK maintained. A `ref_count <> cnt` guard makes re-encountered
+   (moved) tuples no-ops. Commits a `cursor_block` per chunk.
+3. **Rebuild** the captured indexes, then create `idx_hashes_ref_count_zero`,
+   each persisted to `indexes_done`.
+A crash/kill at any phase resumes from the stored phase + cursor; index defs are
+captured before dropping, so the indexes can always be rebuilt. The readiness
+gate stays not-ready until `completed`, so the app never serves on a
+half-indexed table. On validation (24M rows, 1.27M blocks) this ran dramatically
+faster than the all-indexes in-place rewrite and resumed correctly after a kill.
+
+**Startup + readiness.** The schema migration still runs (fast, blocking) before
+bind. The *populate* and the potfile *bloom load* (now async inside
+`NewPotfileService`) run in goroutines; `readiness.Begin("migration","bloom")`
+tracks both. The HTTPS handler is wrapped in `readinessGate`: `/api/health`
+(always 200 once bound — liveness/startup) and `/api/health/*` pass through,
+every other path returns 503 until ready. `GET /api/health/ready` returns 200
+when ready, else 503 with a JSON progress body (`phase`, `phase_label`,
+`percent`, `elapsed_seconds`, `eta_seconds`, `detail`). On populate failure the
+app stays up + not-ready and surfaces the error (bounded retries for transient
+faults) — never a crash loop. `MigrationGate` (mounted above the API-dependent
+providers) shows a progress screen while not-ready and continues to the login
+screen automatically when ready.
+
+**Repair tool.** If `ref_count` drift is ever suspected, clear the state row
+(`DELETE FROM schema_backfill_state WHERE name='ref_count'`) and restart — the
+populate re-runs from scratch (drop → repopulate → rebuild) and corrects every row.
+
+**Owner validation (K8s only)**
+- The behaviors above are validated on docker-compose (bind-early, 503 gate,
+  progress JSON, migration page, approach-B populate, resume-after-kill,
+  `ref_count == junction count` globally incl. the uuid-space tail, 10 indexes
+  present after completion). The actual Kubernetes probe behavior (startup keeps
+  the pod alive through a long migration; readiness holds it out of the Service
+  until done) is the remaining real-cluster check.
 
 ---
 
@@ -271,9 +305,11 @@ two audited paths above.
    relief) with byte-identical semantics.
 2. **P4 structural rewrite**: single long transaction → per-batch transactions
    (mandated by the spec's own durability requirement; callback contract kept).
-3. **Backfill uses id-RANGE predicates** rather than `hash_id = ANY(ARRAY)`;
-   equally exact/indexed, no 50k-element parameter lists. Cursor-in-same-tx
-   strengthens the spec's resume requirement.
+3. **Backfill rewritten to approach B** (ctid-chunked populate with drop/recreate
+   of `hashes` indexes, run asynchronously behind a readiness gate with a frontend
+   migration page) — see Phase 1. Supersedes the original uuid-keyset *blocking*
+   backfill, which had a final-chunk data-loss tail bug and an ~hours runtime on
+   the indexed 24M-row table, and which could crash-loop a Kubernetes pod.
 4. **Session-temp with explicit drop** for deletion candidates (spec rule
    explicitly allows "session-temp and explicitly dropped").
 5. **P6 backend ETag additions** — minimal server counterpart so "re-download
@@ -291,6 +327,6 @@ two audited paths above.
 
 | Env var | Default | Purpose |
 |---|---|---|
-| `KH_REF_COUNT_BACKFILL_BATCH` | 50000 | backfill chunk size (floor 1000) |
+| `KH_REF_COUNT_BACKFILL_BLOCKS` | 10000 | populate ctid block span per transaction (floor 100) |
 | `KH_CRACK_INGEST_BATCH` | 20000 | crack-ingestion write batch (floor 1000) |
 | `KH_AGENT_HASHLIST_CACHE_TTL_HOURS` | 24 | agent hashlist cache TTL (0 = purge) |

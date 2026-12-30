@@ -10,6 +10,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"syscall"
 	"time"
 
@@ -45,6 +46,7 @@ import (
 	"github.com/ZerkerEOD/krakenhashes/backend/internal/metrics"
 	"github.com/ZerkerEOD/krakenhashes/backend/internal/middleware"
 	"github.com/ZerkerEOD/krakenhashes/backend/internal/models"
+	"github.com/ZerkerEOD/krakenhashes/backend/internal/readiness"
 	"github.com/ZerkerEOD/krakenhashes/backend/internal/repository"
 	"github.com/ZerkerEOD/krakenhashes/backend/internal/routes"
 	"github.com/ZerkerEOD/krakenhashes/backend/internal/rule"
@@ -64,6 +66,32 @@ import (
 	"github.com/joho/godotenv"
 	"github.com/robfig/cron/v3"
 )
+
+// readinessGate wraps the API handler so that, while the asynchronous startup
+// work (ref_count populate migration + potfile bloom load) is still running, the
+// server answers health/liveness/readiness probes and CORS preflight but refuses
+// every other request with 503. This keeps the process observable and "up" during
+// a long migration (so Kubernetes does not kill it and the UI can show progress)
+// while ensuring no real traffic touches an inconsistent ref_count or an unloaded
+// bloom filter. Once readiness.IsReady() is true the gate is transparent.
+func readinessGate(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodOptions ||
+			r.URL.Path == "/api/health" ||
+			strings.HasPrefix(r.URL.Path, "/api/health/") {
+			next.ServeHTTP(w, r)
+			return
+		}
+		if !readiness.IsReady() {
+			w.Header().Set("Retry-After", "5")
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusServiceUnavailable)
+			_, _ = w.Write([]byte(`{"ready":false,"error":"server is starting; a database migration is in progress"}`))
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
 
 func main() {
 
@@ -417,21 +445,39 @@ func main() {
 	}
 	debug.Info("System user verified")
 
-	// Ref-count backfill gate (BLOCKING, before serving).
-	//
-	// The app must not serve traffic until hashes.ref_count is consistent with
-	// hashlist_hashes: deletion, import, and crack-ingestion paths rely on it.
-	// This runs once per upgrade; schema_backfill_state makes it resumable and
-	// skippable, so subsequent startups return immediately. While this runs the
-	// listeners below are not yet open, so the container simply shows as
-	// starting; the health endpoint exposes the resulting status snapshot.
-	debug.Info("Running ref_count backfill gate (blocks until consistent)...")
-	if err := database.RunRefCountBackfillContext(context.Background(), sqlDB); err != nil {
-		debug.Error("ref_count backfill failed: %v", err)
-		debug.Error("Restart the server to resume the backfill from its last committed chunk.")
-		os.Exit(1)
-	}
-	debug.Info("ref_count backfill gate passed")
+	// Readiness gate: the slow startup work runs ASYNCHRONOUSLY so the HTTP
+	// listeners below bind immediately (liveness/startup probes pass, the app is
+	// "up"), while real traffic is refused with 503 until every gating component
+	// finishes. This prevents the migration from crash-looping a Kubernetes pod
+	// (the backfill alone can exceed the startup-probe budget) and lets the UI
+	// show migration progress instead of a dead server. Gating components:
+	//   - "migration": resumable ref_count populate (drop indexes -> backfill ->
+	//      rebuild indexes); progress surfaced on /api/health/ready.
+	//   - "bloom": potfile bloom-filter load (wired after the potfile service is
+	//      constructed, below).
+	readiness.Begin("migration", "bloom")
+
+	// ref_count populate migration (async). Deletion, import, and crack-ingestion
+	// rely on ref_count being consistent with hashlist_hashes, so the readiness
+	// gate keeps those out until this completes. It is resumable (schema_backfill_
+	// state), so a restart resumes from the last committed phase. On failure the
+	// app stays UP but not-ready and surfaces the error on /api/health/ready, with
+	// bounded retries for transient faults - never a crash loop.
+	go func() {
+		for attempt := 1; ; attempt++ {
+			if err := database.RunRefCountBackfillContext(context.Background(), sqlDB); err == nil {
+				debug.Info("ref_count populate migration completed; migration component ready")
+				return
+			} else {
+				debug.Error("ref_count populate migration failed (attempt %d): %v", attempt, err)
+			}
+			if attempt >= 5 {
+				debug.Error("ref_count populate migration gave up after %d attempts; app stays not-ready. Fix the cause and restart to resume.", attempt)
+				return
+			}
+			time.Sleep(time.Duration(attempt) * 10 * time.Second)
+		}
+	}()
 
 	// Initialize agent cleanup service and mark all agents as inactive on startup
 	debug.Info("Creating agent cleanup service...")
@@ -578,6 +624,15 @@ func main() {
 		clientRepo,        // For client potfile settings lookup
 		clientPotfileRepo, // For client potfile metadata
 	)
+
+	// Clear the "bloom" readiness component once the potfile bloom filter has
+	// finished loading (it loads asynchronously inside NewPotfileService so it
+	// never blocks the listener bind). Until then the app stays not-ready.
+	go func() {
+		<-potfileService.BloomReady()
+		debug.Info("Potfile bloom filter loaded; bloom component ready")
+		readiness.MarkComponentDone("bloom")
+	}()
 
 	// Start pot-file service
 	if err := potfileService.Start(context.Background()); err != nil {
@@ -960,11 +1015,14 @@ func main() {
 	}
 	agent.SetMTLSEnabled(mtlsEnabled)
 
-	// Create HTTPS server
+	// Create HTTPS server. The handler is wrapped in the readiness gate so that
+	// while the async startup migration runs, health/liveness probes still pass
+	// but every other request gets 503 (no traffic hits an inconsistent ref_count
+	// or an unloaded potfile bloom filter).
 	debug.Info("Creating HTTPS server")
 	httpsServer := &http.Server{
 		Addr:      appConfig.GetHTTPSAddress(),
-		Handler:   httpsRouter,
+		Handler:   readinessGate(httpsRouter),
 		TLSConfig: serverTLSConfig,
 	}
 

@@ -274,7 +274,12 @@ probes:
     timeoutSeconds: 5
   readiness:
     enabled: true
-    path: /api/health
+    # Readiness tracks TRUE readiness: /api/health/ready returns 503 while the
+    # startup ref_count migration or the potfile bloom load is still running, and
+    # 200 once the app can safely serve traffic. Liveness/startup stay on
+    # /api/health (always 200 once the listener binds) so a long migration keeps
+    # the pod alive and un-restarted while this probe holds it out of the Service.
+    path: /api/health/ready
     port: 443
     scheme: HTTPS
     periodSeconds: 15

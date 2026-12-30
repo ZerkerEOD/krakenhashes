@@ -3,152 +3,82 @@ package database
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"fmt"
-	"math/rand"
 	"os"
 	"strconv"
-	"sync"
-	"time"
 
+	"github.com/ZerkerEOD/krakenhashes/backend/internal/readiness"
 	"github.com/ZerkerEOD/krakenhashes/backend/pkg/debug"
 
-	"github.com/google/uuid"
 	"github.com/lib/pq"
 )
 
-// backfillStateName is the schema_backfill_state row key for the ref_count backfill.
+// backfillStateName is the schema_backfill_state row key for the ref_count populate.
 const backfillStateName = "ref_count"
 
-// DefaultBackfillBatchSize is the number of hashes processed per transaction
-// during the ref_count backfill. Overridable via KH_REF_COUNT_BACKFILL_BATCH.
-const DefaultBackfillBatchSize = 50000
+// readinessComponent is the readiness gate component name this migration clears.
+const readinessComponent = "migration"
 
-// backfillStatusMu guards the in-process backfill snapshot exposed on /api/health.
-var (
-	backfillStatusMu sync.Mutex
-	backfillStatus   BackfillStatus
+// Phases of the resumable ref_count populate (stored in schema_backfill_state.phase).
+const (
+	phasePending        = "pending"
+	phaseIndexesDropped = "indexes_dropped"
+	phaseBackfilling    = "backfilling"
+	phaseBackfilled     = "backfilled"
+	phaseRecreating     = "recreating_indexes"
+	phaseCompleted      = "completed"
 )
 
-// BackfillStatus is a point-in-time snapshot of ref_count backfill progress.
-// The HTTP listeners bind after the startup backfill gate, so during the gate
-// itself this snapshot is observable only via server logs; it remains populated
-// for post-startup introspection (health endpoint) and future gating use.
-type BackfillStatus struct {
-	Running    bool   `json:"running"`
-	Completed  bool   `json:"completed"`
-	Processed  int64  `json:"processed"`
-	BatchSize  int    `json:"batch_size"`
-	LastID     string `json:"last_id,omitempty"`
-	Error      string `json:"error,omitempty"`
-	StartedAt  string `json:"started_at,omitempty"`
-	FinishedAt string `json:"finished_at,omitempty"`
-}
+// Overall progress weighting across phases (0-100), so the migration page bar
+// advances smoothly through drop -> backfill -> recreate -> finalize.
+const (
+	pctAfterDrop     = 8.0
+	pctAfterBackfill = 70.0
+	pctAfterRecreate = 98.0
+)
 
-func setBackfillStatus(s BackfillStatus) {
-	backfillStatusMu.Lock()
-	backfillStatus = s
-	backfillStatusMu.Unlock()
-}
+// stagingTable holds hash_id -> junction count; built once, joined per chunk.
+const stagingTable = "ref_count_staging"
 
-// GetBackfillStatus returns the current backfill snapshot.
-func GetBackfillStatus() BackfillStatus {
-	backfillStatusMu.Lock()
-	defer backfillStatusMu.Unlock()
-	return backfillStatus
-}
+// The acceleration index for orphan lookup. Created by this populate AFTER
+// ref_count is set (so it covers only true orphans), not by the up migration.
+const partialIndexName = "idx_hashes_ref_count_zero"
+const partialIndexDef = `CREATE INDEX idx_hashes_ref_count_zero ON hashes (id) WHERE ref_count = 0`
 
-// backfillBatchSize reads KH_REF_COUNT_BACKFILL_BATCH (default 50000), clamped
-// to a sane minimum so a bad value cannot thrash the database with tiny txs.
-func backfillBatchSize() int {
-	raw := os.Getenv("KH_REF_COUNT_BACKFILL_BATCH")
-	if raw == "" {
-		return DefaultBackfillBatchSize
-	}
-	n, err := strconv.Atoi(raw)
-	if err != nil || n <= 0 {
-		debug.Warning("[RefCountBackfill] Invalid KH_REF_COUNT_BACKFILL_BATCH %q, using default %d", raw, DefaultBackfillBatchSize)
-		return DefaultBackfillBatchSize
-	}
-	if n < 1000 {
-		debug.Warning("[RefCountBackfill] KH_REF_COUNT_BACKFILL_BATCH %d below minimum, clamping to 1000", n)
-		n = 1000
-	}
-	return n
-}
-
-// isTransientBackfillError reports whether a backfill error is worth retrying
-// (connection blips, deadlocks). Non-transient errors abort the backfill and
-// fail startup, matching the migration error posture.
-func isTransientBackfillError(err error) bool {
-	if err == nil {
-		return false
-	}
-	if pqErr, ok := err.(*pq.Error); ok {
-		switch pqErr.Code {
-		case "40P01": // deadlock_detected
-			return true
-		case "53300": // too_many_connections
-			return true
-		case "57P01": // admin_shutdown
-			return true
-		case "57P03": // cannot_connect_now
-			return true
+// backfillBlockStep returns the heap-block span processed per backfill transaction
+// (ctid keyset). Overridable via KH_REF_COUNT_BACKFILL_BLOCKS (floor 100).
+func backfillBlockStep() int64 {
+	if v := os.Getenv("KH_REF_COUNT_BACKFILL_BLOCKS"); v != "" {
+		if n, err := strconv.ParseInt(v, 10, 64); err == nil && n >= 100 {
+			return n
 		}
+		debug.Warning("[RefCountBackfill] Invalid KH_REF_COUNT_BACKFILL_BLOCKS %q, using default", v)
 	}
-	return false
+	return 10000
 }
 
-// runChunkTx executes fn inside a transaction with bounded retries on transient
-// errors. Committed chunks are never undone by a later failure: retries happen
-// per-chunk, so progress survives crashes and rollbacks alike.
-func runChunkTx(ctx context.Context, db *sql.DB, fn func(tx *sql.Tx) error) error {
-	const maxAttempts = 4
-	var lastErr error
-	for attempt := 1; attempt <= maxAttempts; attempt++ {
-		tx, err := db.BeginTx(ctx, nil)
-		if err != nil {
-			lastErr = err
-		} else {
-			err = fn(tx)
-			if err == nil {
-				err = tx.Commit()
-			}
-			if err != nil {
-				_ = tx.Rollback()
-				lastErr = err
-			} else {
-				return nil
-			}
-		}
-		if !isTransientBackfillError(lastErr) {
-			return lastErr
-		}
-		// Exponential backoff with jitter, bounded by attempt count.
-		sleep := time.Duration(100*(1<<uint(attempt-1))) * time.Millisecond
-		sleep += time.Duration(rand.Int63n(int64(sleep/2 + 1)))
-		select {
-		case <-ctx.Done():
-			return ctx.Err()
-		case <-time.After(sleep):
-		}
-	}
-	return lastErr
+type backfillState struct {
+	phase       string
+	cursorBlock int64
+	totalBlocks int64
+	indexDefs   map[string]string
+	indexesDone []string
 }
 
 /*
-RunRefCountBackfill populates hashes.ref_count from hashlist_hashes in
-keyset-chunked batches, resuming from schema_backfill_state. It must run after
-migrations and before the HTTP listeners start (the app is gated meanwhile).
+RunRefCountBackfill populates hashes.ref_count from hashlist_hashes.
 
-Resume/idempotence contract:
-  - If schema_backfill_state says completed, return immediately.
-  - Otherwise resume from last_id; every chunk recomputes BOTH arms:
-    1. ref_count = junction count for ids in range that HAVE junction rows
-    2. ref_count = 0 for ids in range that have NO junction rows
-    (arm 2 heals rows touched by a partially-run earlier pass and keeps
-    re-runs exact).
-  - The cursor advances in the same transaction as the data update, so a
-    crash can never leave a chunk committed without the cursor advanced.
+It is a RESUMABLE, failure-safe migration run asynchronously at startup (the app
+binds and serves health probes meanwhile; the readiness gate keeps real traffic
+out until this finishes). Strategy (approach B): hashes has ~10 indexes/11GB and
+fillfactor 100, so an in-place UPDATE of 24M rows is non-HOT and maintains every
+index -> hours of WAL. Instead we drop the 9 droppable indexes (hashes_pkey is
+FK-pinned and kept), populate ref_count with heap-mostly writes in physical
+(ctid) order, then rebuild the indexes. Every step records progress + a resume
+point in schema_backfill_state, so a crash/kill at any phase resumes rather than
+restarts, and the index definitions are captured BEFORE dropping so they can
+always be rebuilt verbatim.
 
 Final invariant: for every hashes row, ref_count == number of hashlist_hashes
 rows pointing at it.
@@ -157,220 +87,338 @@ func RunRefCountBackfill(db *sql.DB) error {
 	return RunRefCountBackfillContext(context.Background(), db)
 }
 
-// RunRefCountBackfillContext is RunRefCountBackfill with a caller-supplied
-// context (allows shutdown hooks to interrupt cleanly).
+// RunRefCountBackfillContext is RunRefCountBackfill with a caller-supplied context.
 func RunRefCountBackfillContext(ctx context.Context, db *sql.DB) error {
-	batchSize := backfillBatchSize()
-	started := time.Now()
-
-	setBackfillStatus(BackfillStatus{
-		Running:   true,
-		BatchSize: batchSize,
-		StartedAt: started.UTC().Format(time.RFC3339),
-	})
-	failStatus := func(err error) BackfillStatus {
-		return BackfillStatus{
-			BatchSize: batchSize,
-			StartedAt: started.UTC().Format(time.RFC3339),
-			Error:     err.Error(),
-		}
+	st, err := loadOrSeedState(ctx, db)
+	if err != nil {
+		readiness.Fail(err)
+		return fmt.Errorf("ref_count backfill: %w", err)
 	}
-	defer func() {
-		s := GetBackfillStatus()
-		s.Running = false
-		if s.FinishedAt == "" {
-			s.FinishedAt = time.Now().UTC().Format(time.RFC3339)
-		}
-		setBackfillStatus(s)
-	}()
-
-	// 1. Load resume state.
-	var lastID *uuid.UUID
-	var completed bool
-	err := db.QueryRowContext(ctx,
-		`SELECT last_id, completed FROM schema_backfill_state WHERE name = $1`,
-		backfillStateName,
-	).Scan(&lastID, &completed)
-	switch {
-	case err == nil:
-		// Resume state loaded.
-	case err == sql.ErrNoRows:
-		// First run: seed the state row.
-		if _, ierr := db.ExecContext(ctx,
-			`INSERT INTO schema_backfill_state (name, last_id, completed) VALUES ($1, NULL, false)
-			 ON CONFLICT (name) DO NOTHING`, backfillStateName); ierr != nil {
-			setBackfillStatus(failStatus(ierr))
-			return fmt.Errorf("ref_count backfill: failed to seed state row: %w", ierr)
-		}
-	default:
-		setBackfillStatus(failStatus(err))
-		return fmt.Errorf("ref_count backfill: failed to read state: %w", err)
-	}
-
-	if completed {
+	if st.phase == phaseCompleted {
 		debug.Info("[RefCountBackfill] Already completed; skipping")
-		s := GetBackfillStatus()
-		s.Completed = true
-		setBackfillStatus(s)
+		readiness.MarkComponentDone(readinessComponent)
 		return nil
 	}
 
-	cursor := uuid.Nil
-	if lastID != nil {
-		cursor = *lastID
-		debug.Info("[RefCountBackfill] Resuming from last_id=%s (batch=%d)", cursor, batchSize)
-	} else {
-		debug.Info("[RefCountBackfill] Starting fresh (batch=%d)", batchSize)
+	readiness.Report(readiness.PhasePreparing, "Preparing database migration", 1, "")
+
+	if st.phase == phasePending {
+		if err := captureAndDropIndexes(ctx, db, &st); err != nil {
+			readiness.Fail(err)
+			return fmt.Errorf("ref_count backfill: capture/drop indexes: %w", err)
+		}
 	}
 
-	var totalProcessed int64
-	chunkNo := 0
-
-	for {
-		if ctxErr := ctx.Err(); ctxErr != nil {
-			return ctxErr
+	if st.phase == phaseIndexesDropped || st.phase == phaseBackfilling {
+		if err := populateRefCount(ctx, db, &st); err != nil {
+			readiness.Fail(err)
+			return fmt.Errorf("ref_count backfill: populate: %w", err)
 		}
-		chunkNo++
+	}
 
-		// Upper bound of this chunk: keyset walk over the uuid PK.
-		var bound *uuid.UUID
-		err := db.QueryRowContext(ctx, `
-			SELECT id FROM hashes WHERE id > $1 ORDER BY id LIMIT 1 OFFSET $2
-		`, cursor, batchSize-1).Scan(&bound)
-		if err != nil && err != sql.ErrNoRows {
-			setBackfillStatus(failStatus(fmt.Errorf("chunk %d bound query: %w", chunkNo, err)))
-			return fmt.Errorf("ref_count backfill: chunk %d bound query failed: %w", chunkNo, err)
+	if st.phase == phaseBackfilled || st.phase == phaseRecreating {
+		if err := recreateIndexes(ctx, db, &st); err != nil {
+			readiness.Fail(err)
+			return fmt.Errorf("ref_count backfill: recreate indexes: %w", err)
 		}
+	}
 
-		if bound == nil {
-			// Fewer than batchSize rows remain above the cursor (0 .. batchSize-1):
-			// there is no batchSize-th row to bound a final full chunk. Process
-			// this final OPEN-ENDED tail (h.id > cursor, no upper bound) with the
-			// SAME two arms, then mark completed ATOMICALLY in the same tx. Without
-			// this, the last (total mod batchSize) hashes would keep ref_count = 0
-			// (the column default) and never be reconciled -- breaking the invariant
-			// and leaving false orphan-delete candidates. Also covers the whole-table
-			// case (first iteration on a table smaller than batchSize) and the exact-
-			// multiple case (tail is empty, arms no-op).
-			err = runChunkTx(ctx, db, func(tx *sql.Tx) error {
-				// Arm 1: tail ids that have junction rows.
-				if _, err := tx.ExecContext(ctx, `
-					UPDATE hashes h
-					SET ref_count = c.cnt
-					FROM (
-						SELECT hh.hash_id, COUNT(*) AS cnt
-						FROM hashlist_hashes hh
-						WHERE hh.hash_id > $1
-						GROUP BY hh.hash_id
-					) c
-					WHERE h.id = c.hash_id
-				`, cursor); err != nil {
-					return fmt.Errorf("ref_count tail recount failed: %w", err)
-				}
+	readiness.Report(readiness.PhaseFinalizing, "Finalizing migration", 99, "")
+	if err := setPhase(ctx, db, phaseCompleted); err != nil {
+		readiness.Fail(err)
+		return fmt.Errorf("ref_count backfill: finalize: %w", err)
+	}
+	_, _ = db.ExecContext(ctx, `DROP TABLE IF EXISTS `+stagingTable)
 
-				// Arm 2: tail ids with NO junction rows reset to 0.
-				if _, err := tx.ExecContext(ctx, `
-					UPDATE hashes h
-					SET ref_count = 0
-					WHERE h.id > $1
-					  AND h.ref_count <> 0
-					  AND NOT EXISTS (
-						SELECT 1 FROM hashlist_hashes hh WHERE hh.hash_id = h.id
-					  )
-				`, cursor); err != nil {
-					return fmt.Errorf("ref_count tail zero-reset failed: %w", err)
-				}
+	debug.Info("[RefCountBackfill] Completed")
+	readiness.MarkComponentDone(readinessComponent)
+	return nil
+}
 
-				// Mark completed in the SAME transaction as the tail data update,
-				// so a crash can never leave completed=true with the tail unprocessed.
-				if _, err := tx.ExecContext(ctx, `
-					INSERT INTO schema_backfill_state (name, last_id, completed, updated_at)
-					VALUES ($1, $2, true, now())
-					ON CONFLICT (name) DO UPDATE SET last_id = $2, completed = true, updated_at = now()
-				`, backfillStateName, cursor); err != nil {
-					return fmt.Errorf("failed to mark backfill completed: %w", err)
-				}
-				return nil
-			})
+func loadOrSeedState(ctx context.Context, db *sql.DB) (backfillState, error) {
+	var st backfillState
+	var defsJSON, doneJSON []byte
+	err := db.QueryRowContext(ctx, `
+		SELECT phase, cursor_block, total_blocks, index_defs, indexes_done
+		FROM schema_backfill_state WHERE name = $1`, backfillStateName).
+		Scan(&st.phase, &st.cursorBlock, &st.totalBlocks, &defsJSON, &doneJSON)
+	switch {
+	case err == nil:
+		if len(defsJSON) > 0 {
+			_ = json.Unmarshal(defsJSON, &st.indexDefs)
+		}
+		if len(doneJSON) > 0 {
+			_ = json.Unmarshal(doneJSON, &st.indexesDone)
+		}
+		if st.indexDefs == nil {
+			st.indexDefs = map[string]string{}
+		}
+		return st, nil
+	case err == sql.ErrNoRows:
+		st.phase = phasePending
+		st.indexDefs = map[string]string{}
+		if _, e := db.ExecContext(ctx, `
+			INSERT INTO schema_backfill_state (name, phase, started_at)
+			VALUES ($1, $2, now()) ON CONFLICT (name) DO NOTHING`,
+			backfillStateName, phasePending); e != nil {
+			return st, fmt.Errorf("seed state row: %w", e)
+		}
+		return st, nil
+	default:
+		return st, fmt.Errorf("read state: %w", err)
+	}
+}
+
+// captureAndDropIndexes records every hashes index definition except the
+// FK-pinned primary key, then drops those indexes - all in one transaction, so
+// the definitions are durably stored before anything is removed.
+func captureAndDropIndexes(ctx context.Context, db *sql.DB, st *backfillState) error {
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+
+	rows, err := tx.QueryContext(ctx, `
+		SELECT indexname, indexdef FROM pg_indexes
+		WHERE schemaname = 'public' AND tablename = 'hashes'
+		  AND indexname <> 'hashes_pkey'`)
+	if err != nil {
+		return err
+	}
+	defs := map[string]string{}
+	for rows.Next() {
+		var name, def string
+		if err := rows.Scan(&name, &def); err != nil {
+			rows.Close()
+			return err
+		}
+		// The partial orphan index is (re)created by this populate at the end,
+		// not carried through the drop/recreate set.
+		if name == partialIndexName {
+			continue
+		}
+		defs[name] = def
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return err
+	}
+
+	defsJSON, _ := json.Marshal(defs)
+	if _, err := tx.ExecContext(ctx, `
+		UPDATE schema_backfill_state
+		SET index_defs = $2::jsonb, phase = $3, updated_at = now()
+		WHERE name = $1`, backfillStateName, string(defsJSON), phaseIndexesDropped); err != nil {
+		return err
+	}
+
+	for name := range defs {
+		if _, err := tx.ExecContext(ctx, `DROP INDEX IF EXISTS public.`+pq.QuoteIdentifier(name)); err != nil {
+			return fmt.Errorf("drop index %s: %w", name, err)
+		}
+	}
+	// The partial index should not exist yet (the migration no longer creates it),
+	// but drop defensively so a re-run from an older state is clean.
+	_, _ = tx.ExecContext(ctx, `DROP INDEX IF EXISTS public.`+partialIndexName)
+
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	st.phase = phaseIndexesDropped
+	st.indexDefs = defs
+	debug.Info("[RefCountBackfill] Captured + dropped %d indexes", len(defs))
+	readiness.Report(readiness.PhaseDroppingIndexes, "Optimizing indexes for migration",
+		pctAfterDrop, fmt.Sprintf("dropped %d indexes", len(defs)))
+	return nil
+}
+
+// populateRefCount sets ref_count from a staging count table, one ctid block
+// range per transaction, committing a resume cursor after each.
+func populateRefCount(ctx context.Context, db *sql.DB, st *backfillState) error {
+	if st.phase != phaseBackfilling || st.totalBlocks == 0 {
+		var relpages int64
+		if err := db.QueryRowContext(ctx,
+			`SELECT relpages FROM pg_class WHERE relname = 'hashes'`).Scan(&relpages); err != nil {
+			return fmt.Errorf("read relpages: %w", err)
+		}
+		if relpages < 1 {
+			relpages = 1
+		}
+		st.totalBlocks = relpages
+		if _, err := db.ExecContext(ctx, `
+			UPDATE schema_backfill_state SET phase = $2, total_blocks = $3, updated_at = now()
+			WHERE name = $1`, backfillStateName, phaseBackfilling, relpages); err != nil {
+			return err
+		}
+		st.phase = phaseBackfilling
+	}
+
+	// Build the count staging table (idempotent; UNLOGGED for speed, rebuilt on
+	// resume since UNLOGGED tables are truncated by crash recovery).
+	debug.Info("[RefCountBackfill] Building ref_count staging table...")
+	readiness.Report(readiness.PhaseBackfilling, "Preparing reference counts", pctAfterDrop, "building staging")
+	if _, err := db.ExecContext(ctx, `DROP TABLE IF EXISTS `+stagingTable); err != nil {
+		return err
+	}
+	if _, err := db.ExecContext(ctx,
+		`CREATE UNLOGGED TABLE `+stagingTable+` (hash_id uuid PRIMARY KEY, cnt integer NOT NULL)`); err != nil {
+		return fmt.Errorf("create staging: %w", err)
+	}
+	if _, err := db.ExecContext(ctx, `
+		INSERT INTO `+stagingTable+` (hash_id, cnt)
+		SELECT hash_id, count(*)::int FROM hashlist_hashes GROUP BY hash_id`); err != nil {
+		return fmt.Errorf("fill staging: %w", err)
+	}
+
+	step := backfillBlockStep()
+	start := st.cursorBlock
+	for start < st.totalBlocks {
+		end := start + step
+		chunkStart, chunkEnd := start, end
+		if err := func() error {
+			tx, err := db.BeginTx(ctx, nil)
 			if err != nil {
-				wrapped := fmt.Errorf("ref_count backfill: final tail chunk failed: %w", err)
-				setBackfillStatus(failStatus(wrapped))
-				return wrapped
+				return err
 			}
-			debug.Info("[RefCountBackfill] Completed: ~%d hashes across %d chunks (+tail) in %s",
-				totalProcessed, chunkNo, time.Since(started).Round(time.Millisecond))
-			s := GetBackfillStatus()
-			s.Completed = true
-			s.Processed = totalProcessed
-			s.LastID = cursor.String()
-			setBackfillStatus(s)
-			return nil
+			defer tx.Rollback()
+			// ref_count <> cnt guard: on the fresh pass every referenced row (0 ->
+			// cnt) is written once; a tuple that a non-HOT update moved ahead of
+			// the cursor is already correct and skipped on re-encounter.
+			q := fmt.Sprintf(`
+				UPDATE hashes h SET ref_count = s.cnt
+				FROM %s s
+				WHERE h.ctid >= '(%d,0)'::tid AND h.ctid < '(%d,0)'::tid
+				  AND h.id = s.hash_id
+				  AND h.ref_count <> s.cnt`, stagingTable, chunkStart, chunkEnd)
+			if _, err := tx.ExecContext(ctx, q); err != nil {
+				return err
+			}
+			if _, err := tx.ExecContext(ctx, `
+				UPDATE schema_backfill_state SET cursor_block = $2, updated_at = now()
+				WHERE name = $1`, backfillStateName, chunkEnd); err != nil {
+				return err
+			}
+			return tx.Commit()
+		}(); err != nil {
+			return fmt.Errorf("backfill chunk [%d,%d): %w", chunkStart, chunkEnd, err)
+		}
+		start = end
+		st.cursorBlock = start
+
+		frac := float64(start) / float64(st.totalBlocks)
+		if frac > 1 {
+			frac = 1
+		}
+		pct := pctAfterDrop + (pctAfterBackfill-pctAfterDrop)*frac
+		readiness.Report(readiness.PhaseBackfilling, "Backfilling cracked-hash reference counts",
+			pct, fmt.Sprintf("%d%% of table scanned", int(frac*100)))
+	}
+
+	if _, err := db.ExecContext(ctx, `
+		UPDATE schema_backfill_state SET phase = $2, updated_at = now()
+		WHERE name = $1`, backfillStateName, phaseBackfilled); err != nil {
+		return err
+	}
+	st.phase = phaseBackfilled
+	_, _ = db.ExecContext(ctx, `DROP TABLE IF EXISTS `+stagingTable)
+	debug.Info("[RefCountBackfill] ref_count populated across %d blocks", st.totalBlocks)
+	return nil
+}
+
+// recreateIndexes rebuilds the captured indexes, then creates the orphan partial
+// index. Each creation is its own statement + persisted to indexes_done, so a
+// crash resumes at the next missing index.
+func recreateIndexes(ctx context.Context, db *sql.DB, st *backfillState) error {
+	if st.phase != phaseRecreating {
+		if _, err := db.ExecContext(ctx, `
+			UPDATE schema_backfill_state SET phase = $2, updated_at = now()
+			WHERE name = $1`, backfillStateName, phaseRecreating); err != nil {
+			return err
+		}
+		st.phase = phaseRecreating
+	}
+
+	type idxJob struct{ name, def string }
+	jobs := make([]idxJob, 0, len(st.indexDefs)+1)
+	for name, def := range st.indexDefs {
+		jobs = append(jobs, idxJob{name, def})
+	}
+	jobs = append(jobs, idxJob{partialIndexName, partialIndexDef})
+
+	done := map[string]bool{}
+	for _, n := range st.indexesDone {
+		done[n] = true
+	}
+
+	total := len(jobs)
+	built := len(done)
+	for _, j := range jobs {
+		if done[j.name] {
+			continue
+		}
+		var exists bool
+		if err := db.QueryRowContext(ctx,
+			`SELECT EXISTS(SELECT 1 FROM pg_class WHERE relname = $1 AND relkind = 'i')`,
+			j.name).Scan(&exists); err != nil {
+			return err
+		}
+		if !exists {
+			debug.Info("[RefCountBackfill] Rebuilding index %s", j.name)
+			if _, err := db.ExecContext(ctx, j.def); err != nil {
+				return fmt.Errorf("recreate index %s: %w", j.name, err)
+			}
+		}
+		done[j.name] = true
+		built++
+
+		doneList := make([]string, 0, len(done))
+		for n := range done {
+			doneList = append(doneList, n)
+		}
+		doneJSON, _ := json.Marshal(doneList)
+		if _, err := db.ExecContext(ctx, `
+			UPDATE schema_backfill_state SET indexes_done = $2::jsonb, updated_at = now()
+			WHERE name = $1`, backfillStateName, string(doneJSON)); err != nil {
+			return err
 		}
 
-		upper := *bound
+		frac := float64(built) / float64(total)
+		pct := pctAfterBackfill + (pctAfterRecreate-pctAfterBackfill)*frac
+		readiness.Report(readiness.PhaseRecreatingIndexes, "Rebuilding indexes",
+			pct, fmt.Sprintf("index %d/%d", built, total))
+	}
+	debug.Info("[RefCountBackfill] Rebuilt %d indexes", total)
+	return nil
+}
 
-		// Process the chunk (cursor, upper] in one transaction: recompute
-		// ref_count for every hash in range from the junction table (both
-		// the "has junction rows" and the "zero junction rows" arms), then
-		// advance the resume cursor atomically with the data change.
-		err = runChunkTx(ctx, db, func(tx *sql.Tx) error {
-			// Arm 1: ids in range that have junction rows.
-			if _, err := tx.ExecContext(ctx, `
-				UPDATE hashes h
-				SET ref_count = c.cnt
-				FROM (
-					SELECT hh.hash_id, COUNT(*) AS cnt
-					FROM hashlist_hashes hh
-					WHERE hh.hash_id > $1 AND hh.hash_id <= $2
-					GROUP BY hh.hash_id
-				) c
-				WHERE h.id = c.hash_id
-			`, cursor, upper); err != nil {
-				return fmt.Errorf("ref_count recount failed: %w", err)
-			}
+func setPhase(ctx context.Context, db *sql.DB, phase string) error {
+	_, err := db.ExecContext(ctx, `
+		UPDATE schema_backfill_state SET phase = $2, completed = $3, updated_at = now()
+		WHERE name = $1`, backfillStateName, phase, phase == phaseCompleted)
+	return err
+}
 
-			// Arm 2: ids in range with NO junction rows reset to 0
-			// (heals partial earlier passes; no-op on fresh runs).
-			if _, err := tx.ExecContext(ctx, `
-				UPDATE hashes h
-				SET ref_count = 0
-				WHERE h.id > $1 AND h.id <= $2
-				  AND h.ref_count <> 0
-				  AND NOT EXISTS (
-					SELECT 1 FROM hashlist_hashes hh WHERE hh.hash_id = h.id
-				  )
-			`, cursor, upper); err != nil {
-				return fmt.Errorf("ref_count zero-reset failed: %w", err)
-			}
+// ---- Compatibility shim for the legacy /api/health/backfill endpoint ----
 
-			// Advance cursor in the SAME transaction.
-			if _, err := tx.ExecContext(ctx, `
-				INSERT INTO schema_backfill_state (name, last_id, completed, updated_at)
-				VALUES ($1, $2, false, now())
-				ON CONFLICT (name) DO UPDATE SET last_id = $2, completed = false, updated_at = now()
-			`, backfillStateName, upper); err != nil {
-				return fmt.Errorf("cursor advance failed: %w", err)
-			}
-			return nil
-		})
-		if err != nil {
-			setBackfillStatus(failStatus(fmt.Errorf("chunk %d: %w", chunkNo, err)))
-			return fmt.Errorf("ref_count backfill: chunk %d failed: %w", chunkNo, err)
-		}
+// BackfillStatus is a thin view kept so the existing health endpoint compiles;
+// the authoritative snapshot now lives in the readiness package.
+type BackfillStatus struct {
+	Running   bool    `json:"running"`
+	Completed bool    `json:"completed"`
+	Phase     string  `json:"phase"`
+	Percent   float64 `json:"percent"`
+	Error     string  `json:"error,omitempty"`
+}
 
-		totalProcessed += int64(batchSize)
-		cursor = upper
-
-		if chunkNo == 1 || chunkNo%20 == 0 {
-			debug.Info("[RefCountBackfill] Progress: cursor=%s chunks=%d (elapsed %s)",
-				cursor, chunkNo, time.Since(started).Round(time.Millisecond))
-		}
-		setBackfillStatus(BackfillStatus{
-			Running:   true,
-			BatchSize: batchSize,
-			Processed: totalProcessed,
-			LastID:    cursor.String(),
-			StartedAt: started.UTC().Format(time.RFC3339),
-		})
+// GetBackfillStatus adapts the readiness snapshot to the legacy shape.
+func GetBackfillStatus() BackfillStatus {
+	s := readiness.Snapshot()
+	return BackfillStatus{
+		Running:   !s.Ready,
+		Completed: s.Ready,
+		Phase:     string(s.Phase),
+		Percent:   s.Percent,
+		Error:     s.Error,
 	}
 }

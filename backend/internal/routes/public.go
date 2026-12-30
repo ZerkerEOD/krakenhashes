@@ -12,6 +12,7 @@ import (
 	agenthandlers "github.com/ZerkerEOD/krakenhashes/backend/internal/handlers/agent"
 	authhandler "github.com/ZerkerEOD/krakenhashes/backend/internal/handlers/auth"
 	"github.com/ZerkerEOD/krakenhashes/backend/internal/handlers/public"
+	"github.com/ZerkerEOD/krakenhashes/backend/internal/readiness"
 	"github.com/ZerkerEOD/krakenhashes/backend/internal/services"
 	"github.com/ZerkerEOD/krakenhashes/backend/internal/services/branding"
 	"github.com/ZerkerEOD/krakenhashes/backend/internal/sso"
@@ -67,6 +68,25 @@ func SetupPublicRoutes(apiRouter *mux.Router, database *db.DB, agentService *ser
 		json.NewEncoder(w).Encode(status)
 	}).Methods("GET", "OPTIONS")
 	debug.Info("Configured health backfill status endpoint: /health/backfill")
+
+	// Readiness + migration progress. Drives the Kubernetes readiness probe
+	// (200 when the app has finished its async startup work, 503 while a startup
+	// migration or the potfile bloom load is still running) AND the frontend
+	// migration screen, which reads the JSON body (phase, percent, ETA) and
+	// redirects to the login page once ready. Liveness/startup probes use /health
+	// (always 200 once bound); this endpoint reflects true readiness.
+	publicRouter.HandleFunc("/health/ready", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		snap := readiness.Snapshot()
+		if snap.Ready {
+			w.WriteHeader(http.StatusOK)
+		} else {
+			w.Header().Set("Retry-After", "5")
+			w.WriteHeader(http.StatusServiceUnavailable)
+		}
+		json.NewEncoder(w).Encode(snap)
+	}).Methods("GET", "OPTIONS")
+	debug.Info("Configured readiness endpoint: /health/ready")
 
 	// Version endpoint - publicly accessible
 	publicRouter.HandleFunc("/version", handlers.GetVersion).Methods("GET", "OPTIONS")

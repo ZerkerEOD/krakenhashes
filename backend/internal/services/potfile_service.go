@@ -59,7 +59,11 @@ type PotfileService struct {
 	// Bloom filter for efficient duplicate detection (global potfile)
 	bloomFilter *bloom.BloomFilter
 	bloomMutex  sync.RWMutex
-	lastReload  time.Time
+	// bloomReady is closed once the initial (startup) bloom load finishes, so
+	// readiness can gate traffic until the potfile is loaded without blocking the
+	// HTTP listener bind.
+	bloomReady chan struct{}
+	lastReload time.Time
 
 	// Client potfile support
 	clientRepo        *repository.ClientRepository
@@ -105,11 +109,12 @@ func NewPotfileService(
 		maxClientBlooms:    50, // LRU limit to prevent memory issues
 	}
 
-	// Initialize bloom filter
-	if err := service.initBloomFilter(); err != nil {
-		debug.Error("Failed to initialize bloom filter: %v", err)
-		// Continue without bloom filter (fallback to linear search)
-	}
+	// Load the bloom filter ASYNCHRONOUSLY: on a large potfile this read takes
+	// minutes, and it must not block the HTTP listener bind. The server comes up
+	// immediately; the readiness gate (BloomReady) keeps ingestion out until the
+	// filter is loaded, and the finished filter is swapped in under bloomMutex.
+	service.bloomReady = make(chan struct{})
+	go service.loadInitialBloom()
 
 	return service
 }
@@ -1172,44 +1177,56 @@ func (s *PotfileService) UpdatePotfileMetadata(ctx context.Context) error {
 	return nil
 }
 
-// initBloomFilter initializes the bloom filter with existing potfile data
-func (s *PotfileService) initBloomFilter() error {
-	// Create bloom filter: 15M entries (for growth), 1% false positive rate
-	// Does NOT require sorted data
-	s.bloomFilter = bloom.NewWithEstimates(15000000, 0.01)
+// BloomReady returns a channel that is closed once the initial startup bloom
+// load has finished (successfully or not). Callers use it to gate readiness
+// without blocking the HTTP listener bind.
+func (s *PotfileService) BloomReady() <-chan struct{} { return s.bloomReady }
 
-	debug.Info("Loading potfile into bloom filter...")
+// loadInitialBloom builds the global bloom filter from the potfile in the
+// background and closes bloomReady when done. It builds into a LOCAL filter and
+// swaps it in under bloomMutex, so a concurrent reader (which holds the read
+// lock and is nil-safe) never races the build. Until the swap, s.bloomFilter is
+// nil and duplicate checks fall back to a linear scan - harmless because the
+// readiness gate keeps ingestion out of this window.
+func (s *PotfileService) loadInitialBloom() {
+	defer close(s.bloomReady)
 
-	// Load existing potfile passwords
+	// Create bloom filter: 15M entries (for growth), 1% false positive rate.
+	local := bloom.NewWithEstimates(15000000, 0.01)
+
+	debug.Info("Loading potfile into bloom filter (async)...")
 	file, err := os.Open(s.potfilePathNow())
 	if err != nil {
 		if os.IsNotExist(err) {
 			debug.Info("Potfile does not exist yet, starting with empty bloom filter")
-			return nil
+		} else {
+			debug.Error("Failed to open potfile for bloom load: %v", err)
 		}
-		return fmt.Errorf("failed to open potfile: %w", err)
+		s.bloomMutex.Lock()
+		s.bloomFilter = local
+		s.lastReload = time.Now()
+		s.bloomMutex.Unlock()
+		return
 	}
 	defer file.Close()
 
 	scanner := bufio.NewScanner(file)
 	count := 0
-
 	for scanner.Scan() {
-		password := scanner.Text()
-		s.bloomFilter.Add([]byte(password))
+		local.Add([]byte(scanner.Text()))
 		count++
 	}
-
 	if err := scanner.Err(); err != nil {
-		return fmt.Errorf("error reading potfile: %w", err)
+		debug.Error("Error reading potfile during bloom load: %v", err)
 	}
 
+	s.bloomMutex.Lock()
+	s.bloomFilter = local
 	s.lastReload = time.Now()
-	// Calculate memory usage: Cap() returns bits, divide by 8 for bytes, then by 1024^2 for MB
-	memoryMB := float64(s.bloomFilter.Cap()) / 8 / 1024 / 1024
-	debug.Info("Loaded %d passwords into bloom filter (%.2f MB memory)", count, memoryMB)
+	s.bloomMutex.Unlock()
 
-	return nil
+	memoryMB := float64(local.Cap()) / 8 / 1024 / 1024
+	debug.Info("Loaded %d passwords into bloom filter (%.2f MB memory)", count, memoryMB)
 }
 
 // isDuplicatePassword checks if a password exists in the potfile using bloom filter

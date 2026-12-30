@@ -18,6 +18,7 @@ import {
 } from 'react-router-dom';
 import { QueryClientProvider } from '@tanstack/react-query';
 import Layout from './components/Layout';
+import MigrationGate from './components/MigrationGate';
 import { AuthProvider, useAuth } from './contexts/AuthContext';
 import { TeamFilterProvider } from './contexts/TeamFilterContext';
 import { NotificationProvider } from './contexts/NotificationContext';
@@ -174,23 +175,25 @@ const router = createBrowserRouter(
 );
 
 const App: React.FC = () => (
-  <AuthProvider>
-    <TeamFilterProvider>
-      <QueryClientProvider client={queryClient}>
-        <ToastProvider>
-          <ConfirmProvider>
-            <NotificationProvider>
-              <DeletionProgressProvider>
-                <PollingProvider>
-                  <RouterProvider router={router} fallbackElement={<PageSkeleton variant="dashboard" />} />
-                </PollingProvider>
-              </DeletionProgressProvider>
-            </NotificationProvider>
-          </ConfirmProvider>
-        </ToastProvider>
-      </QueryClientProvider>
-    </TeamFilterProvider>
-  </AuthProvider>
+  <MigrationGate>
+    <AuthProvider>
+      <TeamFilterProvider>
+        <QueryClientProvider client={queryClient}>
+          <ToastProvider>
+            <ConfirmProvider>
+              <NotificationProvider>
+                <DeletionProgressProvider>
+                  <PollingProvider>
+                    <RouterProvider router={router} fallbackElement={<PageSkeleton variant="dashboard" />} />
+                  </PollingProvider>
+                </DeletionProgressProvider>
+              </NotificationProvider>
+            </ConfirmProvider>
+          </ToastProvider>
+        </QueryClientProvider>
+      </TeamFilterProvider>
+    </AuthProvider>
+  </MigrationGate>
 );
 
 export default App;
