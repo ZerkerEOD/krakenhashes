@@ -316,7 +316,7 @@ func (e *JohnExecutor) runJohnProcess(ctx context.Context, process *HashcatProce
 		e.mutex.Lock()
 		delete(e.activeProcesses, process.TaskID)
 		e.mutex.Unlock()
-		close(process.ProgressChannel)
+		process.closeProgressChannel()
 		// The per-task pot is transient scratch; the outfile persists for the
 		// crack ack/retransmit protocol and is removed by DeleteOutfile.
 		if process.PotFile != "" {
@@ -669,14 +669,12 @@ func (e *JohnExecutor) sendStopped(process *HashcatProcess) {
 }
 
 // sendProgress sets the status and non-blockingly enqueues the update, matching
-// HashcatExecutor.sendProgressUpdate's drop-if-full behavior.
+// HashcatExecutor.sendProgressUpdate's drop-if-full behavior. Uses the shared
+// panic-safe send so a teardown racing a late status line drops cleanly rather
+// than panicking on a closed channel.
 func (e *JohnExecutor) sendProgress(process *HashcatProcess, progress *JobProgress, status string) {
 	progress.Status = status
-	select {
-	case process.ProgressChannel <- progress:
-	default:
-		debug.Warning("John progress channel full for task %s, dropping update", process.TaskID)
-	}
+	process.trySendProgress(process.TaskID, progress)
 }
 
 // sendErrorProgress sends a terminal "failed" progress.

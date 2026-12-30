@@ -478,11 +478,69 @@ type HashcatProcess struct {
 	CleanupInProgress atomic.Bool   // Flag to prevent timer creation during cleanup
 	allCrackedDrained atomic.Bool   // set once the AllHashesCracked drain has run, so the streaming path drains at most once per task (GH #92)
 	Finished          chan struct{} // closed after the run goroutine has flushed cracks and cleaned up; StopTask waits on it so a stop-ack means "flushed" (GH #92)
+
+	// ProgressChannel lifecycle guard.
+	//
+	// Invariant: no goroutine may send on ProgressChannel once it is closed —
+	// a send on a closed channel panics and kills the agent. Producers (crack
+	// batchers, the outfile monitor's final flush, stop paths) must go through
+	// trySendProgress, and the lifecycle owner must close via
+	// closeProgressChannel. The RWMutex orders send-vs-close: a sender holding
+	// the read lock finishes its non-blocking select before the closer proceeds.
+	chanStateMu        sync.RWMutex
+	progressChanClosed bool
+}
+
+// closeProgressChannel closes the process's progress channel exactly once,
+// marking it closed first under the same lock producers read. After this
+// returns, trySendProgress drops messages instead of panicking on a closed
+// channel.
+func (p *HashcatProcess) closeProgressChannel() {
+	p.chanStateMu.Lock()
+	defer p.chanStateMu.Unlock()
+	if p.progressChanClosed {
+		return
+	}
+	p.progressChanClosed = true
+	close(p.ProgressChannel)
+}
+
+// trySendProgress performs a panic-safe, non-blocking send of a progress
+// update to the process's channel. Returns true if delivered. The drop rules
+// are deliberate:
+//   - channel closed (teardown raced a late flush, e.g. a large outfile still
+//     draining): drop cleanly and report, never panic — a dropped tail crack
+//     is recovered by the outfile-line-count/retransmit mechanism.
+//   - channel full (consumer stalled): drop and report, exactly as before.
+//
+// A defensive recover() backstops any future caller that bypasses the closed
+// flag; the flag check makes that path unreachable in normal operation.
+func (p *HashcatProcess) trySendProgress(taskID string, progress *JobProgress) (sent bool) {
+	defer func() {
+		if r := recover(); r != nil {
+			debug.Warning("Recovered from progress-channel send for task %s (closed race; update dropped)", taskID)
+			sent = false
+		}
+	}()
+
+	p.chanStateMu.RLock()
+	defer p.chanStateMu.RUnlock()
+	if p.progressChanClosed {
+		debug.Warning("Progress channel closed for task %s, dropping update", taskID)
+		return false
+	}
+	select {
+	case p.ProgressChannel <- progress:
+		return true
+	default:
+		// Channel full, log warning but don't block
+		debug.Warning("Progress channel full for task %s, dropping update", taskID)
+		return false
+	}
 }
 
 // NewHashcatExecutor creates a new hashcat executor
-func NewHashcatExecutor(dataDirectory string) *HashcatExecutor {
-	// We don't use a work directory since we're capturing output from stdout
+func NewHashcatExecutor(dataDirectory string) *HashcatExecutor { // We don't use a work directory since we're capturing output from stdout
 	// with --potfile-disable and no output files
 
 	executor := &HashcatExecutor{
@@ -1352,7 +1410,7 @@ func (e *HashcatExecutor) runHashcatProcess(ctx context.Context, process *Hashca
 		e.mutex.Lock()
 		delete(e.activeProcesses, process.TaskID)
 		e.mutex.Unlock()
-		close(process.ProgressChannel)
+		process.closeProgressChannel()
 		if process.StdinPipe != nil {
 			process.StdinPipe.Close()
 		}
@@ -1889,16 +1947,25 @@ func (e *HashcatExecutor) runHashcatProcess(ctx context.Context, process *Hashca
 		debug.Info("All output goroutines finished for task %s", process.TaskID)
 
 		// CRITICAL: Wait for outfile monitor to complete BEFORE sending any completion status
-		// This ensures all cracks are captured and flushed before task transitions
+		// This ensures all cracks are captured and flushed before task transitions.
+		//
+		// This wait is deliberately UNCONDITIONAL (no fixed timeout). History: a
+		// ~30s cap stood here, and for a 24M-line outfile the drain takes
+		// minutes — the timeout fired, runHashcatProcess returned, the deferred
+		// closeProgressChannel ran while the monitor was still flushing, and the
+		// "send on closed channel" panic took the whole agent down.
+		//
+		// Termination is still guaranteed without a timeout: outfileCancel() was
+		// just called, monitorOutfile responds to ctx.Done() by performing one
+		// final read and returning (closing outfileDone), and the outfile is
+		// finite. trySendProgress additionally makes any residual race a clean
+		// drop instead of a crash.
 		if outfileDone != nil {
-			debug.Info("Stopping outfile monitor for task %s", process.TaskID)
+			debug.Info("Stopping outfile monitor for task %s (waiting for full drain)", process.TaskID)
+			drainStart := time.Now()
 			outfileCancel() // Signal the monitor to stop
-			select {
-			case <-outfileDone:
-				debug.Info("Outfile monitor completed for task %s", process.TaskID)
-			case <-time.After(30 * time.Second):
-				debug.Warning("Timeout waiting for outfile monitor to complete for task %s (waited 30s)", process.TaskID)
-			}
+			<-outfileDone
+			debug.Info("Outfile monitor drained for task %s in %s", process.TaskID, time.Since(drainStart).Round(time.Millisecond))
 			// Flush any remaining crack batches BEFORE sending completion status
 			debug.Info("Flushing remaining crack batches before completion for task %s", process.TaskID)
 			e.flushCrackBatch(process)
@@ -2117,18 +2184,14 @@ func (e *HashcatExecutor) runHashcatProcess(ctx context.Context, process *Hashca
 	e.cleanupBatchState(process)
 }
 
-// sendProgressUpdate sends a progress update through the channel
+// sendProgressUpdate sends a progress update through the channel.
+// Delegates to HashcatProcess.trySendProgress for panic-safe closed/full
+// handling (non-blocking; a late flush after teardown drops cleanly).
 func (e *HashcatExecutor) sendProgressUpdate(process *HashcatProcess, progress *JobProgress, status string) {
 	// Set the status in the progress update
 	progress.Status = status
 
-	select {
-	case process.ProgressChannel <- progress:
-		// Progress sent successfully
-	default:
-		// Channel full, log warning but don't block
-		debug.Warning("Progress channel full for task %s, dropping update", process.TaskID)
-	}
+	process.trySendProgress(process.TaskID, progress)
 }
 
 /*
