@@ -350,5 +350,9 @@
     "hashCopied": "Hash copied to clipboard",
     "crackedTextCopied": "Cracked text copied to clipboard"
   },
-  "engine": "Engine"
+  "engine": "Engine",
+  "operationProgress": {
+    "eta": "ETA {{time}}",
+    "perSecondShort": "s"
+  }
 }

@@ -19,6 +19,8 @@ export { default as ErrorBoundary } from './ErrorBoundary';
 export { default as RouteBoundary } from './RouteBoundary';
 export { default as StatusChip, useStatusLabel } from './StatusChip';
 export type { StatusChipProps } from './StatusChip';
+export { default as OperationProgress } from './OperationProgress';
+export type { OperationProgressProps } from './OperationProgress';
 export { getStatusTone, isActiveStatus, humanizeStatus, STATUS_MAPS } from './statusMaps';
 export type { StatusEntity } from './statusMaps';
 export { default as EntityLink } from './EntityLink';

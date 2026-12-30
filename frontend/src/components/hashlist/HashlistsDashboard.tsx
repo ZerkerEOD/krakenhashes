@@ -33,7 +33,8 @@ import useDebounce from '../../hooks/useDebounce';
 import { useLiveQuery } from '../../hooks/useLiveQuery';
 import { qk } from '../../services/queryKeys';
 import { ROUTES } from '../../constants/routes';
-import { DataTable, EntityLink, StatusChip, useConfirm, useToast } from '../ui';
+import { DataTable, EntityLink, OperationProgress, StatusChip, useConfirm, useToast } from '../ui';
+import { formatEtaClock, useProgressRate } from '../../hooks/useProgressRate';
 import { getErrorMessage } from '../../utils/errors';
 import HashlistUploadForm from './HashlistUploadForm';
 import { formatDateTime } from '../../utils/formatters';
@@ -83,6 +84,56 @@ const getFilenameFromContentDisposition = (contentDisposition: string | undefine
 interface HashlistsDashboardProps {
   uploadDialogOpen: boolean;
   setUploadDialogOpen: (open: boolean) => void;
+}
+
+/**
+ * Per-row deletion progress cell. Lives in its own component so the
+ * useProgressRate hook attaches to a stable hook list (renderCell is a plain
+ * callback, not a component — calling hooks there would violate hook rules).
+ * Shows phase, bar, and the % / rate / ETA caption (Phase 5).
+ */
+function DeletionProgressCell({ hashlistId }: { hashlistId: string }) {
+  const { t } = useTranslation('hashlists');
+  const { getDeletion } = useDeletionProgress();
+  const entry = getDeletion(hashlistId);
+  const progress = entry?.progress;
+  const checked = progress?.checked ?? null;
+  const rate = useProgressRate(checked);
+  const pct = progress && progress.total > 0 ? Math.round((checked! / progress.total) * 100) : undefined;
+  const phase = (() => {
+    switch (entry?.status) {
+      case 'deleting_hashes': return 'deletionProgress.phases.removingHashes';
+      case 'clearing_references': return 'deletionProgress.phases.clearingReferences';
+      case 'cleaning_orphans': return 'deletionProgress.phases.cleaningOrphans';
+      case 'finalizing': return 'deletionProgress.phases.finalizing';
+      default: return 'deletionProgress.phases.preparing';
+    }
+  })();
+
+  const captionBits: string[] = [];
+  if (pct !== undefined) captionBits.push(`${pct}%`);
+  if (rate != null && rate > 0) captionBits.push(`${Math.round(rate).toLocaleString()}/s`);
+  const etaSec = rate != null && rate > 0 && progress && progress.total > (checked ?? 0)
+    ? (progress.total - (checked ?? 0)) / rate
+    : null;
+  const etaText = formatEtaClock(etaSec);
+  if (etaText) captionBits.push(t('deletionProgress.eta', { time: etaText }) as string);
+
+  return (
+    <Box sx={{ display: 'flex', flexDirection: 'column', gap: 0.5, minWidth: 160, py: 0.5 }}>
+      <Chip label={t('deletionProgress.title') as string} color="warning" size="small" />
+      <OperationProgress
+        checked={checked}
+        total={progress?.total ?? null}
+        ratePerSecond={rate}
+        height={4}
+      />
+      <Typography variant="caption" color="text.secondary">
+        {t(phase) as string}
+        {captionBits.length > 0 ? ` · ${captionBits.join(' · ')}` : ''}
+      </Typography>
+    </Box>
+  );
 }
 
 /**
@@ -269,24 +320,7 @@ export default function HashlistsDashboard({ uploadDialogOpen, setUploadDialogOp
         renderCell: (p) => {
           const h = p.row;
           if (isDeleting(h.id)) {
-            const entry = getDeletion(h.id);
-            const pct = entry?.progress && entry.progress.total > 0 ? Math.round((entry.progress.checked / entry.progress.total) * 100) : undefined;
-            const phase = (() => {
-              switch (entry?.status) {
-                case 'deleting_hashes': return 'deletionProgress.phases.removingHashes';
-                case 'clearing_references': return 'deletionProgress.phases.clearingReferences';
-                case 'cleaning_orphans': return 'deletionProgress.phases.cleaningOrphans';
-                case 'finalizing': return 'deletionProgress.phases.finalizing';
-                default: return 'deletionProgress.phases.preparing';
-              }
-            })();
-            return (
-              <Box sx={{ display: 'flex', flexDirection: 'column', gap: 0.5, minWidth: 140, py: 0.5 }}>
-                <Chip label={t('deletionProgress.title') as string} color="warning" size="small" />
-                <LinearProgress variant={pct === undefined ? 'indeterminate' : 'determinate'} value={pct} sx={{ height: 4, borderRadius: 2 }} />
-                <Typography variant="caption" color="text.secondary">{t(phase) as string}</Typography>
-              </Box>
-            );
+            return <DeletionProgressCell hashlistId={h.id} />;
           }
           return (
             <Box sx={{ display: 'flex', gap: 0.5, alignItems: 'center', flexWrap: 'wrap' }}>

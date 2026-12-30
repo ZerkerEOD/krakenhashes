@@ -244,7 +244,8 @@
     "virtualNodeKeyspaceHint": "John splits the job into this many virtual nodes for distribution; the candidate count is the Effective Keyspace below",
     "candidates": "Candidates",
     "splittingVirtualNodes": "Virtual Nodes",
-    "clone": "Clone"
+    "clone": "Clone",
+    "crackIngestion": "Ingesting crack results into the database"
   },
   "common": {
     "id": "ID",

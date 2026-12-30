@@ -12,7 +12,6 @@ import {
   DialogContent,
   DialogContentText,
   DialogTitle,
-  CircularProgress,
   FormControlLabel,
   Checkbox,
   Alert
@@ -30,7 +29,8 @@ import { useTranslation, Trans } from 'react-i18next';
 import { useQuery, useMutation, useQueryClient, keepPreviousData } from '@tanstack/react-query';
 import { api, deleteHashlist, getProcessingProgress, ProcessingProgressResponse } from '../../services/api';
 import { useLiveQuery } from '../../hooks/useLiveQuery';
-import { EntityLink, SectionCard, StatusChip, useToast } from '../ui';
+import { useProgressRate } from '../../hooks/useProgressRate';
+import { EntityLink, OperationProgress, SectionCard, StatusChip, useToast } from '../ui';
 import JobsDataTable from '../jobs/JobsDataTable';
 import type { JobSummary } from '../../types/jobs';
 import { useDeletionProgress } from '../../contexts/DeletionProgressContext';
@@ -47,16 +47,6 @@ interface HashlistJobsResponse {
 
 /** Result of one processing-progress poll; `gone` means the backend no longer tracks it (404 = finished). */
 type ProcessingPoll = { progress: ProcessingProgressResponse | null; gone: boolean };
-
-// Helper function to format ETA in human-readable format
-const formatETA = (seconds: number): string => {
-  if (!isFinite(seconds) || seconds < 0) return '--';
-  if (seconds < 60) return `${Math.round(seconds)}s`;
-  if (seconds < 3600) return `${Math.round(seconds / 60)}m`;
-  const hours = Math.floor(seconds / 3600);
-  const mins = Math.round((seconds % 3600) / 60);
-  return `${hours}h ${mins}m`;
-};
 
 export default function HashlistDetailView() {
   const { id } = useParams();
@@ -84,6 +74,8 @@ export default function HashlistDetailView() {
 
   // Redirect to hashlists page when async deletion completes
   const deletionEntry = id ? getDeletion(id) : undefined;
+  // Client-side deletion rate (poll-to-poll delta; Phase 5) for the banner's rate/ETA.
+  const deletionRate = useProgressRate(deletionEntry?.progress?.checked ?? null);
   useEffect(() => {
     if (deletionEntry?.status === 'completed') {
       navigate('/hashlists');
@@ -329,7 +321,7 @@ export default function HashlistDetailView() {
 
       {/* Non-blocking deletion progress banner */}
       {id && isDeleting(id) && (() => {
-        const entry = getDeletion(id);
+        const entry = deletionEntry;
         const phaseLabel = (() => {
           switch (entry?.status) {
             case 'deleting_hashes': return t('deletionProgress.phases.removingHashes') as string;
@@ -340,20 +332,24 @@ export default function HashlistDetailView() {
           }
         })();
         const progress = entry?.progress;
-        const percent = progress && progress.total > 0 ? Math.round((progress.checked / progress.total) * 100) : 0;
         return (
           <Alert severity="warning" sx={{ mb: 2 }}>
             <Typography variant="subtitle2" gutterBottom>
               {t('detail.deletionBanner.title', { phase: phaseLabel }) as string}
             </Typography>
-            <LinearProgress
-              variant={progress ? 'determinate' : 'indeterminate'}
-              value={percent}
-              sx={{ height: 6, borderRadius: 3 }}
+            <OperationProgress
+              checked={progress?.checked ?? null}
+              total={progress?.total ?? null}
+              ratePerSecond={deletionRate}
+              height={6}
             />
             {progress && (
               <Typography variant="caption" color="text.secondary" sx={{ mt: 0.5, display: 'block' }}>
-                {t('detail.deletionBanner.progress', { checked: progress.checked.toLocaleString(), total: progress.total.toLocaleString(), percent }) as string}
+                {t('detail.deletionBanner.progress', {
+                  checked: progress.checked.toLocaleString(),
+                  total: progress.total.toLocaleString(),
+                  percent: progress.total > 0 ? Math.round((progress.checked / progress.total) * 100) : 0,
+                }) as string}
               </Typography>
             )}
           </Alert>
@@ -463,22 +459,15 @@ export default function HashlistDetailView() {
           <Box display="flex" alignItems="center" gap={1}>
             <Typography component="span">{t('detail.statusLabel') as string}</Typography>
             <StatusChip entity="hashlist" status={hashlist.status} />
-            {/* Inline processing progress */}
+            {/* Inline processing progress (upload ingest: lines processed, rate, ETA) */}
             {hashlist.status === 'processing' && processingProgress && processingProgress.processed_lines !== undefined && (
-              <Box display="flex" alignItems="center" gap={1} sx={{ ml: 1 }}>
-                <CircularProgress size={16} />
-                <Typography variant="body2" color="text.secondary">
-                  {t('detail.processingProgress.lines', {
-                    processed: processingProgress.processed_lines.toLocaleString(),
-                    total: processingProgress.total_lines.toLocaleString(),
-                  }) as string}
-                  {processingProgress.lines_per_second > 0 && (
-                    <> {t('detail.processingProgress.rate', { rate: Math.round(processingProgress.lines_per_second).toLocaleString() }) as string}</>
-                  )}
-                  {processingProgress.lines_per_second > 0 && processingProgress.total_lines > processingProgress.processed_lines && (
-                    <> {t('detail.processingProgress.eta', { eta: formatETA((processingProgress.total_lines - processingProgress.processed_lines) / processingProgress.lines_per_second) }) as string}</>
-                  )}
-                </Typography>
+              <Box sx={{ ml: 1, minWidth: 280, maxWidth: 480 }}>
+                <OperationProgress
+                  checked={processingProgress.processed_lines}
+                  total={processingProgress.total_lines}
+                  ratePerSecond={processingProgress.lines_per_second > 0 ? processingProgress.lines_per_second : null}
+                  rateUnit="lines"
+                />
               </Box>
             )}
           </Box>

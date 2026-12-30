@@ -286,6 +286,7 @@
   },
   "deletionProgress": {
     "title": "Deleting Hashlist",
+    "eta": "ETA {{time}}",
     "successTitle": "Hashlist Deleted Successfully",
     "complete": "Deletion Complete!",
     "failed": "Deletion Failed",

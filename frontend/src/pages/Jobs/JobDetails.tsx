@@ -33,7 +33,8 @@ import {
 } from '@mui/icons-material';
 import { getJobDetails, getJobLayers, getJobCloneSource, api } from '../../services/api';
 import { JobDetailsResponse, JobTask, JobIncrementLayerWithStats, EntityRef, UserRef, JobCloneSource } from '../../types/jobs';
-import { DataTable, EntityLink, PageHeader, SimpleTable, StatusChip, useToast, useConfirm } from '../../components/ui';
+import { DataTable, EntityLink, OperationProgress, PageHeader, SimpleTable, StatusChip, useToast, useConfirm } from '../../components/ui';
+import { useProgressRate } from '../../hooks/useProgressRate';
 import { useLiveQuery } from '../../hooks/useLiveQuery';
 import { qk } from '../../services/queryKeys';
 import JobProgressBar from '../../components/JobProgressBar';
@@ -831,6 +832,14 @@ const JobDetails: React.FC = () => {
   // Calculate estimated completion once for efficiency
   const estimatedCompletion = jobData ? calculateEstimatedCompletion() : { timeRemaining: '', estimatedDate: '' };
 
+  // Crack-ingestion progress (Phase 5): while the job is in 'processing' state,
+  // show received vs expected crack counts with a client-derived rate/ETA
+  // (poll-to-poll delta; no backend persistence). Display-only.
+  const ingestTasks = (jobData.tasks || []).filter(tk => tk.status === 'processing');
+  const ingestChecked = ingestTasks.reduce((sum, tk) => sum + (tk.received_crack_count || 0), 0);
+  const ingestTotal = ingestTasks.reduce((sum, tk) => sum + (tk.expected_crack_count || 0), 0);
+  const ingestRate = useProgressRate(jobData.status === 'processing' && ingestChecked > 0 ? ingestChecked : null);
+
   const isActiveJob = ACTIVE_JOB_STATUSES.includes(jobData.status);
   const displayedError = error ?? (jobData ? loadError : null);
 
@@ -1407,6 +1416,19 @@ const JobDetails: React.FC = () => {
             </Alert>
           ))}
         </Box>
+      )}
+
+      {/* Crack ingestion progress (Phase 5, display-only) */}
+      {jobData.status === 'processing' && (
+        <Paper sx={{ p: 2, mb: 3 }}>
+          <OperationProgress
+            label={t('details.crackIngestion') as string}
+            checked={ingestChecked}
+            total={ingestTotal > 0 ? ingestTotal : null}
+            ratePerSecond={ingestRate}
+            rateUnit="cracks"
+          />
+        </Paper>
       )}
 
       {/* Job Information */}
