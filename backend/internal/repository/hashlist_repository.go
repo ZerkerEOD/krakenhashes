@@ -3,6 +3,7 @@ package repository
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -709,7 +710,26 @@ func (r *HashListRepository) Delete(ctx context.Context, id int64) error {
 	rows.Close()
 	debug.Info("[Delete:%d] Found %d associated hash IDs initially.", id, len(associatedHashIDs))
 
-	// 2. Delete the hashlist itself (this cascades to hashlist_hashes)
+	// 2. Delete junction rows WITH the ref_count decrement (one atomic CTE),
+	// then delete the hashlist row. The junction table is emptied explicitly so
+	// the hashlist CASCADE deletes no junction rows unseen -- otherwise
+	// hashes.ref_count would drift from the junction (counts must stay equal).
+	decrementQuery := `
+		WITH del AS (
+			DELETE FROM hashlist_hashes
+			WHERE hashlist_id = $1
+			RETURNING hash_id
+		)
+		UPDATE hashes h
+		SET ref_count = GREATEST(h.ref_count - 1, 0)
+		FROM del
+		WHERE h.id = del.hash_id
+	`
+	if _, err := tx.ExecContext(ctx, decrementQuery, id); err != nil {
+		debug.Error("[Delete:%d] Failed to delete associations with ref_count decrement: %v", id, err)
+		return fmt.Errorf("failed to delete hashlist associations for hashlist %d: %w", id, err)
+	}
+
 	deleteHashlistQuery := `DELETE FROM hashlists WHERE id = $1`
 	result, err := tx.ExecContext(ctx, deleteHashlistQuery, id)
 	if err != nil {
@@ -828,180 +848,52 @@ func (r *HashListRepository) Delete(ctx context.Context, id int64) error {
 //   - refsTotal: total references to clear
 type DeletionProgressCallback func(status, phase string, checked, total, deleted, refsCleared, refsTotal int64)
 
-// DeleteWithProgress removes a hashlist and performs orphan cleanup while reporting progress via callback.
-// This allows long-running deletions to report their progress for UI updates.
-func (r *HashListRepository) DeleteWithProgress(ctx context.Context, id int64, onProgress DeletionProgressCallback) error {
-	// Start transaction
-	tx, err := r.db.BeginTx(ctx, nil)
-	if err != nil {
-		return fmt.Errorf("failed to begin transaction for hashlist deletion %d: %w", id, err)
-	}
-	defer tx.Rollback() // Rollback on error or panic
-
-	// 1. Find all hash IDs associated with this hashlist *before* deleting it.
-	findHashesQuery := `SELECT hash_id FROM hashlist_hashes WHERE hashlist_id = $1`
-	rows, err := tx.QueryContext(ctx, findHashesQuery, id)
-	if err != nil {
-		debug.Error("[DeleteWithProgress:%d] Failed to query associated hash IDs: %v", id, err)
-		return fmt.Errorf("failed to query associated hash IDs for hashlist %d: %w", id, err)
-	}
-	var associatedHashIDs []uuid.UUID
-	for rows.Next() {
-		var hashID uuid.UUID
-		if err := rows.Scan(&hashID); err != nil {
-			rows.Close()
-			debug.Error("[DeleteWithProgress:%d] Failed to scan associated hash ID: %v", id, err)
-			return fmt.Errorf("failed to scan associated hash ID for hashlist %d: %w", id, err)
-		}
-		associatedHashIDs = append(associatedHashIDs, hashID)
-	}
-	if err = rows.Err(); err != nil {
-		debug.Error("[DeleteWithProgress:%d] Error iterating associated hash IDs: %v", id, err)
-		return fmt.Errorf("error iterating associated hash IDs for hashlist %d: %w", id, err)
-	}
-	rows.Close()
-	totalCandidates := int64(len(associatedHashIDs))
-	debug.Info("[DeleteWithProgress:%d] Found %d associated hash IDs initially.", id, totalCandidates)
-
-	// Report initial progress (0 checked)
-	if onProgress != nil {
-		onProgress("deleting_hashes", "Removing hashes", 0, totalCandidates, 0, 0, 0)
-	}
-
-	// 2. Delete the hashlist itself (this cascades to hashlist_hashes)
-	deleteHashlistQuery := `DELETE FROM hashlists WHERE id = $1`
-	result, err := tx.ExecContext(ctx, deleteHashlistQuery, id)
-	if err != nil {
-		debug.Error("[DeleteWithProgress:%d] Failed to delete hashlist record: %v", id, err)
-		return fmt.Errorf("failed to delete hashlist %d: %w", id, err)
-	}
-	rowsAffected, err := result.RowsAffected()
-	if err != nil {
-		debug.Warning("[DeleteWithProgress:%d] Could not get rows affected after deleting hashlist: %v", id, err)
-	} else if rowsAffected == 0 {
-		_ = tx.Commit()
-		return fmt.Errorf("hashlist %d not found for deletion: %w", id, ErrNotFound)
-	}
-	debug.Info("[DeleteWithProgress:%d] Deleted hashlist record.", id)
-
-	// 3. Check and delete orphaned hashes in batches
-	var totalOrphansDeleted int64 = 0
-	if len(associatedHashIDs) > 0 {
-		debug.Info("[DeleteWithProgress:%d] Checking for orphaned hashes among %d candidates...", id, len(associatedHashIDs))
-
-		checkBatchSize := 50000
-		deleteBatchSize := 10000
-
-		for batchStart := 0; batchStart < len(associatedHashIDs); batchStart += checkBatchSize {
-			// Check context for cancellation
-			select {
-			case <-ctx.Done():
-				debug.Warning("[DeleteWithProgress:%d] Context cancelled during orphan cleanup", id)
-				return ctx.Err()
-			default:
-			}
-
-			batchEnd := batchStart + checkBatchSize
-			if batchEnd > len(associatedHashIDs) {
-				batchEnd = len(associatedHashIDs)
-			}
-
-			checkBatch := associatedHashIDs[batchStart:batchEnd]
-
-			orphanQuery := `
-				SELECT id FROM hashes
-				WHERE id = ANY($1)
-				AND NOT EXISTS (
-					SELECT 1 FROM hashlist_hashes WHERE hash_id = hashes.id
-				)
-			`
-
-			rows, err := tx.QueryContext(ctx, orphanQuery, pq.Array(checkBatch))
-			if err != nil {
-				debug.Error("[DeleteWithProgress:%d] Failed to query orphaned hashes in batch %d-%d: %v", id, batchStart, batchEnd, err)
-				return fmt.Errorf("failed to query orphaned hashes for hashlist %d: %w", id, err)
-			}
-
-			var orphanedHashIDs []uuid.UUID
-			for rows.Next() {
-				var hashID uuid.UUID
-				if err := rows.Scan(&hashID); err != nil {
-					rows.Close()
-					debug.Error("[DeleteWithProgress:%d] Failed to scan orphaned hash ID: %v", id, err)
-					return fmt.Errorf("failed to scan orphaned hash ID: %w", err)
-				}
-				orphanedHashIDs = append(orphanedHashIDs, hashID)
-			}
-			rows.Close()
-
-			if len(orphanedHashIDs) > 0 {
-				debug.Info("[DeleteWithProgress:%d] Found %d orphaned hashes in batch %d-%d", id, len(orphanedHashIDs), batchStart, batchEnd)
-
-				for i := 0; i < len(orphanedHashIDs); i += deleteBatchSize {
-					end := i + deleteBatchSize
-					if end > len(orphanedHashIDs) {
-						end = len(orphanedHashIDs)
-					}
-
-					deleteBatch := orphanedHashIDs[i:end]
-					deleteOrphanQuery := `DELETE FROM hashes WHERE id = ANY($1)`
-
-					result, err := tx.ExecContext(ctx, deleteOrphanQuery, pq.Array(deleteBatch))
-					if err != nil {
-						debug.Error("[DeleteWithProgress:%d] Failed to delete orphaned hash batch: %v", id, err)
-						return fmt.Errorf("failed to delete orphaned hash batch: %w", err)
-					}
-
-					deleted, _ := result.RowsAffected()
-					totalOrphansDeleted += deleted
-				}
-			}
-
-			// Report progress after each check batch
-			if onProgress != nil {
-				onProgress("cleaning_orphans", "Cleaning orphan hashes", int64(batchEnd), totalCandidates, totalOrphansDeleted, 0, 0)
-			}
-
-			// Progress logging every 100k candidates checked
-			if batchStart > 0 && batchStart%100000 == 0 {
-				debug.Info("[DeleteWithProgress:%d] Progress: checked %d/%d candidates, deleted %d orphans so far...",
-					id, batchEnd, len(associatedHashIDs), totalOrphansDeleted)
-			}
-		}
-
-		debug.Info("[DeleteWithProgress:%d] Deleted %d orphaned hashes total.", id, totalOrphansDeleted)
-	}
-
-	// 4. Commit the transaction
-	if err = tx.Commit(); err != nil {
-		debug.Error("[DeleteWithProgress:%d] Failed to commit transaction: %v", id, err)
-		return fmt.Errorf("failed to commit hashlist deletion transaction for %d: %w", id, err)
-	}
-
-	// Final progress report
-	if onProgress != nil {
-		onProgress("completed", "Deletion complete", totalCandidates, totalCandidates, totalOrphansDeleted, 0, 0)
-	}
-
-	debug.Info("[DeleteWithProgress:%d] Hashlist deletion and orphan cleanup completed successfully.", id)
-	return nil
-}
+// NOTE: the legacy in-memory, single-transaction DeleteWithProgress was removed
+// (superseded by DeleteWithProgressStreaming below; it had no production callers
+// and its NOT EXISTS orphan scan bypassed ref_count).
 
 // DeleteWithProgressStreaming removes a hashlist using batch deletion for progress reporting.
 // This method deletes hashlist_hashes in batches FIRST (with progress updates), then deletes
 // the hashlist record (CASCADE handles jobs), and finally cleans up orphan hashes.
 // For large hashlists (24M+ records), this provides real-time progress without blocking.
+//
+// Phase-4 (largelist-optimization) shape:
+//   - EACH BATCH runs in its OWN transaction, so committed batches survive a late
+//     failure and no single transaction spans millions of rows (deadlock-rollback
+//     resilience). Deadlock aborts (40P01) are retried with bounded backoff per batch.
+//   - Candidates are captured into a SESSION temp table on a dedicated connection
+//     (surviving the per-batch commits) and are EXPLICITLY dropped when the operation
+//     ends - success or failure - honoring the secure-delete rule (no hash data
+//     outlives the operation in any table).
+//   - Orphan detection uses hashes.ref_count (maintained by the ingestion/delete
+//     paths; backfill reconciles) instead of a 24M-row NOT EXISTS scan. A hash is
+//     deleted only if ref_count = 0 at delete time, re-verified in the same
+//     statement, so a hash still referenced by ANOTHER hashlist is never removed
+//     (global dedup + cross-hashlist crack reuse preserved). Deletion stays PHYSICAL.
 func (r *HashListRepository) DeleteWithProgressStreaming(ctx context.Context, id int64, onProgress DeletionProgressCallback) error {
-	// Start transaction
-	tx, err := r.db.BeginTx(ctx, nil)
+	// Dedicated connection: the session temp table must stay visible across the
+	// per-batch transactions below.
+	conn, err := r.db.Conn(ctx)
 	if err != nil {
-		return fmt.Errorf("failed to begin transaction for hashlist deletion %d: %w", id, err)
+		return fmt.Errorf("failed to reserve connection for hashlist %d deletion: %w", id, err)
 	}
-	defer tx.Rollback() // Rollback on error or panic
+	defer conn.Close()
+
+	// Explicit cleanup of the session temp table (success OR failure). Session
+	// temps intentionally survive commits (unlike ON COMMIT DROP, which would
+	// wipe candidates after the first batch); they must therefore be dropped
+	// explicitly so no hash IDs outlive the operation.
+	defer func() {
+		dropCtx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		if _, derr := conn.ExecContext(dropCtx, `DROP TABLE IF EXISTS deletion_candidates`); derr != nil {
+			debug.Warning("[DeleteWithProgressStreaming:%d] Failed to drop temp candidate table: %v", id, derr)
+		}
+	}()
 
 	// Step 1: Get count FIRST (very fast with index) - report progress immediately
 	var totalCandidates int64
-	err = tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM hashlist_hashes WHERE hashlist_id = $1`, id).Scan(&totalCandidates)
+	err = conn.QueryRowContext(ctx, `SELECT COUNT(*) FROM hashlist_hashes WHERE hashlist_id = $1`, id).Scan(&totalCandidates)
 	if err != nil {
 		debug.Error("[DeleteWithProgressStreaming:%d] Failed to count hashes: %v", id, err)
 		return fmt.Errorf("failed to count hashes for hashlist %d deletion: %w", id, err)
@@ -1013,12 +905,12 @@ func (r *HashListRepository) DeleteWithProgressStreaming(ctx context.Context, id
 		onProgress("deleting_hashes", "Removing hashes", 0, totalCandidates, 0, 0, 0)
 	}
 
-	// Step 2: Create temp table and capture hash_ids for orphan detection later
-	// We need to capture IDs BEFORE deleting hashlist_hashes
-	_, err = tx.ExecContext(ctx, `
+	// Step 2: Create the SESSION temp table and capture hash_ids for orphan
+	// detection later. IDs are captured BEFORE deleting hashlist_hashes.
+	_, err = conn.ExecContext(ctx, `
 		CREATE TEMP TABLE IF NOT EXISTS deletion_candidates (
 			hash_id UUID PRIMARY KEY
-		) ON COMMIT DROP
+		) ON COMMIT PRESERVE ROWS
 	`)
 	if err != nil {
 		debug.Error("[DeleteWithProgressStreaming:%d] Failed to create temp table: %v", id, err)
@@ -1026,14 +918,14 @@ func (r *HashListRepository) DeleteWithProgressStreaming(ctx context.Context, id
 	}
 
 	// Truncate in case of reuse within same session
-	_, err = tx.ExecContext(ctx, `TRUNCATE deletion_candidates`)
+	_, err = conn.ExecContext(ctx, `TRUNCATE deletion_candidates`)
 	if err != nil {
 		debug.Error("[DeleteWithProgressStreaming:%d] Failed to truncate temp table: %v", id, err)
 		return fmt.Errorf("failed to truncate temp table for hashlist %d deletion: %w", id, err)
 	}
 
 	// Populate temp table (server-side, no Go memory used)
-	_, err = tx.ExecContext(ctx, `
+	_, err = conn.ExecContext(ctx, `
 		INSERT INTO deletion_candidates (hash_id)
 		SELECT hash_id FROM hashlist_hashes WHERE hashlist_id = $1
 	`, id)
@@ -1045,27 +937,36 @@ func (r *HashListRepository) DeleteWithProgressStreaming(ctx context.Context, id
 
 	// Handle empty hashlist case
 	if totalCandidates == 0 {
-		deleteHashlistQuery := `DELETE FROM hashlists WHERE id = $1`
-		result, err := tx.ExecContext(ctx, deleteHashlistQuery, id)
+		err = withDeadlockRetry(ctx, fmt.Sprintf("delete-hashlist-%d", id), func() error {
+			tx, terr := conn.BeginTx(ctx, nil)
+			if terr != nil {
+				return terr
+			}
+			defer tx.Rollback()
+			if _, terr = tx.ExecContext(ctx, `DELETE FROM hashlists WHERE id = $1`, id); terr != nil {
+				return terr
+			}
+			return tx.Commit()
+		})
 		if err != nil {
-			debug.Error("[DeleteWithProgressStreaming:%d] Failed to delete hashlist record: %v", id, err)
+			if errors.Is(err, sql.ErrNoRows) {
+				return fmt.Errorf("hashlist %d not found for deletion: %w", id, ErrNotFound)
+			}
+			debug.Error("[DeleteWithProgressStreaming:%d] Failed to delete empty hashlist record: %v", id, err)
 			return fmt.Errorf("failed to delete hashlist %d: %w", id, err)
 		}
-		rowsAffected, _ := result.RowsAffected()
-		if rowsAffected == 0 {
-			_ = tx.Commit()
-			return fmt.Errorf("hashlist %d not found for deletion: %w", id, ErrNotFound)
-		}
-		if err = tx.Commit(); err != nil {
-			return fmt.Errorf("failed to commit hashlist deletion transaction for %d: %w", id, err)
-		}
 		debug.Info("[DeleteWithProgressStreaming:%d] Hashlist deletion completed (no hashes to cleanup).", id)
+		if onProgress != nil {
+			onProgress("completed", "Deletion complete", 0, 0, 0, 0, 0)
+		}
 		return nil
 	}
 
-	// Step 3: BATCH DELETE from hashlist_hashes WITH PROGRESS
-	// Key change: Delete junction table entries BEFORE deleting hashlist to enable progress reporting
-	// This avoids the CASCADE blocking issue where PostgreSQL deletes 24M rows in one operation
+	// Step 3: BATCH DELETE from hashlist_hashes WITH PROGRESS and REF_COUNT DECREMENT.
+	// One atomic statement per batch: the junction rows removed are exactly the
+	// ones whose ref_count is decremented (RETURNING in the CTE), keeping
+	// hashes.ref_count == junction count after every batch.
+	// This avoids the CASCADE blocking issue where PostgreSQL deletes 24M rows in one operation.
 	const batchSize = 50000
 	var deletedFromJunction int64 = 0
 
@@ -1080,21 +981,41 @@ func (r *HashListRepository) DeleteWithProgressStreaming(ctx context.Context, id
 		default:
 		}
 
-		// Delete batch using ctid for efficient batch deletion without loading IDs
-		result, err := tx.ExecContext(ctx, `
-			DELETE FROM hashlist_hashes
-			WHERE ctid IN (
-				SELECT ctid FROM hashlist_hashes
-				WHERE hashlist_id = $1
-				LIMIT $2
-			)
-		`, id, batchSize)
+		var rowsDeleted int64
+		err = withDeadlockRetry(ctx, fmt.Sprintf("junction-delete-%d", id), func() error {
+			tx, terr := conn.BeginTx(ctx, nil)
+			if terr != nil {
+				return terr
+			}
+			defer tx.Rollback()
+
+			result, terr := tx.ExecContext(ctx, `
+				WITH del AS (
+					DELETE FROM hashlist_hashes
+					WHERE ctid IN (
+						SELECT ctid FROM hashlist_hashes
+						WHERE hashlist_id = $1
+						LIMIT $2
+					)
+					RETURNING hash_id
+				)
+				UPDATE hashes h
+				SET ref_count = GREATEST(h.ref_count - 1, 0)
+				FROM del
+				WHERE h.id = del.hash_id
+			`, id, batchSize)
+			if terr != nil {
+				return terr
+			}
+			rowsDeleted, _ = result.RowsAffected()
+
+			return tx.Commit()
+		})
 		if err != nil {
 			debug.Error("[DeleteWithProgressStreaming:%d] Failed to delete hashlist_hashes batch: %v", id, err)
 			return fmt.Errorf("failed to delete hashlist_hashes batch for hashlist %d: %w", id, err)
 		}
 
-		rowsDeleted, _ := result.RowsAffected()
 		if rowsDeleted == 0 {
 			break // No more rows to delete
 		}
@@ -1121,7 +1042,7 @@ func (r *HashListRepository) DeleteWithProgressStreaming(ctx context.Context, id
 		JOIN job_executions je ON jt.job_execution_id = je.id
 		WHERE je.hashlist_id = $1
 	`
-	taskRows, err := tx.QueryContext(ctx, taskIDsQuery, id)
+	taskRows, err := conn.QueryContext(ctx, taskIDsQuery, id)
 	if err != nil {
 		debug.Error("[DeleteWithProgressStreaming:%d] Failed to get task IDs: %v", id, err)
 		return fmt.Errorf("failed to get task IDs for hashlist %d: %w", id, err)
@@ -1132,7 +1053,7 @@ func (r *HashListRepository) DeleteWithProgressStreaming(ctx context.Context, id
 		if err := taskRows.Scan(&taskID); err != nil {
 			taskRows.Close()
 			debug.Error("[DeleteWithProgressStreaming:%d] Failed to scan task ID: %v", id, err)
-			return fmt.Errorf("failed to scan task ID: %w", err)
+			return fmt.Errorf("failed to scan task ID for hashlist %d: %w", id, err)
 		}
 		taskIDs = append(taskIDs, taskID)
 	}
@@ -1143,13 +1064,14 @@ func (r *HashListRepository) DeleteWithProgressStreaming(ctx context.Context, id
 	}
 	taskRows.Close()
 
-	// Batch SET NULL on cracked_by_task_id (if there are any tasks)
+	// Batch SET NULL on cracked_by_task_id (if there are any tasks), one
+	// transaction per chunk
 	if len(taskIDs) > 0 {
 		debug.Info("[DeleteWithProgressStreaming:%d] Pre-emptively clearing cracked_by_task_id for %d tasks", id, len(taskIDs))
 
 		// Count affected hashes first for progress
 		var refsTotal int64
-		err = tx.QueryRowContext(ctx, `
+		err = conn.QueryRowContext(ctx, `
 			SELECT COUNT(*) FROM hashes WHERE cracked_by_task_id = ANY($1)
 		`, pq.Array(taskIDs)).Scan(&refsTotal)
 		if err != nil {
@@ -1177,20 +1099,34 @@ func (r *HashListRepository) DeleteWithProgressStreaming(ctx context.Context, id
 				default:
 				}
 
-				result, err := tx.ExecContext(ctx, `
-					UPDATE hashes SET cracked_by_task_id = NULL
-					WHERE id IN (
-						SELECT id FROM hashes
-						WHERE cracked_by_task_id = ANY($1)
-						LIMIT $2
-					)
-				`, pq.Array(taskIDs), refsBatchSize)
+				var rowsUpdated int64
+				err = withDeadlockRetry(ctx, fmt.Sprintf("clear-refs-%d", id), func() error {
+					tx, terr := conn.BeginTx(ctx, nil)
+					if terr != nil {
+						return terr
+					}
+					defer tx.Rollback()
+
+					result, terr := tx.ExecContext(ctx, `
+						UPDATE hashes SET cracked_by_task_id = NULL
+						WHERE id IN (
+							SELECT id FROM hashes
+							WHERE cracked_by_task_id = ANY($1)
+							LIMIT $2
+						)
+					`, pq.Array(taskIDs), refsBatchSize)
+					if terr != nil {
+						return terr
+					}
+					rowsUpdated, _ = result.RowsAffected()
+
+					return tx.Commit()
+				})
 				if err != nil {
 					debug.Error("[DeleteWithProgressStreaming:%d] Failed to clear cracked_by_task_id batch: %v", id, err)
 					return fmt.Errorf("failed to clear cracked_by_task_id for hashlist %d: %w", id, err)
 				}
 
-				rowsUpdated, _ := result.RowsAffected()
 				if rowsUpdated == 0 {
 					break
 				}
@@ -1217,24 +1153,43 @@ func (r *HashListRepository) DeleteWithProgressStreaming(ctx context.Context, id
 	}
 
 	// Step 4: Delete hashlist record (CASCADE handles job_executions, agent_hashlists, linked_hashlists)
-	// hashlist_hashes is already empty and cracked_by_task_id refs cleared, so CASCADE is instant!
-	deleteHashlistQuery := `DELETE FROM hashlists WHERE id = $1`
-	result, err := tx.ExecContext(ctx, deleteHashlistQuery, id)
+	// hashlist_hashes is already empty (and ref_counts decremented) and
+	// cracked_by_task_id refs cleared, so CASCADE is instant!
+	// NOTE on ref_count: junction rows for THIS hashlist are already gone, so no
+	// decrement is owed here; the CASCADE removes no junction rows (all were
+	// deleted in step 3).
+	var hashlistRowsAffected int64
+	err = withDeadlockRetry(ctx, fmt.Sprintf("delete-hashlist-row-%d", id), func() error {
+		tx, terr := conn.BeginTx(ctx, nil)
+		if terr != nil {
+			return terr
+		}
+		defer tx.Rollback()
+
+		result, terr := tx.ExecContext(ctx, `DELETE FROM hashlists WHERE id = $1`, id)
+		if terr != nil {
+			return terr
+		}
+		hashlistRowsAffected, _ = result.RowsAffected()
+
+		return tx.Commit()
+	})
 	if err != nil {
 		debug.Error("[DeleteWithProgressStreaming:%d] Failed to delete hashlist record: %v", id, err)
 		return fmt.Errorf("failed to delete hashlist %d: %w", id, err)
 	}
-	rowsAffected, err := result.RowsAffected()
-	if err != nil {
-		debug.Warning("[DeleteWithProgressStreaming:%d] Could not get rows affected after deleting hashlist: %v", id, err)
-	} else if rowsAffected == 0 {
-		_ = tx.Commit()
+	if hashlistRowsAffected == 0 {
 		return fmt.Errorf("hashlist %d not found for deletion: %w", id, ErrNotFound)
 	}
 	debug.Info("[DeleteWithProgressStreaming:%d] Deleted hashlist record (CASCADE handled jobs, agents, linked)", id)
 
-	// Step 5: Stream orphan detection with keyset pagination
-	// Now that hashlist_hashes entries are gone, find hashes that are no longer in ANY hashlist
+	// Step 5: Stream orphan cleanup with keyset pagination, driven by ref_count.
+	// A hash is an orphan iff ref_count = 0 (no junction rows anywhere). The
+	// partial index idx_hashes_ref_count_zero makes the probe O(references)
+	// instead of a full NOT EXISTS scan. Only hashes from THIS hashlist's
+	// candidate set are considered, and ref_count = 0 is re-verified inside the
+	// same DELETE statement, so a hash gained by another hashlist between
+	// batches can never be removed.
 	const orphanBatchSize = 10000
 	var cursor uuid.UUID = uuid.Nil
 	var checked, totalOrphansDeleted int64
@@ -1255,97 +1210,79 @@ func (r *HashListRepository) DeleteWithProgressStreaming(ctx context.Context, id
 		default:
 		}
 
-		// Get next batch of candidates using keyset pagination
-		rows, err := tx.QueryContext(ctx, `
-			SELECT hash_id FROM deletion_candidates
-			WHERE hash_id > $1
-			ORDER BY hash_id
-			LIMIT $2
-		`, cursor, orphanBatchSize)
+		// One statement per batch transaction, doing THREE things atomically:
+		//   window:  the next orphanBatchSize candidates after the cursor
+		//   victims: window rows whose hash has ref_count = 0
+		//   delete:  removes victims, RE-VERIFYING ref_count = 0 at delete time
+		// It reports how many candidates were scanned (progress denominator),
+		// how many hashes were deleted, and the next keyset cursor.
+		var scannedInBatch, deletedInBatch int64
+		var nextCursor *uuid.UUID
+		err = withDeadlockRetry(ctx, fmt.Sprintf("orphan-delete-%d", id), func() error {
+			tx, terr := conn.BeginTx(ctx, nil)
+			if terr != nil {
+				return terr
+			}
+			defer tx.Rollback()
+
+			row := tx.QueryRowContext(ctx, `
+				WITH window AS (
+					SELECT c.hash_id
+					FROM deletion_candidates c
+					INNER JOIN hashes h ON h.id = c.hash_id
+					WHERE c.hash_id > $1
+					ORDER BY c.hash_id
+					LIMIT $2
+				),
+				victims AS (
+					SELECT w.hash_id
+					FROM window w
+					INNER JOIN hashes h ON h.id = w.hash_id
+					WHERE h.ref_count = 0
+				),
+				del AS (
+					DELETE FROM hashes h
+					USING victims v
+					WHERE h.id = v.hash_id
+					  AND h.ref_count = 0
+					RETURNING h.id
+				)
+				SELECT
+					(SELECT COUNT(*) FROM window),
+					(SELECT COUNT(*) FROM del),
+					(SELECT MAX(hash_id) FROM window)
+			`, cursor, orphanBatchSize)
+			if terr != nil {
+				return terr
+			}
+			if terr = row.Scan(&scannedInBatch, &deletedInBatch, &nextCursor); terr != nil {
+				return terr
+			}
+
+			return tx.Commit()
+		})
 		if err != nil {
-			debug.Error("[DeleteWithProgressStreaming:%d] Failed to query batch at cursor %s: %v", id, cursor, err)
-			return fmt.Errorf("failed to query batch for hashlist %d deletion: %w", id, err)
+			debug.Error("[DeleteWithProgressStreaming:%d] Failed orphan delete batch at cursor %s: %v", id, cursor, err)
+			return fmt.Errorf("failed to delete orphan batch for hashlist %d deletion: %w", id, err)
 		}
 
-		var batchIDs []uuid.UUID
-		for rows.Next() {
-			var hashID uuid.UUID
-			if err := rows.Scan(&hashID); err != nil {
-				rows.Close()
-				debug.Error("[DeleteWithProgressStreaming:%d] Failed to scan hash ID: %v", id, err)
-				return fmt.Errorf("failed to scan hash ID for hashlist %d deletion: %w", id, err)
-			}
-			batchIDs = append(batchIDs, hashID)
-			cursor = hashID
+		if scannedInBatch == 0 {
+			break // Candidate set exhausted
 		}
-		if err = rows.Err(); err != nil {
-			rows.Close()
-			debug.Error("[DeleteWithProgressStreaming:%d] Error iterating batch rows: %v", id, err)
-			return fmt.Errorf("error iterating batch rows for hashlist %d deletion: %w", id, err)
-		}
-		rows.Close()
-
-		if len(batchIDs) == 0 {
-			break // No more candidates
-		}
-
-		// Find orphans (hashes not in any hashlist anymore)
-		orphanRows, err := tx.QueryContext(ctx, `
-			SELECT id FROM hashes
-			WHERE id = ANY($1)
-			  AND NOT EXISTS (SELECT 1 FROM hashlist_hashes WHERE hash_id = hashes.id)
-		`, pq.Array(batchIDs))
-		if err != nil {
-			debug.Error("[DeleteWithProgressStreaming:%d] Failed to query orphans in batch: %v", id, err)
-			return fmt.Errorf("failed to query orphans for hashlist %d deletion: %w", id, err)
-		}
-
-		var orphanIDs []uuid.UUID
-		for orphanRows.Next() {
-			var hashID uuid.UUID
-			if err := orphanRows.Scan(&hashID); err != nil {
-				orphanRows.Close()
-				debug.Error("[DeleteWithProgressStreaming:%d] Failed to scan orphan hash ID: %v", id, err)
-				return fmt.Errorf("failed to scan orphan hash ID for hashlist %d deletion: %w", id, err)
-			}
-			orphanIDs = append(orphanIDs, hashID)
-		}
-		if err = orphanRows.Err(); err != nil {
-			orphanRows.Close()
-			debug.Error("[DeleteWithProgressStreaming:%d] Error iterating orphan rows: %v", id, err)
-			return fmt.Errorf("error iterating orphan rows for hashlist %d deletion: %w", id, err)
-		}
-		orphanRows.Close()
-
-		// Delete orphans in this batch
-		if len(orphanIDs) > 0 {
-			result, err := tx.ExecContext(ctx, `DELETE FROM hashes WHERE id = ANY($1)`, pq.Array(orphanIDs))
-			if err != nil {
-				debug.Error("[DeleteWithProgressStreaming:%d] Failed to delete orphan batch: %v", id, err)
-				return fmt.Errorf("failed to delete orphan batch for hashlist %d deletion: %w", id, err)
-			}
-			deleted, _ := result.RowsAffected()
-			totalOrphansDeleted += deleted
-		}
-
-		checked += int64(len(batchIDs))
+		cursor = *nextCursor
+		checked += scannedInBatch
+		totalOrphansDeleted += deletedInBatch
 
 		// Report progress: we're past the junction table deletion, now doing orphan cleanup
 		if onProgress != nil {
 			onProgress("cleaning_orphans", "Cleaning orphan hashes", checked, totalCandidates, totalOrphansDeleted, 0, 0)
 		}
 
-		// Progress logging every 100k candidates checked during orphan phase
-		if checked > 0 && checked%100000 < int64(orphanBatchSize) {
+		// Progress logging every 100k candidates during orphan phase
+		if checked > 0 && checked%100000 < orphanBatchSize {
 			debug.Info("[DeleteWithProgressStreaming:%d] Orphan cleanup: checked %d/%d candidates, deleted %d orphans",
 				id, checked, totalCandidates, totalOrphansDeleted)
 		}
-	}
-
-	// Commit the transaction
-	if err = tx.Commit(); err != nil {
-		debug.Error("[DeleteWithProgressStreaming:%d] Failed to commit transaction: %v", id, err)
-		return fmt.Errorf("failed to commit hashlist deletion transaction for %d: %w", id, err)
 	}
 
 	// Final progress report
@@ -1353,10 +1290,38 @@ func (r *HashListRepository) DeleteWithProgressStreaming(ctx context.Context, id
 		onProgress("completed", "Deletion complete", totalCandidates, totalCandidates, totalOrphansDeleted, 0, 0)
 	}
 
-	sharedPreserved := totalCandidates - totalOrphansDeleted
-	debug.Info("[DeleteWithProgressStreaming:%d] Hashlist deletion completed: %d total hashes, %d orphans deleted, %d shared preserved",
-		id, totalCandidates, totalOrphansDeleted, sharedPreserved)
+	debug.Info("[DeleteWithProgressStreaming:%d] Hashlist deletion and orphan cleanup completed successfully.", id)
 	return nil
+}
+
+// withDeadlockRetry runs fn with bounded retries on PostgreSQL deadlock aborts
+// (SQLSTATE 40P01). Callers must ensure fn's side effects are transaction-scoped
+// and idempotent-from-scratch (begin -> work -> commit), so a retry after a
+// deadlock rolls forward without duplicating already-committed work.
+func withDeadlockRetry(ctx context.Context, name string, fn func() error) error {
+	const maxAttempts = 3
+	delays := []time.Duration{100 * time.Millisecond, 400 * time.Millisecond, 1 * time.Second}
+
+	for attempt := 1; ; attempt++ {
+		err := fn()
+		if err == nil {
+			return nil
+		}
+		if attempt > maxAttempts {
+			return fmt.Errorf("%s: failed after %d attempts: %w", name, attempt-1, err)
+		}
+		pqErr, isPQ := err.(*pq.Error)
+		if !isPQ || string(pqErr.Code) != "40P01" {
+			return err // Non-deadlock errors surface immediately
+		}
+		delay := delays[attempt-1]
+		debug.Warning("[%s] Deadlock (40P01) on attempt %d/%d; retrying in %s", name, attempt, maxAttempts, delay)
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(delay):
+		}
+	}
 }
 
 // Helper function to join conditions (replace with strings.Join if no args involved)

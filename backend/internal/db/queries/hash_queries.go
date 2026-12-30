@@ -1,11 +1,9 @@
 package queries
 
-// --- Hash Query Constants (Transactional) ---
-
-const GetHashIDsByHashlistIDQuery = `SELECT hash_id FROM hashlist_hashes WHERE hashlist_id = $1`
-
-const DeleteHashlistAssociationsQuery = `DELETE FROM hashlist_hashes WHERE hashlist_id = $1`
-
-const CheckHashAssociationExistsQuery = `SELECT EXISTS (SELECT 1 FROM hashlist_hashes WHERE hash_id = $1)`
-
-const DeleteHashByIDQuery = `DELETE FROM hashes WHERE id = $1`
+// This file previously held transactional hash-deletion query constants
+// (GetHashIDsByHashlistIDQuery, DeleteHashlistAssociationsQuery,
+// CheckHashAssociationExistsQuery, DeleteHashByIDQuery) backing the retired
+// DeleteHashlistAssociationsTx helper family. Those helpers had no production
+// callers and their junction DELETE did not maintain hashes.ref_count; the
+// ref_count-driven deletion now lives in
+// repository.HashListRepository.DeleteWithProgressStreaming.

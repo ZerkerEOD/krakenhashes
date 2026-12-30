@@ -9,7 +9,6 @@ import (
 	"time"
 
 	"github.com/ZerkerEOD/krakenhashes/backend/internal/db"
-	"github.com/ZerkerEOD/krakenhashes/backend/internal/db/queries"
 	"github.com/ZerkerEOD/krakenhashes/backend/internal/john"
 	"github.com/ZerkerEOD/krakenhashes/backend/internal/models"
 	"github.com/ZerkerEOD/krakenhashes/backend/pkg/debug"
@@ -1008,70 +1007,6 @@ type Querier interface {
 	ExecContext(ctx context.Context, query string, args ...interface{}) (sql.Result, error)
 	QueryContext(ctx context.Context, query string, args ...interface{}) (*sql.Rows, error)
 	QueryRowContext(ctx context.Context, query string, args ...interface{}) *sql.Row
-}
-
-// GetHashIDsByHashlistIDTx retrieves all hash IDs associated with a hashlist within a transaction.
-func (r *HashRepository) GetHashIDsByHashlistIDTx(tx *sql.Tx, hashlistID int64) ([]uuid.UUID, error) {
-	query := queries.GetHashIDsByHashlistIDQuery                          // Assumes this const exists in queries pkg
-	rows, err := tx.QueryContext(context.Background(), query, hashlistID) // Use background context within tx
-	if err != nil {
-		return nil, fmt.Errorf("failed to query hash IDs by hashlist ID %d: %w", hashlistID, err)
-	}
-	defer rows.Close()
-
-	var hashIDs []uuid.UUID
-	for rows.Next() {
-		var hashID uuid.UUID
-		if err := rows.Scan(&hashID); err != nil {
-			return nil, fmt.Errorf("failed to scan hash ID for hashlist %d: %w", hashlistID, err)
-		}
-		hashIDs = append(hashIDs, hashID)
-	}
-	if err = rows.Err(); err != nil {
-		return nil, fmt.Errorf("error iterating hash ID rows for hashlist %d: %w", hashlistID, err)
-	}
-	return hashIDs, nil
-}
-
-// DeleteHashlistAssociationsTx deletes all entries from hashlist_hashes for a given hashlist ID within a transaction.
-func (r *HashRepository) DeleteHashlistAssociationsTx(tx *sql.Tx, hashlistID int64) error {
-	query := queries.DeleteHashlistAssociationsQuery // Assumes this const exists
-	result, err := tx.ExecContext(context.Background(), query, hashlistID)
-	if err != nil {
-		return fmt.Errorf("failed to delete hashlist associations for hashlist ID %d: %w", hashlistID, err)
-	}
-	_, err = result.RowsAffected() // Optional: Check rows affected
-	if err != nil {
-		debug.Warning("Failed to get rows affected after deleting hashlist associations for %d: %v", hashlistID, err)
-	}
-	return nil
-}
-
-// IsHashOrphanedTx checks if a hash is associated with any hashlist within a transaction.
-func (r *HashRepository) IsHashOrphanedTx(tx *sql.Tx, hashID uuid.UUID) (bool, error) {
-	query := queries.CheckHashAssociationExistsQuery // Assumes this const exists
-	var exists bool
-	err := tx.QueryRowContext(context.Background(), query, hashID).Scan(&exists)
-	if err != nil {
-		return false, fmt.Errorf("failed to check if hash %s is orphaned: %w", hashID, err)
-	}
-	return !exists, nil // Orphaned if it doesn't exist in the junction table
-}
-
-// DeleteHashByIDTx deletes a hash from the hashes table by its ID within a transaction.
-func (r *HashRepository) DeleteHashByIDTx(tx *sql.Tx, hashID uuid.UUID) error {
-	query := queries.DeleteHashByIDQuery // Assumes this const exists
-	result, err := tx.ExecContext(context.Background(), query, hashID)
-	if err != nil {
-		return fmt.Errorf("failed to delete hash by ID %s: %w", hashID, err)
-	}
-	rowsAffected, err := result.RowsAffected()
-	if err != nil {
-		debug.Warning("Failed to get rows affected after deleting hash %s: %v", hashID, err)
-	} else if rowsAffected == 0 {
-		debug.Warning("Hash %s not found for deletion (or already deleted)", hashID)
-	}
-	return nil
 }
 
 // CrackedHashParams defines parameters for querying cracked hashes
