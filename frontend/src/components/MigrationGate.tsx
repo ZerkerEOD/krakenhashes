@@ -160,8 +160,7 @@ const MigrationGate: React.FC<{ children: React.ReactNode }> = ({ children }) =>
           </Alert>
         ) : (
           <Alert severity="warning" sx={{ textAlign: 'left' }}>
-            Do not stop or restart the server while this is running. Interrupting it is
-            safe (it resumes), but it will have to pick up where it left off.
+            Do not stop or restart the server while this migration is running.
           </Alert>
         )}
       </Paper>

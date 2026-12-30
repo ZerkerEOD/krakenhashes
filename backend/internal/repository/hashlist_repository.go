@@ -1225,7 +1225,7 @@ func (r *HashListRepository) DeleteWithProgressStreaming(ctx context.Context, id
 			defer tx.Rollback()
 
 			row := tx.QueryRowContext(ctx, `
-				WITH window AS (
+				WITH candidate_window AS (
 					SELECT c.hash_id
 					FROM deletion_candidates c
 					INNER JOIN hashes h ON h.id = c.hash_id
@@ -1235,7 +1235,7 @@ func (r *HashListRepository) DeleteWithProgressStreaming(ctx context.Context, id
 				),
 				victims AS (
 					SELECT w.hash_id
-					FROM window w
+					FROM candidate_window w
 					INNER JOIN hashes h ON h.id = w.hash_id
 					WHERE h.ref_count = 0
 				),
@@ -1247,9 +1247,9 @@ func (r *HashListRepository) DeleteWithProgressStreaming(ctx context.Context, id
 					RETURNING h.id
 				)
 				SELECT
-					(SELECT COUNT(*) FROM window),
+					(SELECT COUNT(*) FROM candidate_window),
 					(SELECT COUNT(*) FROM del),
-					(SELECT MAX(hash_id) FROM window)
+					(SELECT hash_id FROM candidate_window ORDER BY hash_id DESC LIMIT 1)
 			`, cursor, orphanBatchSize)
 			if terr != nil {
 				return terr
