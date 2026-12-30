@@ -243,18 +243,61 @@ func RunRefCountBackfillContext(ctx context.Context, db *sql.DB) error {
 		}
 
 		if bound == nil {
-			// Table exhausted: mark completed (also covers the edge case
-			// where the final chunk held exactly batchSize rows).
-			if _, cerr := db.ExecContext(ctx, `
-				INSERT INTO schema_backfill_state (name, last_id, completed, updated_at)
-				VALUES ($1, $2, true, now())
-				ON CONFLICT (name) DO UPDATE SET last_id = $2, completed = true, updated_at = now()
-			`, backfillStateName, cursor); cerr != nil {
-				wrapped := fmt.Errorf("failed to mark backfill completed: %w", cerr)
+			// Fewer than batchSize rows remain above the cursor (0 .. batchSize-1):
+			// there is no batchSize-th row to bound a final full chunk. Process
+			// this final OPEN-ENDED tail (h.id > cursor, no upper bound) with the
+			// SAME two arms, then mark completed ATOMICALLY in the same tx. Without
+			// this, the last (total mod batchSize) hashes would keep ref_count = 0
+			// (the column default) and never be reconciled -- breaking the invariant
+			// and leaving false orphan-delete candidates. Also covers the whole-table
+			// case (first iteration on a table smaller than batchSize) and the exact-
+			// multiple case (tail is empty, arms no-op).
+			err = runChunkTx(ctx, db, func(tx *sql.Tx) error {
+				// Arm 1: tail ids that have junction rows.
+				if _, err := tx.ExecContext(ctx, `
+					UPDATE hashes h
+					SET ref_count = c.cnt
+					FROM (
+						SELECT hh.hash_id, COUNT(*) AS cnt
+						FROM hashlist_hashes hh
+						WHERE hh.hash_id > $1
+						GROUP BY hh.hash_id
+					) c
+					WHERE h.id = c.hash_id
+				`, cursor); err != nil {
+					return fmt.Errorf("ref_count tail recount failed: %w", err)
+				}
+
+				// Arm 2: tail ids with NO junction rows reset to 0.
+				if _, err := tx.ExecContext(ctx, `
+					UPDATE hashes h
+					SET ref_count = 0
+					WHERE h.id > $1
+					  AND h.ref_count <> 0
+					  AND NOT EXISTS (
+						SELECT 1 FROM hashlist_hashes hh WHERE hh.hash_id = h.id
+					  )
+				`, cursor); err != nil {
+					return fmt.Errorf("ref_count tail zero-reset failed: %w", err)
+				}
+
+				// Mark completed in the SAME transaction as the tail data update,
+				// so a crash can never leave completed=true with the tail unprocessed.
+				if _, err := tx.ExecContext(ctx, `
+					INSERT INTO schema_backfill_state (name, last_id, completed, updated_at)
+					VALUES ($1, $2, true, now())
+					ON CONFLICT (name) DO UPDATE SET last_id = $2, completed = true, updated_at = now()
+				`, backfillStateName, cursor); err != nil {
+					return fmt.Errorf("failed to mark backfill completed: %w", err)
+				}
+				return nil
+			})
+			if err != nil {
+				wrapped := fmt.Errorf("ref_count backfill: final tail chunk failed: %w", err)
 				setBackfillStatus(failStatus(wrapped))
 				return wrapped
 			}
-			debug.Info("[RefCountBackfill] Completed: ~%d hashes across %d chunks in %s",
+			debug.Info("[RefCountBackfill] Completed: ~%d hashes across %d chunks (+tail) in %s",
 				totalProcessed, chunkNo, time.Since(started).Round(time.Millisecond))
 			s := GetBackfillStatus()
 			s.Completed = true
