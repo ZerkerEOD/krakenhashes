@@ -23,7 +23,9 @@ import (
 	"github.com/ZerkerEOD/krakenhashes/backend/pkg/debug"
 	"github.com/ZerkerEOD/krakenhashes/backend/pkg/hashutils"
 	"github.com/google/uuid"
+	"os"
 	"strconv"
+
 	"strings"
 )
 
@@ -3946,6 +3948,28 @@ func (s *JobWebSocketIntegration) translateJohnCrackTags(ctx context.Context, cr
 	return out, nil
 }
 
+// getCrackIngestBatchSize returns the crack-ingestion write batch size:
+// hashes per staging temp table + set-based UPDATE, executed inside one tx.
+// Tunable via KH_CRACK_INGEST_BATCH so operators can trade per-tx memory/lock
+// pressure against transaction count. Default 20000, floor 1000.
+func getCrackIngestBatchSize() int {
+	const def = 20000
+	raw := os.Getenv("KH_CRACK_INGEST_BATCH")
+	if raw == "" {
+		return def
+	}
+	n, err := strconv.Atoi(raw)
+	if err != nil || n <= 0 {
+		debug.Warning("Invalid KH_CRACK_INGEST_BATCH %q, using default %d", raw, def)
+		return def
+	}
+	if n < 1000 {
+		debug.Warning("KH_CRACK_INGEST_BATCH %d below minimum, clamping to 1000", n)
+		n = 1000
+	}
+	return n
+}
+
 // processCrackedHashes processes cracked hashes from a job progress update
 func (s *JobWebSocketIntegration) processCrackedHashes(ctx context.Context, taskID uuid.UUID, crackedHashes []models.CrackedHash) error {
 	// Get task details
@@ -4017,10 +4041,55 @@ func (s *JobWebSocketIntegration) processCrackedHashes(ctx context.Context, task
 		}
 	}
 
+	// --- Batch-start prefetches (N+1 elimination) -----------------------------
+	// The ingest loop previously issued, PER CRACKED HASH:
+	//   - GetHashlistIDsForHash (twice for NTLM->LM propagation)
+	//   - GetLinkedHash (NTLM only)
+	// Both are hoisted here into ONE query per batch against arrays of ids.
+	// Snapshot-safety: crack ingestion does not mutate hashlist_hashes or
+	// linked_hashes mid-batch, so batch-start reads match what the per-row
+	// queries observed.
+	isNTLM := !isLMHash && jobExecution.HashType == 1000
+
+	// Resolve every id the loop will ask about.
+	resolvedIDs := make([]uuid.UUID, 0, len(allHashes))
+	for _, hash := range allHashes {
+		resolvedIDs = append(resolvedIDs, hash.ID)
+	}
+
+	// NTLM only: bulk-resolve linked LM twins up front (mirrors GetLinkedHash's
+	// both-directions + link_type predicate, one per requested id).
+	var linkedLMMap map[uuid.UUID]*models.Hash
+	if isNTLM {
+		linkedLMMap, err = s.hashRepo.GetLinkedHashesBatch(ctx, resolvedIDs, "lm_ntlm")
+		if err != nil {
+			return fmt.Errorf("failed to bulk lookup linked LM hashes: %w", err)
+		}
+		// Linked LM ids also need membership counts for hashlist counters.
+		for _, lmHash := range linkedLMMap {
+			resolvedIDs = append(resolvedIDs, lmHash.ID)
+		}
+	}
+
+	// LM path: finalized LM hashes need hashlist-counter membership too.
+	if isLMHash {
+		for _, matches := range lmHashMatches {
+			for _, match := range matches {
+				resolvedIDs = append(resolvedIDs, match.Hash.ID)
+			}
+		}
+	}
+
+	membershipIdx, err := s.hashRepo.GetHashlistMemberships(ctx, resolvedIDs)
+	if err != nil {
+		return fmt.Errorf("failed to prefetch hashlist memberships: %w", err)
+	}
+	// --- end prefetches -------------------------------------------------------
+
 	// Process hashes in mini-batches with separate transactions to avoid connection leaks
 	// Larger batch size (20000) reduces transaction count and lock contention
 	// For 1.75M cracks: 20000/batch = 88 transactions vs 5000/batch = 350 transactions
-	const batchSize = 20000
+	batchSize := getCrackIngestBatchSize()
 	var tx *sql.Tx
 	var txHashCount int
 	var hashUpdateBatch []repository.HashUpdate
@@ -4271,14 +4340,9 @@ func (s *JobWebSocketIntegration) processCrackedHashes(ctx context.Context, task
 
 					debug.Info("LM FULLY CRACKED [hash_id=%s, full_password='%s']", hash.ID, fullPassword)
 
-					// Query which hashlists contain this hash and increment BATCH counters
-					hashlistIDs, err := s.hashRepo.GetHashlistIDsForHash(ctx, hash.ID)
-					if err != nil {
-						debug.Warning("Failed to get hashlist IDs for hash %s: %v", hash.ID, err)
-					} else {
-						for _, hashlistID := range hashlistIDs {
-							batchAffectedHashlists[hashlistID]++
-						}
+					// Prefetched membership (was a per-hash GetHashlistIDsForHash query)
+					for _, hashlistID := range membershipIdx[hash.ID] {
+						batchAffectedHashlists[hashlistID]++
 					}
 
 					// Stage for potfile if enabled
@@ -4372,14 +4436,9 @@ func (s *JobWebSocketIntegration) processCrackedHashes(ctx context.Context, task
 				batchCrackedCount++
 				txHashCount++
 
-				// Query which hashlists contain this hash and increment BATCH counters
-				hashlistIDs, err := s.hashRepo.GetHashlistIDsForHash(ctx, hash.ID)
-				if err != nil {
-					debug.Warning("Failed to get hashlist IDs for hash %s: %v", hash.ID, err)
-				} else {
-					for _, hashlistID := range hashlistIDs {
-						batchAffectedHashlists[hashlistID]++
-					}
+				// Prefetched membership (was a per-hash GetHashlistIDsForHash query)
+				for _, hashlistID := range membershipIdx[hash.ID] {
+					batchAffectedHashlists[hashlistID]++
 				}
 
 				debug.Log("Queued hash for batch update", map[string]interface{}{
@@ -4392,11 +4451,10 @@ func (s *JobWebSocketIntegration) processCrackedHashes(ctx context.Context, task
 				})
 
 				// Check if this NTLM hash has a linked LM hash and propagate crack
+				// (prefetched at batch start; semantics identical to per-row GetLinkedHash)
 				if jobExecution.HashType == 1000 { // NTLM
-					linkedLMHash, err := s.hashRepo.GetLinkedHash(ctx, hash.ID, "lm_ntlm")
-					if err != nil {
-						debug.Warning("Failed to check for linked LM hash: %v", err)
-					} else if linkedLMHash != nil && linkedLMHash.HashTypeID == 3000 {
+					linkedLMHash := linkedLMMap[hash.ID]
+					if linkedLMHash != nil && linkedLMHash.HashTypeID == 3000 {
 						// Check if LM hash is already cracked
 						if !linkedLMHash.IsCracked {
 							// Uppercase the NTLM password for LM
@@ -4416,13 +4474,9 @@ func (s *JobWebSocketIntegration) processCrackedHashes(ctx context.Context, task
 							txHashCount++
 
 							// Track affected hashlists for the linked LM hash (use BATCH counters)
-							lmHashlistIDs, err := s.hashRepo.GetHashlistIDsForHash(ctx, linkedLMHash.ID)
-							if err != nil {
-								debug.Warning("Failed to get hashlist IDs for linked LM hash %s: %v", linkedLMHash.ID, err)
-							} else {
-								for _, hashlistID := range lmHashlistIDs {
-									batchAffectedHashlists[hashlistID]++
-								}
+							// (prefetched membership)
+							for _, hashlistID := range membershipIdx[linkedLMHash.ID] {
+								batchAffectedHashlists[hashlistID]++
 							}
 						} else {
 							debug.Debug("Linked LM hash %s is already cracked, skipping propagation", linkedLMHash.ID)

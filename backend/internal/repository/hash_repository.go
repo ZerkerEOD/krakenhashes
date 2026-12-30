@@ -285,6 +285,8 @@ func (r *HashRepository) UpdateBatch(ctx context.Context, hashes []*models.Hash)
 }
 
 // AddBatchToHashList creates association records between a hashlist and multiple hashes.
+// ref_count is bumped for exactly the rows actually inserted (RETURNING from the
+// CTE), keeping hashes.ref_count == junction count for the affected hashes.
 func (r *HashRepository) AddBatchToHashList(ctx context.Context, associations []*models.HashListHash) error {
 	if len(associations) == 0 {
 		return nil
@@ -297,7 +299,8 @@ func (r *HashRepository) AddBatchToHashList(ctx context.Context, associations []
 	defer txn.Rollback()
 
 	// Build multi-row INSERT query for better performance
-	query := `INSERT INTO hashlist_hashes (hashlist_id, hash_id) VALUES `
+	query := `WITH ins AS (
+		INSERT INTO hashlist_hashes (hashlist_id, hash_id) VALUES `
 	args := make([]interface{}, 0, len(associations)*2)
 	validAssociations := 0
 
@@ -324,7 +327,10 @@ func (r *HashRepository) AddBatchToHashList(ctx context.Context, associations []
 		return nil // Nothing to insert
 	}
 
-	query += " ON CONFLICT (hashlist_id, hash_id) DO NOTHING"
+	query += `) ON CONFLICT (hashlist_id, hash_id) DO NOTHING RETURNING hash_id)
+		UPDATE hashes h
+		SET ref_count = h.ref_count + 1
+		WHERE h.id IN (SELECT hash_id FROM ins)`
 
 	debug.Debug("[DB:AddBatchToHashList] Executing multi-row INSERT for %d associations", validAssociations)
 	_, err = txn.ExecContext(ctx, query, args...)
@@ -468,15 +474,23 @@ func (r *HashRepository) BulkImportHashes(ctx context.Context, hashes []*models.
 	updatedHashes, _ := updateResult.RowsAffected()
 	debug.Debug("[BulkImport:%d] Updated %d existing hashes with new crack info", hashlistID, updatedHashes)
 
-	// 6. Create associations for ALL hashes in this import
+	// 6. Create associations for ALL hashes in this import.
+	// The CTE bumps ref_count for exactly the junction rows actually inserted
+	// (ON CONFLICT DO NOTHING skips re-links without inflating ref_count).
 	assocResult, err := tx.ExecContext(ctx, `
-		INSERT INTO hashlist_hashes (hashlist_id, hash_id)
-		SELECT DISTINCT $1::bigint, h.id
-		FROM hashes h
-		INNER JOIN temp_hash_import t
-		        ON md5(h.original_hash) = md5(t.original_hash)
-		       AND h.original_hash = t.original_hash
-		ON CONFLICT (hashlist_id, hash_id) DO NOTHING
+		WITH ins AS (
+			INSERT INTO hashlist_hashes (hashlist_id, hash_id)
+			SELECT DISTINCT $1::bigint, h.id
+			FROM hashes h
+			INNER JOIN temp_hash_import t
+			        ON md5(h.original_hash) = md5(t.original_hash)
+			       AND h.original_hash = t.original_hash
+			ON CONFLICT (hashlist_id, hash_id) DO NOTHING
+			RETURNING hash_id
+		)
+		UPDATE hashes h
+		SET ref_count = h.ref_count + 1
+		WHERE h.id IN (SELECT hash_id FROM ins)
 	`, hashlistID)
 	if err != nil {
 		return nil, fmt.Errorf("failed to create hashlist associations: %w", err)
@@ -840,42 +854,100 @@ type HashUpdate struct {
 	TaskID    *uuid.UUID // Optional: task that cracked this hash (for retransmit tracking)
 }
 
-// UpdateCrackStatusBatch updates multiple hashes at once using an efficient bulk query
-// This dramatically reduces database round-trips compared to individual updates
+// UpdateCrackStatusBatch updates multiple hashes at once using a temp table
+// staged via COPY plus one set-based UPDATE. Semantics are identical to the
+// historical multi-row VALUES form:
+//   - match predicate: h.id = u.hash_id AND h.is_cracked = FALSE (already-cracked
+//     rows are never rewritten; duplicate updates for one hash are deduped in Go,
+//     keeping the FIRST occurrence, so RowsAffected counts distinct hashes).
+//   - fields set: is_cracked=TRUE, password, username COALESCE (existing wins),
+//     last_updated/cracked_at = u.cracked_at, cracked_by_task_id COALESCE
+//     (incoming task wins, prior task preserved when absent).
+//
+// The temp table (plaintext passwords, transient) is ON COMMIT DROP: it dies with
+// the caller's transaction commit or rollback, so no sensitive data persists.
+//
+// A leftover temp table from a prior aborted use of this session is defensively
+// dropped before creation; ON COMMIT DROP already guarantees cleanup on the
+// happy path and on rollback.
+//
+// Batch sizing is tuned via KH_CRACK_INGEST_BATCH at the call site; this
+// function stages whatever it is given.
 func (r *HashRepository) UpdateCrackStatusBatch(tx *sql.Tx, updates []HashUpdate) (int64, error) {
 	if len(updates) == 0 {
 		return 0, nil
 	}
 
-	// Build a bulk UPDATE using PostgreSQL's UPDATE ... FROM pattern
-	// This updates all hashes in a single query instead of N individual queries
-	query := `
+	// Dedupe by hash id (keep first). Duplicate entries arise when several
+	// cracked values share a hash_value (multiple usernames) or via LM
+	// propagation; the UPDATE...WHERE is_cracked=FALSE guard already collapsed
+	// them, and explicit dedupe keeps that RowsAffected contract exact.
+	seen := make(map[uuid.UUID]struct{}, len(updates))
+	staged := make([]HashUpdate, 0, len(updates))
+	for _, u := range updates {
+		if _, dup := seen[u.HashID]; dup {
+			continue
+		}
+		seen[u.HashID] = struct{}{}
+		staged = append(staged, u)
+	}
+
+	startTime := time.Now()
+
+	// 1. Defensive cleanup + create the staging temp table (plaintext dies at commit).
+	if _, err := tx.Exec(`DROP TABLE IF EXISTS tmp_cracks`); err != nil {
+		return 0, fmt.Errorf("failed to drop stale tmp_cracks temp table: %w", err)
+	}
+	if _, err := tx.Exec(`
+		CREATE TEMP TABLE tmp_cracks (
+			hash_id UUID NOT NULL,
+			password TEXT NOT NULL,
+			username TEXT,
+			cracked_at TIMESTAMP NOT NULL,
+			task_id UUID
+		) ON COMMIT DROP
+	`); err != nil {
+		return 0, fmt.Errorf("failed to create tmp_cracks temp table: %w", err)
+	}
+
+	// 2. COPY the batch in (binary-friendly bulk path).
+	copyStmt, err := tx.Prepare(pq.CopyIn("tmp_cracks",
+		"hash_id", "password", "username", "cracked_at", "task_id"))
+	if err != nil {
+		return 0, fmt.Errorf("failed to prepare COPY into tmp_cracks: %w", err)
+	}
+	for _, u := range staged {
+		var username interface{}
+		if u.Username != nil {
+			username = *u.Username
+		}
+		var taskID interface{}
+		if u.TaskID != nil {
+			taskID = *u.TaskID
+		}
+		if _, err := copyStmt.Exec(u.HashID, u.Password, username, u.CrackedAt, taskID); err != nil {
+			_ = copyStmt.Close()
+			return 0, fmt.Errorf("failed to COPY crack update into tmp_cracks: %w", err)
+		}
+	}
+	if err := copyStmt.Close(); err != nil {
+		return 0, fmt.Errorf("failed to finalize COPY into tmp_cracks: %w", err)
+	}
+
+	// 3. One set-based UPDATE from the staged rows. Guarded by is_cracked=FALSE
+	// exactly as before, so RowsAffected = hashes newly cracked by this batch.
+	result, err := tx.Exec(`
 		UPDATE hashes h
 		SET
 			is_cracked = TRUE,
-			password = u.password,
-			username = COALESCE(h.username, u.username),
-			last_updated = u.cracked_at,
-			cracked_at = u.cracked_at,
-			cracked_by_task_id = COALESCE(u.task_id, h.cracked_by_task_id)
-		FROM (VALUES
-	`
-
-	args := make([]interface{}, 0, len(updates)*5)
-	for i, update := range updates {
-		if i > 0 {
-			query += ", "
-		}
-		query += fmt.Sprintf("($%d::uuid, $%d::text, $%d::text, $%d::timestamp, $%d::uuid)",
-			i*5+1, i*5+2, i*5+3, i*5+4, i*5+5)
-		args = append(args, update.HashID, update.Password, update.Username, update.CrackedAt, update.TaskID)
-	}
-
-	query += `) AS u(hash_id, password, username, cracked_at, task_id)
-		WHERE h.id = u.hash_id AND h.is_cracked = FALSE
-	`
-
-	result, err := tx.Exec(query, args...)
+			password = t.password,
+			username = COALESCE(h.username, t.username),
+			last_updated = t.cracked_at,
+			cracked_at = t.cracked_at,
+			cracked_by_task_id = COALESCE(t.task_id, h.cracked_by_task_id)
+		FROM tmp_cracks t
+		WHERE h.id = t.hash_id AND h.is_cracked = FALSE
+	`)
 	if err != nil {
 		return 0, fmt.Errorf("failed to batch update crack status: %w", err)
 	}
@@ -883,6 +955,11 @@ func (r *HashRepository) UpdateCrackStatusBatch(tx *sql.Tx, updates []HashUpdate
 	rowsAffected, err := result.RowsAffected()
 	if err != nil {
 		return 0, fmt.Errorf("error getting rows affected: %w", err)
+	}
+
+	if elapsed := time.Since(startTime); elapsed > 2*time.Second {
+		debug.Info("[UpdateCrackStatusBatch] Staged %d updates (%d rows cracked) in %v",
+			len(staged), rowsAffected, elapsed.Round(time.Millisecond))
 	}
 
 	return rowsAffected, nil
@@ -2173,6 +2250,179 @@ func (r *HashRepository) GetHashlistIDsForHash(ctx context.Context, hashID uuid.
 	}
 
 	return hashlistIDs, nil
+}
+
+// membershipLookupChunk caps per-query id-array size for the batched lookups
+// below (single array parameter, so this is comfort headroom, not a protocol
+// limit).
+const membershipLookupChunk = 30000
+
+// GetHashlistMemberships returns all (hash_id, hashlist_id) junction rows for
+// the given hashes, chunked over id arrays riding idx_hashlist_hashes_hash_id.
+// Missing/empty result for an id means the hash currently has no junction rows.
+//
+// Used to prefetch hashlist membership once per crack-ingestion batch, replacing
+// per-hash GetHashlistIDsForHash calls inside the ingest loop (N+1 elimination).
+// The result is a BATCH-START SNAPSHOT: safe because crack ingestion never
+// mutates hashlist_hashes mid-batch; revisit if that changes.
+func (r *HashRepository) GetHashlistMemberships(ctx context.Context, hashIDs []uuid.UUID) (map[uuid.UUID][]int64, error) {
+	result := make(map[uuid.UUID][]int64, len(hashIDs))
+	if len(hashIDs) == 0 {
+		return result, nil
+	}
+
+	// Serialize ids as strings for a plain uuid[] cast (no GenericArray quirks).
+	idStrings := make([]string, 0, len(hashIDs))
+	seen := make(map[uuid.UUID]struct{}, len(hashIDs))
+	for _, id := range hashIDs {
+		if id == uuid.Nil {
+			continue
+		}
+		if _, dup := seen[id]; dup {
+			continue
+		}
+		seen[id] = struct{}{}
+		idStrings = append(idStrings, id.String())
+	}
+
+	for start := 0; start < len(idStrings); start += membershipLookupChunk {
+		end := start + membershipLookupChunk
+		if end > len(idStrings) {
+			end = len(idStrings)
+		}
+		chunk := idStrings[start:end]
+
+		rows, err := r.db.QueryContext(ctx, `
+			SELECT hash_id::text, hashlist_id
+			FROM hashlist_hashes
+			WHERE hash_id = ANY($1::uuid[])
+		`, pq.Array(chunk))
+		if err != nil {
+			return nil, fmt.Errorf("failed to prefetch hashlist memberships (chunk %d-%d): %w", start, end, err)
+		}
+
+		for rows.Next() {
+			var hashIDStr string
+			var hashlistID int64
+			if err := rows.Scan(&hashIDStr, &hashlistID); err != nil {
+				rows.Close()
+				return nil, fmt.Errorf("failed to scan hashlist membership row: %w", err)
+			}
+			hashID, parseErr := uuid.Parse(hashIDStr)
+			if parseErr != nil {
+				rows.Close()
+				return nil, fmt.Errorf("failed to parse hash id %q from membership row: %w", hashIDStr, parseErr)
+			}
+			result[hashID] = append(result[hashID], hashlistID)
+		}
+		if err := rows.Err(); err != nil {
+			rows.Close()
+			return nil, fmt.Errorf("error iterating hashlist membership rows: %w", err)
+		}
+		rows.Close()
+	}
+
+	return result, nil
+}
+
+// GetLinkedHashesBatch is the batched form of GetLinkedHash: for each input id
+// it resolves the (single) linked hash of the given link type, checking both
+// directions of the linked_hashes relation exactly like the per-row version.
+// Returns a map keyed by the REQUESTED id; a missing/absent key means "no
+// linked hash", mirroring GetLinkedHash's (nil, nil) result. When the relation
+// somehow yields multiple candidates for one id, the first row wins — matching
+// the undirected LIMIT 1 behavior of the per-row query.
+func (r *HashRepository) GetLinkedHashesBatch(ctx context.Context, hashIDs []uuid.UUID, linkType string) (map[uuid.UUID]*models.Hash, error) {
+	result := make(map[uuid.UUID]*models.Hash, len(hashIDs))
+	if len(hashIDs) == 0 {
+		return result, nil
+	}
+
+	idStrings := make([]string, 0, len(hashIDs))
+	seen := make(map[uuid.UUID]struct{}, len(hashIDs))
+	for _, id := range hashIDs {
+		if id == uuid.Nil {
+			continue
+		}
+		if _, dup := seen[id]; dup {
+			continue
+		}
+		seen[id] = struct{}{}
+		idStrings = append(idStrings, id.String())
+	}
+
+	for start := 0; start < len(idStrings); start += membershipLookupChunk {
+		end := start + membershipLookupChunk
+		if end > len(idStrings) {
+			end = len(idStrings)
+		}
+		chunk := idStrings[start:end]
+
+		rows, err := r.db.QueryContext(ctx, `
+			SELECT g.gid, h.id::text, h.hash_value, h.original_hash, h.password, h.is_cracked,
+			       h.username, h.domain, h.hash_type_id, h.last_updated
+			FROM unnest($1::uuid[]) AS g(gid)
+			INNER JOIN linked_hashes lh ON (
+				(lh.hash_id_1 = g.gid AND lh.link_type = $2) OR
+				(lh.hash_id_2 = g.gid AND lh.link_type = $2)
+			)
+			INNER JOIN hashes h ON h.id = CASE WHEN lh.hash_id_1 = g.gid THEN lh.hash_id_2 ELSE lh.hash_id_1 END
+		`, pq.Array(chunk), linkType)
+		if err != nil {
+			return nil, fmt.Errorf("failed to prefetch linked hashes %q (chunk %d-%d): %w", linkType, start, end, err)
+		}
+
+		for rows.Next() {
+			var gidStr, idStr string
+			var hash models.Hash
+			var originalHash sql.NullString
+			var password sql.NullString
+			var username sql.NullString
+			var domain sql.NullString
+			if err := rows.Scan(&gidStr, &idStr, &hash.HashValue, &originalHash, &password,
+				&hash.IsCracked, &username, &domain, &hash.HashTypeID, &hash.LastUpdated); err != nil {
+				rows.Close()
+				return nil, fmt.Errorf("failed to scan linked hash row: %w", err)
+			}
+			gid, parseErr := uuid.Parse(gidStr)
+			if parseErr != nil {
+				rows.Close()
+				return nil, fmt.Errorf("failed to parse requested hash id %q from linked hash row: %w", gidStr, parseErr)
+			}
+			hashID, parseErr := uuid.Parse(idStr)
+			if parseErr != nil {
+				rows.Close()
+				return nil, fmt.Errorf("failed to parse linked hash id %q: %w", idStr, parseErr)
+			}
+
+			// Nullable fields, mirroring GetLinkedHash.
+			if originalHash.Valid {
+				hash.OriginalHash = originalHash.String
+			}
+			if password.Valid {
+				hash.Password = &password.String
+			}
+			if username.Valid {
+				hash.Username = &username.String
+			}
+			if domain.Valid {
+				hash.Domain = &domain.String
+			}
+			hash.ID = hashID
+
+			// First row per requested id wins (matches LIMIT 1 semantics).
+			if _, exists := result[gid]; !exists {
+				result[gid] = &hash
+			}
+		}
+		if err := rows.Err(); err != nil {
+			rows.Close()
+			return nil, fmt.Errorf("error iterating linked hash rows: %w", err)
+		}
+		rows.Close()
+	}
+
+	return result, nil
 }
 
 // BatchLinkHashes creates links between pairs of hashes in bulk
