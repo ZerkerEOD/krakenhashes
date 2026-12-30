@@ -160,7 +160,7 @@ func (e *MockHashcatExecutor) simulateTask(task *MockTask, totalKeyspace, effect
 		e.mutex.Lock()
 		delete(e.activeTasks, task.assignment.TaskID)
 		e.mutex.Unlock()
-		close(task.process.ProgressChannel)
+		task.process.closeProgressChannel()
 	}()
 
 	// Calculate progress increment per tick (100% / number of ticks)
@@ -192,11 +192,11 @@ func (e *MockHashcatExecutor) simulateTask(task *MockTask, totalKeyspace, effect
 		case <-task.ctx.Done():
 			// Task was stopped
 			debug.Info("Mock task %s: stopped by request", task.assignment.TaskID)
-			task.process.ProgressChannel <- &JobProgress{
+			task.process.trySendProgress(task.assignment.TaskID, &JobProgress{
 				TaskID:       task.assignment.TaskID,
 				Status:       "stopped",
 				ErrorMessage: "Task stopped by user",
-			}
+			})
 			return
 
 		case <-ticker.C:
@@ -243,7 +243,7 @@ func (e *MockHashcatExecutor) simulateTask(task *MockTask, totalKeyspace, effect
 				// both fields was the original mock bug — backend treated
 				// the small base value as effective and the bar stayed
 				// near 0.
-				task.process.ProgressChannel <- &JobProgress{
+				task.process.trySendProgress(task.assignment.TaskID, &JobProgress{
 					TaskID:            task.assignment.TaskID,
 					KeyspaceProcessed: totalKeyspace,
 					EffectiveProgress: effectiveKeyspace,
@@ -251,7 +251,7 @@ func (e *MockHashcatExecutor) simulateTask(task *MockTask, totalKeyspace, effect
 					HashRate:          e.hashRate,
 					Status:            "completed",
 					CrackedCount:      crackedHashCount,
-				}
+				})
 				return
 			}
 		}
@@ -293,10 +293,7 @@ func (e *MockHashcatExecutor) sendProgress(task *MockTask, progressPercent float
 		progress.TimeRemaining = &remainingInt
 	}
 
-	select {
-	case task.process.ProgressChannel <- progress:
-	case <-task.ctx.Done():
-	}
+	task.process.trySendProgress(task.assignment.TaskID, progress)
 }
 
 // sendCrackBatch sends a batch of cracks
@@ -318,10 +315,7 @@ func (e *MockHashcatExecutor) sendCrackBatch(task *MockTask, cracks []*CrackedHa
 		CrackedCount:  len(cracks),
 	}
 
-	select {
-	case task.process.ProgressChannel <- progress:
-	case <-task.ctx.Done():
-	}
+	task.process.trySendProgress(task.assignment.TaskID, progress)
 }
 
 // generateMockCracks creates fake cracked hashes

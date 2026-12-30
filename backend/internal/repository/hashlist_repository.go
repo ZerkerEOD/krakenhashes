@@ -9,7 +9,6 @@ import (
 	"time"
 
 	"github.com/ZerkerEOD/krakenhashes/backend/internal/db"
-	"github.com/ZerkerEOD/krakenhashes/backend/internal/db/queries"
 	"github.com/ZerkerEOD/krakenhashes/backend/internal/models"
 	"github.com/ZerkerEOD/krakenhashes/backend/pkg/debug"
 	"github.com/google/uuid"
@@ -1388,24 +1387,6 @@ func (r *HashListRepository) IncrementCrackedCountTx(tx *sql.Tx, id int64, count
 	if err != nil {
 		return fmt.Errorf("failed to increment cracked count for hashlist %d within transaction: %w", id, err)
 	}
-	return nil
-}
-
-// DeleteTx removes a hashlist record from the database by its ID within a transaction.
-func (r *HashListRepository) DeleteTx(tx *sql.Tx, id int64) error {
-	query := queries.DeleteHashlistQuery                           // Assumes this const exists
-	result, err := tx.ExecContext(context.Background(), query, id) // Use Tx
-	if err != nil {
-		return fmt.Errorf("failed to delete hashlist %d within transaction: %w", id, err)
-	}
-
-	rowsAffected, err := result.RowsAffected()
-	if err != nil {
-		debug.Warning("Warning: Could not get rows affected after deleting hashlist %d in tx: %v", id, err)
-	} else if rowsAffected == 0 {
-		return fmt.Errorf("hashlist with ID %d not found for deletion in tx: %w", id, ErrNotFound)
-	}
-
 	return nil
 }
 

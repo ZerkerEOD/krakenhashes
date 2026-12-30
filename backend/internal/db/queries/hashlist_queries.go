@@ -2,6 +2,6 @@ package queries
 
 // --- HashList Query Constants ---
 
-const DeleteHashlistQuery = `DELETE FROM hashlists WHERE id = $1`
-
-// Add other hashlist-specific query constants here as needed...
+// Add hashlist-specific query constants here as needed. (DeleteHashlistQuery was
+// removed with the dead HashListRepository.DeleteTx: deletion now runs through
+// Delete / DeleteWithProgressStreaming, which decrement hashes.ref_count.)
