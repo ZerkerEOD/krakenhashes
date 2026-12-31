@@ -313,6 +313,38 @@ func (r *SystemSettingsRepository) GetHashlistBulkBatchSize(ctx context.Context)
 	return batchSize, nil
 }
 
+// GetHashlistIngestWorkers returns how many parallel workers bulk-import a hashlist
+// during upload processing. Parsed hashes are hash-partitioned across the workers so
+// each original_hash is owned by exactly one worker, which keeps the ON CONFLICT dedup
+// and ref_count accounting correct and avoids cross-worker unique-index deadlocks.
+// Tunable via the hashlist_ingest_workers setting; default 4, clamped to [1, 16] so it
+// never exceeds the DB pool or oversaturates a small box.
+func (r *SystemSettingsRepository) GetHashlistIngestWorkers(ctx context.Context) (int, error) {
+	const def = 4
+	setting, err := r.GetSetting(ctx, "hashlist_ingest_workers")
+	if err != nil {
+		if err == ErrNotFound {
+			return def, nil
+		}
+		return def, err
+	}
+	if setting.Value == nil {
+		return def, nil
+	}
+	n, err := strconv.Atoi(*setting.Value)
+	if err != nil {
+		debug.Error("Invalid hashlist_ingest_workers value in database: %s", *setting.Value)
+		return def, nil
+	}
+	if n < 1 {
+		n = 1
+	}
+	if n > 16 {
+		n = 16
+	}
+	return n, nil
+}
+
 // UpdateAgentDownloadSettings updates all agent download settings
 func (r *SystemSettingsRepository) UpdateAgentDownloadSettings(ctx context.Context, settings *models.AgentDownloadSettings) error {
 	tx, err := r.db.BeginTx(ctx, nil)

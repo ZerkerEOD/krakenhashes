@@ -6,10 +6,13 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"hash/fnv"
 	"io"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/ZerkerEOD/krakenhashes/backend/internal/config"
@@ -106,6 +109,129 @@ func (p *HashlistDBProcessor) SubmitHashlistForProcessing(hashlistID int64, file
 }
 
 // processHashlist contains the main logic for reading, processing, and storing hashes from a list.
+// hashBatchDispatcher fans parsed hashes across N workers that each call
+// BulkImportHashes in their own transaction. Hashes are partitioned by
+// fnv(original_hash) % N, so a given original_hash is always handled by the same
+// worker: no two workers ever touch the same hash. That keeps the per-batch ON
+// CONFLICT dedup and ref_count accounting exactly as correct as the single-threaded
+// path and avoids unique-index deadlocks between workers (md5/UUID keys are random,
+// so index-leaf contention stays low). With N=1 it is simply the sequential path.
+type hashBatchDispatcher struct {
+	repo       *repository.HashRepository
+	hashlistID int64
+	batchSize  int
+	chans      []chan *models.Hash
+	wg         sync.WaitGroup
+	cancel     context.CancelFunc
+	cracked    int64 // atomic: BulkImportResult.CrackedInBatch summed across workers
+	mu         sync.Mutex
+	err        error
+}
+
+// newHashBatchDispatcher starts numWorkers goroutines and returns the dispatcher plus
+// a derived context that is cancelled the moment any worker fails, so the producer
+// stops promptly instead of blocking on a full channel.
+func newHashBatchDispatcher(ctx context.Context, repo *repository.HashRepository, hashlistID int64, numWorkers, batchSize int) (*hashBatchDispatcher, context.Context) {
+	if numWorkers < 1 {
+		numWorkers = 1
+	}
+	wctx, cancel := context.WithCancel(ctx)
+	d := &hashBatchDispatcher{
+		repo:       repo,
+		hashlistID: hashlistID,
+		batchSize:  batchSize,
+		chans:      make([]chan *models.Hash, numWorkers),
+		cancel:     cancel,
+	}
+	for i := 0; i < numWorkers; i++ {
+		// Buffer one batch so a worker flushing to the DB does not stall the producer.
+		d.chans[i] = make(chan *models.Hash, batchSize)
+		d.wg.Add(1)
+		go d.worker(wctx, d.chans[i])
+	}
+	return d, wctx
+}
+
+func (d *hashBatchDispatcher) worker(ctx context.Context, ch chan *models.Hash) {
+	defer d.wg.Done()
+	batch := make([]*models.Hash, 0, d.batchSize)
+	flush := func() bool {
+		if len(batch) == 0 {
+			return true
+		}
+		res, err := d.repo.BulkImportHashes(ctx, batch, d.hashlistID)
+		if err != nil {
+			d.setErr(err)
+			d.cancel()
+			return false
+		}
+		atomic.AddInt64(&d.cracked, res.CrackedInBatch)
+		debug.Debug("[Processor:%d] worker imported batch of %d: New=%d, Updated=%d, Associations=%d",
+			d.hashlistID, len(batch), res.NewHashes, res.UpdatedHashes, res.Associations)
+		batch = batch[:0]
+		return true
+	}
+	for h := range ch {
+		batch = append(batch, h)
+		if len(batch) >= d.batchSize {
+			if !flush() {
+				for range ch { // drain so the producer's send unblocks
+				}
+				return
+			}
+		}
+	}
+	flush()
+}
+
+// add routes one parsed hash to its owning worker, or returns the first worker error
+// (the derived ctx is cancelled then, so this never blocks forever).
+func (d *hashBatchDispatcher) add(ctx context.Context, h *models.Hash) error {
+	idx := fnvMod(h.OriginalHash, len(d.chans))
+	select {
+	case d.chans[idx] <- h:
+		return nil
+	case <-ctx.Done():
+		if e := d.getErr(); e != nil {
+			return e
+		}
+		return ctx.Err()
+	}
+}
+
+// finish closes the channels, waits for every worker to drain and flush its last
+// batch, and returns the total cracks seen during import and the first worker error.
+// It is safe to call exactly once after the producer stops.
+func (d *hashBatchDispatcher) finish() (int64, error) {
+	for _, ch := range d.chans {
+		close(ch)
+	}
+	d.wg.Wait()
+	d.cancel()
+	return atomic.LoadInt64(&d.cracked), d.getErr()
+}
+
+func (d *hashBatchDispatcher) setErr(err error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.err == nil {
+		d.err = err
+	}
+}
+
+func (d *hashBatchDispatcher) getErr() error {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.err
+}
+
+// fnvMod returns fnv-1a(s) % n, the worker partition for an original_hash.
+func fnvMod(s string, n int) int {
+	h := fnv.New32a()
+	_, _ = h.Write([]byte(s))
+	return int(h.Sum32() % uint32(n))
+}
+
 func (p *HashlistDBProcessor) processHashlist(hashlistID int64, filePath string) {
 	ctx := context.Background() // Use background context for async task
 	debug.Info("Starting background processing for hashlist %d from file: %s", hashlistID, filePath)
@@ -182,16 +308,25 @@ func (p *HashlistDBProcessor) processHashlist(hashlistID int64, filePath string)
 	scanner := bufio.NewScanner(file)
 	var totalHashes, crackedHashes int64
 
-	// Get configurable batch size from system settings
+	// Get configurable batch size + parallel worker count from system settings.
 	bulkBatchSize := 100000 // Default
+	numWorkers := 1
 	if p.systemSettingsRepo != nil {
 		if size, err := p.systemSettingsRepo.GetHashlistBulkBatchSize(ctx); err == nil {
 			bulkBatchSize = size
-			debug.Info("Using hashlist bulk batch size from settings: %d", bulkBatchSize)
+		}
+		if n, err := p.systemSettingsRepo.GetHashlistIngestWorkers(ctx); err == nil {
+			numWorkers = n
 		}
 	}
 
-	hashesToProcess := make([]*models.Hash, 0, bulkBatchSize)
+	// Fan parsed hashes across numWorkers that each BulkImportHashes in parallel,
+	// partitioned by original_hash so dedup + ref_count stay correct (see
+	// hashBatchDispatcher). importErr captures the first worker failure.
+	dispatcher, dctx := newHashBatchDispatcher(ctx, p.hashRepo, hashlist.ID, numWorkers, bulkBatchSize)
+	debug.Info("[Processor:%d] Importing with %d worker(s), batch size %d", hashlistID, numWorkers, bulkBatchSize)
+	var importErr error
+
 	lineNumber := 0
 	firstLineErrorMsg := ""     // Store the first line processing error
 	lineErrorsOccurred := false // Track if any line errors happened
@@ -314,62 +449,38 @@ func (p *HashlistDBProcessor) processHashlist(hashlistID int64, filePath string)
 			Password:     password,   // Store potential password from heuristic
 			LastUpdated:  time.Now(), // Set initial time
 		}
-		hashesToProcess = append(hashesToProcess, hash)
-
-		// Log progress every 100K lines to avoid log overhead
-		if lineNumber%100000 == 0 {
-			debug.Info("[Processor:%d] Parsed %d lines...", hashlistID, lineNumber)
+		if err := dispatcher.add(dctx, hash); err != nil {
+			importErr = err
+			break
 		}
 
-		// Process in batches using bulk import (PostgreSQL COPY)
-		if len(hashesToProcess) >= bulkBatchSize {
-			debug.Debug("[Processor:%d] Bulk importing batch of %d hashes (Lines up to %d)", hashlistID, len(hashesToProcess), lineNumber)
-			result, err := p.hashRepo.BulkImportHashes(ctx, hashesToProcess, hashlist.ID)
-			if err != nil {
-				debug.Error("Background task: Error bulk importing hash batch for hashlist %d: %v", hashlistID, err)
-				p.updateHashlistStatus(ctx, hashlistID, models.HashListStatusError, "Error bulk importing hash batch")
-				if p.progressService != nil {
-					p.progressService.FailProcessing(hashlistID, "Error bulk importing hash batch")
-				}
-				p.notifyMalformed(ctx, hashlistID, "Error bulk importing hash batch", map[string]interface{}{
-					"stage":      "bulk_import",
-					"last_line":  lineNumber,
-					"batch_size": len(hashesToProcess),
-				})
-				return
-			}
-			crackedHashes += result.CrackedInBatch
-			debug.Info("[Processor:%d] Bulk import batch complete: New=%d, Updated=%d, Associations=%d",
-				hashlistID, result.NewHashes, result.UpdatedHashes, result.Associations)
-			hashesToProcess = hashesToProcess[:0] // Clear batch
-
-			// Update progress after each batch
+		// Log + report progress every 100K lines. Bulk imports run asynchronously
+		// in the dispatcher's workers, so progress tracks lines parsed.
+		if lineNumber%100000 == 0 {
+			debug.Info("[Processor:%d] Parsed %d lines...", hashlistID, lineNumber)
 			if p.progressService != nil {
 				p.progressService.UpdateProgress(hashlistID, int64(lineNumber), totalHashes)
 			}
 		}
 	}
 
-	// Process any remaining hashes
-	if len(hashesToProcess) > 0 {
-		debug.Debug("[Processor:%d] Bulk importing final batch of %d hashes (Lines up to %d)", hashlistID, len(hashesToProcess), lineNumber)
-		result, err := p.hashRepo.BulkImportHashes(ctx, hashesToProcess, hashlist.ID)
-		if err != nil {
-			debug.Error("Background task: Error bulk importing final hash batch for hashlist %d: %v", hashlistID, err)
-			p.updateHashlistStatus(ctx, hashlistID, models.HashListStatusError, "Error bulk importing final hash batch")
-			if p.progressService != nil {
-				p.progressService.FailProcessing(hashlistID, "Error bulk importing final hash batch")
-			}
-			p.notifyMalformed(ctx, hashlistID, "Error bulk importing final hash batch", map[string]interface{}{
-				"stage":      "bulk_import_final",
-				"last_line":  lineNumber,
-				"batch_size": len(hashesToProcess),
-			})
-			return
+	// Close the dispatcher: flush every worker's last batch and wait for them all.
+	crackedDuringImport, finishErr := dispatcher.finish()
+	_ = crackedDuringImport // hashlist cracked count comes from the parse heuristic and is corrected later by SyncCrackedCount
+	if importErr == nil {
+		importErr = finishErr
+	}
+	if importErr != nil {
+		debug.Error("Background task: Error bulk importing hashes for hashlist %d: %v", hashlistID, importErr)
+		p.updateHashlistStatus(ctx, hashlistID, models.HashListStatusError, "Error bulk importing hashes")
+		if p.progressService != nil {
+			p.progressService.FailProcessing(hashlistID, "Error bulk importing hashes")
 		}
-		crackedHashes += result.CrackedInBatch
-		debug.Info("[Processor:%d] Bulk import final batch complete: New=%d, Updated=%d, Associations=%d",
-			hashlistID, result.NewHashes, result.UpdatedHashes, result.Associations)
+		p.notifyMalformed(ctx, hashlistID, "Error bulk importing hashes", map[string]interface{}{
+			"stage":     "bulk_import",
+			"last_line": lineNumber,
+		})
+		return
 	}
 
 	// Check for scanner errors after loop

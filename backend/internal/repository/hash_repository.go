@@ -439,12 +439,24 @@ func (r *HashRepository) BulkImportHashes(ctx context.Context, hashes []*models.
 
 	// 4. Insert NEW hashes using ON CONFLICT DO NOTHING (requires the unique index on
 	// md5(original_hash); a raw-text index cannot hold hashes over ~2.7 KB, GH #88)
-	// This is MUCH faster than NOT EXISTS subquery which did full table scans
+	// This is MUCH faster than NOT EXISTS subquery which did full table scans.
+	// New hashes are inserted at ref_count = 1 (each gets exactly one junction row
+	// in step 6) and their ids are captured, so step 6 bumps ref_count ONLY for
+	// pre-existing hashes. This avoids a second, non-HOT ref_count UPDATE over
+	// every freshly inserted row - that update re-maintained all ~10 indexes and
+	// roughly doubled the time to add a new large hashlist.
+	if _, err = tx.ExecContext(ctx, `CREATE TEMP TABLE temp_new_hash_ids (id uuid PRIMARY KEY) ON COMMIT DROP`); err != nil {
+		return nil, fmt.Errorf("failed to create new-id temp table: %w", err)
+	}
 	insertResult, err := tx.ExecContext(ctx, `
-		INSERT INTO hashes (id, hash_value, original_hash, username, domain, hash_type_id, is_cracked, password, last_updated, cracked_at)
-		SELECT gen_random_uuid(), t.hash_value, t.original_hash, t.username, t.domain, t.hash_type_id, t.is_cracked, t.password, NOW(), CASE WHEN t.is_cracked THEN NOW() ELSE NULL END
-		FROM temp_hash_import t
-		ON CONFLICT (md5(original_hash)) DO NOTHING
+		WITH ins AS (
+			INSERT INTO hashes (id, hash_value, original_hash, username, domain, hash_type_id, is_cracked, password, last_updated, cracked_at, ref_count)
+			SELECT gen_random_uuid(), t.hash_value, t.original_hash, t.username, t.domain, t.hash_type_id, t.is_cracked, t.password, NOW(), CASE WHEN t.is_cracked THEN NOW() ELSE NULL END, 1
+			FROM temp_hash_import t
+			ON CONFLICT (md5(original_hash)) DO NOTHING
+			RETURNING id
+		)
+		INSERT INTO temp_new_hash_ids (id) SELECT id FROM ins
 	`)
 	if err != nil {
 		return nil, fmt.Errorf("failed to insert new hashes: %w", err)
@@ -473,28 +485,40 @@ func (r *HashRepository) BulkImportHashes(ctx context.Context, hashes []*models.
 	updatedHashes, _ := updateResult.RowsAffected()
 	debug.Debug("[BulkImport:%d] Updated %d existing hashes with new crack info", hashlistID, updatedHashes)
 
-	// 6. Create associations for ALL hashes in this import.
-	// The CTE bumps ref_count for exactly the junction rows actually inserted
-	// (ON CONFLICT DO NOTHING skips re-links without inflating ref_count).
-	assocResult, err := tx.ExecContext(ctx, `
+	// 6. Create associations for ALL hashes in this import, and bump ref_count for
+	// exactly the junction rows actually inserted (ON CONFLICT DO NOTHING skips
+	// re-links) EXCEPT the hashes just created in step 4, which were already
+	// inserted at ref_count = 1. This keeps hashes.ref_count == junction-row count
+	// while touching only pre-existing rows. The data-modifying `bumped` CTE runs
+	// to completion even though the outer query only reads `ins`.
+	var associations int64
+	err = tx.QueryRowContext(ctx, `
 		WITH ins AS (
+			-- No DISTINCT: temp_hash_import is already deduped by original_hash
+			-- (step 3) and original_hash is unique in hashes, so the join is 1:1
+			-- and emits no duplicate (hashlist_id, hash_id) pairs. DISTINCT only
+			-- forced an unnecessary sort/hash-agg of the whole batch.
 			INSERT INTO hashlist_hashes (hashlist_id, hash_id)
-			SELECT DISTINCT $1::bigint, h.id
+			SELECT $1::bigint, h.id
 			FROM hashes h
 			INNER JOIN temp_hash_import t
 			        ON md5(h.original_hash) = md5(t.original_hash)
 			       AND h.original_hash = t.original_hash
 			ON CONFLICT (hashlist_id, hash_id) DO NOTHING
 			RETURNING hash_id
+		),
+		bumped AS (
+			UPDATE hashes h
+			SET ref_count = h.ref_count + 1
+			WHERE h.id IN (SELECT hash_id FROM ins)
+			  AND h.id NOT IN (SELECT id FROM temp_new_hash_ids)
+			RETURNING h.id
 		)
-		UPDATE hashes h
-		SET ref_count = h.ref_count + 1
-		WHERE h.id IN (SELECT hash_id FROM ins)
-	`, hashlistID)
+		SELECT count(*) FROM ins
+	`, hashlistID).Scan(&associations)
 	if err != nil {
 		return nil, fmt.Errorf("failed to create hashlist associations: %w", err)
 	}
-	associations, _ := assocResult.RowsAffected()
 	debug.Debug("[BulkImport:%d] Created %d hashlist associations", hashlistID, associations)
 
 	// 7. Count cracked hashes in this batch for updating hashlist stats
