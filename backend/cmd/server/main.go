@@ -3,7 +3,6 @@ package main
 import (
 	"context"
 	"errors"
-	"fmt"
 	// Aliased: internal/handlers/tls below already takes the name `tls`.
 	cryptotls "crypto/tls"
 	"net/http"
@@ -48,6 +47,7 @@ import (
 	"github.com/ZerkerEOD/krakenhashes/backend/internal/middleware"
 	"github.com/ZerkerEOD/krakenhashes/backend/internal/models"
 	"github.com/ZerkerEOD/krakenhashes/backend/internal/precheck"
+	"github.com/ZerkerEOD/krakenhashes/backend/internal/processor"
 	"github.com/ZerkerEOD/krakenhashes/backend/internal/readiness"
 	"github.com/ZerkerEOD/krakenhashes/backend/internal/repository"
 	"github.com/ZerkerEOD/krakenhashes/backend/internal/routes"
@@ -457,7 +457,11 @@ func main() {
 	//      rebuild indexes); progress surfaced on /api/health/ready.
 	//   - "bloom": potfile bloom-filter load (wired after the potfile service is
 	//      constructed, below).
-	readiness.Begin("migration", "bloom", "digests")
+	// The precheck digest corpus is deliberately NOT gated (F0): population
+	// takes hours on big corpora and the server must serve throughout - its
+	// consumers self-guard (processor skips inheritance until precheck.Ready();
+	// the reconciler waits the same way).
+	readiness.Begin("migration", "bloom")
 
 	// ref_count populate migration (async). Deletion, import, and crack-ingestion
 	// rely on ref_count being consistent with hashlist_hashes, so the readiness
@@ -636,24 +640,27 @@ func main() {
 		readiness.MarkComponentDone("bloom")
 	}()
 
-	// Cross-type precrack precheck: register the "digests" readiness component
-	// up front, then populate cracked_digests from the cracked corpus
-	// asynchronously (resumable via precheck_state). Until population finishes
-	// the app stays not-ready, so ingest never joins a half-built lookup. Once
-	// ready, a slow reconciler loop inherits cross-type matches across ALL
-	// hashlists as the corpus grows.
+	// Cross-type precrack precheck: a pure BACKGROUND job (F0 - deliberately
+	// NOT part of the readiness gate; the server must serve during the
+	// multi-hour corpus population). Population is resumable (precheck_state),
+	// and safety is enforced at the POINTS OF USE instead:
+	//   - processor InheritForList skips lists until precheck.Ready(), then
+	//     SyncCrackedCount recounts reality anyway;
+	//   - the reconciler loop only starts once Ready() closes.
 	precheckSvc := precheck.NewService(sqlDB)
+	// Register BEFORE the listeners bind so imports observe inheritance (F2):
+	// the processor constructors live in master-owned route files, hence the
+	// package-level default rather than constructor injection.
+	processor.SetDefaultPrecheck(precheckSvc)
 	go func() {
 		for attempt := 1; ; attempt++ {
 			if err := precheckSvc.RunPopulate(context.Background()); err == nil {
-				debug.Info("Precheck digest corpus populated; digests component ready")
-				readiness.MarkComponentDone("digests")
+				debug.Info("Precheck digest corpus populated; cross-type inheritance active")
 				return
 			} else {
 				debug.Error("Precheck corpus population failed (attempt %d): %v", attempt, err)
-				readiness.Fail(fmt.Errorf("precheck population: %w", err))
-				// Backoff and retry: the app stays not-ready but never
-				// crash-loops (same posture as the ref_count migration).
+				// Backoff and retry - purely background, never gates serving,
+				// never crash-loops.
 				delay := time.Duration(30*attempt) * time.Second
 				if delay > 10*time.Minute {
 					delay = 10 * time.Minute

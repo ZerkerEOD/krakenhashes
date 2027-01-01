@@ -29,27 +29,40 @@ Key semantics encoded in `StoredForm` and pinned by tests:
   truncated (16-hex) form; 99999 (Plaintext) is the identity — populated
   digests are the corpus passwords themselves.
 
-## 2. `cracked_digests` lookup (migration 20270101120000)
+## 2. `cracked_digests` lookup (migration 20270101120000) + staging (20270101120200)
 
 `(hash_type_id, digest) -> password`, PK `(hash_type_id, digest)`. The corpus
 is `SELECT DISTINCT password FROM hashes WHERE is_cracked` — the DB-native
 global cracked-password corpus (the potfile file mirrors it; potfile_staging
 is transient staging, not the durable corpus — design choice recorded here).
 
-Population (service.go `RunPopulate`): keyset page over DISTINCT passwords
-(`precheck_state` cursor, one tx per chunk — data + cursor advance commit
-atomically, exactly like the ref_count backfill pattern), COPY-stages the
-computed digests (temp table ON COMMIT DROP), upserts with ON CONFLICT DO
-NOTHING. Bounded transient retries; failure leaves the app not-ready (never a
-crash-loop), next boot resumes. Batch knob: `KH_PRECHECK_CORPUS_BATCH`
-(default 20000, floor 1000).
+**Perf revision (post-e2e, F1/F3):** the populator no longer keysets over
+`hashes` on every chunk (that re-sorted 18M+ cracked rows per chunk, ~8-12h).
+Migration 20270101120200 adds `precheck_corpus(password PK)` — a staging table
+built ONCE by a resumable id-keyset bootstrap over `hashes` — and population
+chunks are now index-only scans of that small PK. Population is **active-type
+scoped** (F3): the registry is intersected with
+`SELECT DISTINCT hash_type_id FROM hashlists`, so types no list uses never
+build rows; a `precheck.Registry`-covered type that appears LATER is
+back-filled by a single-type supplemental pass (own `precheck_state` cursor),
+triggered when `InheritForList` finds the lookup empty for that type.
+
+Population runs as a PURE BACKGROUND JOB (F0 revision): it is deliberately NOT
+part of the server readiness gate (a first population takes hours on big
+corpora; the server must serve throughout). Safety moved to the points of use:
+ingest inheritance skips until `Service.Ready()` (deferring to the reconciler),
+and the reconciler waits on the same signal. Chunking and commit discipline
+are unchanged: one tx per chunk, cursor advance rides the data tx, COPY
+through a temp table (ON COMMIT DROP), bounded transient retries.
+Batch knob: `KH_PRECHECK_CORPUS_BATCH` (default 20000, floor 1000).
 
 Ingestion-time growth: the reconciler tick runs `GrowRecentCorpus` (24h
-lookback over `cracked_at`, capped, idempotent upserts) before each
-inheritance pass, so freshly cracked passwords enter the lookup within one
-tick of being cracked — no hot-path coupling into crack ingest.
+lookback over `last_updated`, riding the partial cracked-recent index, capped,
+idempotent) before each inheritance pass, refreshing BOTH `precheck_corpus`
+staging and the lookup — so freshly cracked passwords participate within one
+tick of being cracked, with no hot-path coupling into crack ingest.
 
-## 3. Ingest hook (`BulkImportHashes`, step 6b)
+## 3. Upload-time inheritance (processor, once per list — F2 revision)
 
 Because a stored `original_hash` IS the digest in stored form, the upload-time
 join is pure SQL — zero crypto at ingest:
@@ -58,30 +71,61 @@ join is pure SQL — zero crypto at ingest:
 UPDATE hashes h SET is_cracked = TRUE, password = cd.password, ...
 FROM cracked_digests cd
 WHERE cd.hash_type_id = <list type> AND cd.digest = h.original_hash
-  AND h.is_cracked = FALSE AND h is in THIS list
+  AND h.is_cracked = FALSE AND <h belongs to THIS list>
 ```
 
-Runs inside the import transaction; inherited count folds into
-`CrackedInBatch` so hashlist totals stay exact. Skip is silent for types
-without a spec. Semantics deliberately mirror the pre-existing same-hash
-inheritance (steps 3-5): the global dedup row flips, and OTHER lists sharing
-that row obtain the crack via the normal cross-list reuse flows (their
-counters heal through their own ingest/reconcile paths — unchanged behavior).
+Originally wired inside `BulkImportHashes`; after e2e measurement it moved OUT
+of the per-batch/per-worker path (it was O(batches × workers × list-size)
+redundant probing with row-lock contention). It now runs ONCE per hashlist in
+`hashlist_processor` right after the dispatcher drains, via
+`precheck.Service.InheritForList` — before the unconditional
+`SyncCrackedCount`, which recounts `cracked_hashes` authoritatively from the
+real tables and absorbs both parse-heuristic cracks and precheck inherits
+(that's also why the hook needs NO counter arithmetic). Skips silently for
+types without a spec, and defers (returns 0, reconciler back-fills) while the
+lookup is still populating (F0).
 
-## 4. Cross-list reconciler (`service.ReconcileLists`)
+## 4. Cross-list reconciler (watermark + PK probes — F4 revision)
 
-One set-based CTE across ALL lists of precheckable types: inherit matching
-uncracked rows, count per-hashlist deltas, bump `hashlists.cracked_hashes` in
-the same tx. Gated on population readiness (below), run on a 15-min timer;
-deadlock-retried, display/stats-only side effects.
+The original reconciler joined ALL uncracked hashes against the whole lookup
+every 15 minutes — a seq-scan of both sides that scaled badly (~12.8s at 10M
+lookup rows, unusable at 100M+). Revised shape, one tick = a TIME-BUDGETED
+(30s) loop of bounded batches:
 
-## 5. Readiness gating (mirrors bloom/ref_count pattern)
+1. **Candidates**: the oldest uncracked rows whose `(last_updated, id)`
+   composite key exceeds a persisted watermark — an index range scan on the
+   new partial index `idx_hashes_uncracked_last_updated` (migration
+   20270101120200). Flipping a row to cracked removes it from the partial
+   index, so reconciled rows never reappear (no self-feedback loop).
+2. **Match**: each candidate probes `cracked_digests` on its PK
+   `(hash_type_id, digest)` — nested-loop probes, never a lookup scan.
+3. **Commit**: inherit + per-hashlist counter deltas in ONE tx
+   (`bumped` CTE; the reconciler owns its counter arithmetic;
+   `SyncCrackedCount` plays no role here), watermark persisted in
+   `precheck_state`. First run after deploy progressively sweeps history from
+   the epoch (replaces the global join's completeness, amortized); steady
+   state touches only changed rows. Empty window ⇒ watermark jumps to
+   `now() − 60s` overlap so concurrent commits are re-probed, not skipped.
+   Transient retries are attempt-capped; a poison window bails and the next
+   tick resumes from the persisted watermark.
 
-`readiness.Begin(..., "digests")` in main.go; population goroutine
-`MarkComponentDone("digests")` on completion with retry/backoff on failure.
-Until done, `/api/health/ready` stays 503 and traffic is refused — so no
-ingest can join a half-built lookup. `Service.Ready()` mirrors
-`PotfileService.BloomReady()` for in-process consumers.
+Ticks stay at 15 minutes — but each is now O(changes), not
+O(corpus × lookup).
+
+## 5. Availability (F0 revision — server NEVER gates on digests)
+
+`readiness.Begin("migration", "bloom")` — the digest population is
+deliberately excluded: first population takes hours on big corpora and
+total-outage regression (8-12h of 503s on the 24M copy) was unacceptable. The
+server serves throughout population; safety lives at the points of use:
+
+- `Service.Ready()` (mirroring `PotfileService.BloomReady()`) signals
+  population completion in-process;
+- the processor's `InheritForList` non-blockingly checks Ready — before it,
+  upload-time inheritance is skipped and the reconciler back-fills;
+- the reconciler loop in main.go waits on Ready() before its first tick;
+- population failures log + retry with backoff (never a crash-loop), and are
+  invisible to serving traffic.
 
 ## 6. Relation to the per-list `hash_entries` migration (prospective)
 

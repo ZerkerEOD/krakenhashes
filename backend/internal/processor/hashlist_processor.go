@@ -51,6 +51,39 @@ type HashlistDBProcessor struct {
 	// transitions to HashListStatusError because of a parse / read / import
 	// failure. Set via SetMalformedNotifier; safe to leave nil.
 	malformedNotifier MalformedNotifier
+
+	// precheck runs the cross-type inheritance ONCE per hashlist after the
+	// dispatcher drains (moved out of BulkImportHashes for F2: per-batch/per-
+	// worker execution was O(batches x workers x listsize) redundant probing
+	// with row-lock contention). Optional — when nil the step is skipped and
+	// the reconciler eventually back-fills.
+	precheck PrecheckInheritor
+}
+
+// PrecheckInheritor is the slice of the precheck service the processor needs.
+type PrecheckInheritor interface {
+	InheritForList(ctx context.Context, hashlistID int64) (int64, error)
+}
+
+// SetPrecheckService wires the precheck service used for one-shot cross-type
+// inheritance after import. Safe to call after construction; wiring happens
+// at startup before any goroutines run.
+func (p *HashlistDBProcessor) SetPrecheckService(svc PrecheckInheritor) {
+	p.precheck = svc
+}
+
+// defaultPrecheck backs instances whose constructor call sites live in files
+// this branch may not modify: main.go registers the singleton BEFORE the HTTP
+// listeners bind, so every import observes it. Per-instance SetPrecheckService
+// (used by tests) still takes precedence.
+var defaultPrecheck PrecheckInheritor
+
+// SetDefaultPrecheck registers the process-wide precheck service used by
+// HashlistDBProcessor instances that were constructed before wiring (the
+// constructors live in master-owned route files). Call once from main.go
+// before the listeners bind.
+func SetDefaultPrecheck(svc PrecheckInheritor) {
+	defaultPrecheck = svc
 }
 
 // SetInvalidHashRepo wires the InvalidHashRepository used to look up
@@ -481,6 +514,23 @@ func (p *HashlistDBProcessor) processHashlist(hashlistID int64, filePath string)
 			"last_line": lineNumber,
 		})
 		return
+	}
+
+	// Cross-type precheck: ONCE per hashlist, after all workers drained (F2).
+	// Adds crack flags only; the authoritative SyncCrackedCount below (runs
+	// unconditionally right after) recounts cracked_hashes from the real
+	// tables, absorbing both parse-heuristic cracks and these inherits.
+	svc := p.precheck
+	if svc == nil {
+		svc = defaultPrecheck
+	}
+	if svc != nil {
+		if inherited, err := svc.InheritForList(ctx, hashlistID); err != nil {
+			// Non-fatal: the reconciler back-fills anything missed.
+			debug.Warning("[Processor:%d] cross-type precheck inherit failed: %v", hashlistID, err)
+		} else if inherited > 0 {
+			debug.Info("[Processor:%d] cross-type precheck inherited %d cracks after import", hashlistID, inherited)
+		}
 	}
 
 	// Check for scanner errors after loop
