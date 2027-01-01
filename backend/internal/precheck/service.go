@@ -201,15 +201,28 @@ func (s *Service) bootstrapStagingChunk(ctx context.Context, cursor *string, bat
 		}
 	}
 
+	// Window upper bound via SCALAR SUBQUERY, not MAX(): PostgreSQL has no
+	// builtin max()/min() aggregate over uuid (SQLSTATE 42883 — found live on
+	// the 24M copy), so MAX(id) aborted every bootstrap call before a single
+	// row folded, starving Ready() and dead-ending F2/F3/F4 behind it. The
+	// ORDER BY id DESC LIMIT 1 inside the scalar wrapper preserves MAX()'s
+	// exact contract — ONE row, NULL when the window is empty — so the
+	// exhausted-window branch below works unchanged (a bare top-level
+	// ORDER BY ... LIMIT 1 would return ZERO rows on an empty window and
+	// surface sql.ErrNoRows as a hard error instead).
 	var upper *string
 	err := s.db.QueryRowContext(ctx, `
-		SELECT MAX(id)::text FROM (
-			SELECT id FROM hashes
-			WHERE is_cracked = TRUE AND password IS NOT NULL AND password <> ''
-			  AND ($1::uuid IS NULL OR id > $1::uuid)
-			ORDER BY id
-			LIMIT $2
-		) w
+		SELECT (
+			SELECT id::text FROM (
+				SELECT id FROM hashes
+				WHERE is_cracked = TRUE AND password IS NOT NULL AND password <> ''
+				  AND ($1::uuid IS NULL OR id > $1::uuid)
+				ORDER BY id
+				LIMIT $2
+			) w
+			ORDER BY id DESC
+			LIMIT 1
+		)
 	`, lowerID, batch).Scan(&upper)
 	if err != nil {
 		return nil, false, fmt.Errorf("bootstrap window: %w", err)
