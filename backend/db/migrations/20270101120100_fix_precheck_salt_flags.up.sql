@@ -1,0 +1,24 @@
+-- is_salted corrections for the cross-type precheck classification
+-- (docs/reference/architecture/hash-type-precheck-classification.md).
+--
+-- These three types were blanket-flagged salted by 000107/000128 name-pattern
+-- rules, but their digests are pure functions of the password (no per-hash
+-- salt), which incorrectly excludes them from precheck eligibility:
+--   200  MySQL323        - legacy 32-bit password mixer, no salt
+--                        (caught by 000107 '%mysql%'; name carries no salt)
+--   300  MySQL4.1/MySQL5 - sha1(sha1($pass)) raw-inner chain, no salt
+--                        (same '%mysql%' catch; hashcat -m 300 is unsalted)
+--   2400 Cisco-PIX MD5   - unsalted MD5-derived digest
+--                        (caught by 000107 '%cisco%'; PIX is famously
+--                        salt-less - the 16-char stored form is an encoding,
+--                        not a salt)
+-- Only these three: every other discrepancy found in the classification audit
+-- is documentation-level (the flag is wrong for the reason, but the type is
+-- salted-by-another-field, engine-only, or slow anyway) — see the doc's
+-- corrections appendix.
+--
+-- The precheck registry ALSO constrains itself to slow = FALSE and its own
+-- curated construction audit; these flag fixes restore the schema's meaning
+-- of is_salted and let future consumers rely on it.
+
+UPDATE hash_types SET is_salted = FALSE WHERE id IN (200, 300, 2400) AND is_salted = TRUE;

@@ -11,6 +11,7 @@ import (
 	"github.com/ZerkerEOD/krakenhashes/backend/internal/db"
 	"github.com/ZerkerEOD/krakenhashes/backend/internal/john"
 	"github.com/ZerkerEOD/krakenhashes/backend/internal/models"
+	"github.com/ZerkerEOD/krakenhashes/backend/internal/precheck"
 	"github.com/ZerkerEOD/krakenhashes/backend/pkg/debug"
 	"github.com/google/uuid"
 	"github.com/lib/pq"
@@ -521,6 +522,48 @@ func (r *HashRepository) BulkImportHashes(ctx context.Context, hashes []*models.
 	}
 	debug.Debug("[BulkImport:%d] Created %d hashlist associations", hashlistID, associations)
 
+	// 6b. CROSS-TYPE PRECHECK (backend/internal/precheck): if this hashlist's
+	// type has a Go digest constructor, inherit cracks for stored original_hash
+	// values that appear in cracked_digests for the same type — the same
+	// password crackable as a DIFFERENT type in another list. Byte-identical
+	// inheritance (steps 3-5) only catches identical stored forms; this
+	// catches e.g. an NTLM crack landing in a SHA1 list. The list's stored
+	// original_hash values ARE digests in stored form, so the join needs no
+	// on-the-fly crypto. Runs inside the import transaction so counts and
+	// crack state commit atomically.
+	var precheckInherited int64
+	{
+		var hashTypeID int
+		err = tx.QueryRowContext(ctx, `SELECT hash_type_id FROM hashlists WHERE id = $1`, hashlistID).Scan(&hashTypeID)
+		if err != nil {
+			return nil, fmt.Errorf("failed to read hash type for precheck (hashlist %d): %w", hashlistID, err)
+		}
+		if precheck.SpecFor(hashTypeID) != nil {
+			precheckResult, err := tx.ExecContext(ctx, `
+				UPDATE hashes h
+				SET is_cracked = TRUE,
+				    password    = cd.password,
+				    last_updated = NOW(),
+				    cracked_at  = COALESCE(h.cracked_at, NOW())
+				FROM cracked_digests cd
+				WHERE cd.hash_type_id = $2
+				  AND cd.digest = h.original_hash
+				  AND h.is_cracked = FALSE
+				  AND EXISTS (
+				      SELECT 1 FROM hashlist_hashes hh
+				      WHERE hh.hash_id = h.id AND hh.hashlist_id = $1
+				  )
+			`, hashlistID, hashTypeID)
+			if err != nil {
+				return nil, fmt.Errorf("cross-type precheck inherit failed (hashlist %d, type %d): %w", hashlistID, hashTypeID, err)
+			}
+			precheckInherited, _ = precheckResult.RowsAffected()
+			if precheckInherited > 0 {
+				debug.Info("[BulkImport:%d] Cross-type precheck inherited %d cracks for type %d", hashlistID, precheckInherited, hashTypeID)
+			}
+		}
+	}
+
 	// 7. Count cracked hashes in this batch for updating hashlist stats
 	var crackedCount int64
 	err = tx.QueryRowContext(ctx, `
@@ -530,6 +573,8 @@ func (r *HashRepository) BulkImportHashes(ctx context.Context, hashes []*models.
 		debug.Warning("[BulkImport:%d] Failed to count cracked hashes: %v", hashlistID, err)
 		crackedCount = 0
 	}
+	// Cross-type precheck inherits count toward this list's cracked total.
+	crackedCount += precheckInherited
 
 	// Commit the transaction
 	if err = tx.Commit(); err != nil {
