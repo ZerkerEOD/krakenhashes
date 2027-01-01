@@ -682,6 +682,14 @@ func main() {
 			case <-context.Background().Done():
 				return
 			case <-ticker.C:
+				// Retention backstop FIRST (prune stale plaintext), then corpus
+				// growth, then inheritance - ordering keeps a just-pruned
+				// password from being re-staged within the same tick.
+				if pruned, examined, err := precheckSvc.PruneOrphans(context.Background(), 100000); err != nil {
+					debug.Warning("Precheck retention prune failed: %v", err)
+				} else if pruned > 0 {
+					debug.Info("Precheck retention pruned %d stale plaintext entries (examined %d)", pruned, examined)
+				}
 				precheckSvc.GrowRecentCorpus(context.Background(), 24*time.Hour, 50000)
 				if inherited, err := precheckSvc.ReconcileLists(context.Background()); err != nil {
 					debug.Warning("Precheck reconciler pass failed: %v", err)

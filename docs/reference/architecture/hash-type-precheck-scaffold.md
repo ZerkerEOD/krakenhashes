@@ -143,7 +143,58 @@ shrinks, not breaks:
   durably live post-migration (expected: the potfile table proper); the
   populator's keyset chunk shape is unchanged.
 
-## 7. Non-goals (per spec)
+## 7. Scoped assessment + alternative (owner decision recorded)
+
+The precheck's at-ingest exact-match output overlaps the existing
+potfile-wordlist first pass (a plaintext wordlist run re-hashes known
+plaintexts under the new type on-GPU). The precheck's unique value is
+ZERO-job-latency inheritance for fast unsalted types at upload time; salted/
+slow types were always potfile_job. This round ADDS the governed-plaintext
+cleanup the caches require under client-retention rules regardless. If, after
+measuring at-ingest savings vs the potfile pass, the owner judges the feature
+not worth its storage, a `precheck_enabled` system-setting gate (skip
+populator + InheritForList + reconciler) is a small follow-up - the retention
+prune would then simply drain both tables naturally.
+
+## 8. Data retention / client governance (plaintext lifecycle)
+
+`precheck_corpus.password` and `cracked_digests.password` cache cracked
+PLAINTEXT globally (deduplicated across clients; no per-client back-reference
+by design). Governed by an EXISTENCE rule on three layers:
+
+- **Inline, atomic (user delete ≤ threshold + retention purge)**:
+  `HashListRepository.Delete` snapshots the list's DISTINCT cracked plaintexts
+  into a temp table BEFORE its hashes go, then prunes both caches in the SAME
+  transaction as the deletions - a crash cannot leave plaintext behind.
+  Retention-expiry purges route through this same method
+  (retention_service.DeleteHashlistAndOrphanedHashes), so expiry is covered.
+- **Inline, batched (large delete)**: `DeleteWithProgressStreaming` snapshots
+  into a session temp at candidate-capture time and runs a batched,
+  deadlock-retried prune as its FINAL phase; a crash mid-prune leaves a
+  bounded window of plaintext, converged by the backstop.
+- **Backstop (convergent)**: `precheck.Service.PruneOrphans` runs on the
+  reconciler tick (cap 100k rows/tick, cycle cursor `precheck_state.prune_cursor`),
+  deleting entries with no live reference from BOTH tables. Covers cascade
+  paths that bypass repository delete code (user deletion cascading
+  hashlists) and any crash window.
+
+The liveness probe ("does any surviving live cracked hash still hold this
+password?") rides `idx_hashes_cracked_password` (migration 20270101120300;
+partial on is_cracked=TRUE - deliberately WITHOUT a NOT NULL leg, which would
+defeat partial-index matching against a nullable column).
+
+Contract asymmetry (deliberate): the sync `Delete` prune is FATAL-on-error
+(single tx - failure rolls the whole delete back and is retried by the
+caller), while the streaming delete's prune is NON-FATAL (per-batch, best-
+effort; failure logs and leaves a bounded residue for the backstop) - matching
+each path's transaction topology.
+
+Semantics: a password cracked EARLIER by a surviving list is still live client
+data and is KEPT (existence, not recency). A password pruned after its last
+live hash disappears is transparently re-staged by GrowRecentCorpus if a
+future crack resurrects it.
+
+## 9. Non-goals (per spec)
 
 Salted/slow/engine-only types (potfile_job) get NO automatic precheck — users
 run their own potfile-wordlist jobs. The `none` bucket gets nothing. No user

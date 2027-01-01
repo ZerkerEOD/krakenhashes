@@ -709,6 +709,27 @@ func (r *HashListRepository) Delete(ctx context.Context, id int64) error {
 	rows.Close()
 	debug.Info("[Delete:%d] Found %d associated hash IDs initially.", id, len(associatedHashIDs))
 
+	// 1b. Snapshot the DISTINCT cracked plaintexts this list contributes to the
+	// precheck caches (client data governance): once orphaned hashes are
+	// physically deleted below, their passwords can no longer be re-derived.
+	// Captured BEFORE the junction/hashes go, pruned in step 4 (same tx, so a
+	// crash cannot leave plaintext behind). Passwords shared with surviving
+	// lists are kept by the EXISTENCE rule in step 4's probe.
+	snapshotQuery := `
+		CREATE TEMP TABLE deleted_cracked_pwds_sync ON COMMIT DROP AS
+		SELECT DISTINCT h.password
+		FROM hashlist_hashes hh
+		JOIN hashes h ON h.id = hh.hash_id
+		WHERE hh.hashlist_id = $1
+		  AND h.is_cracked = TRUE
+		  AND h.password IS NOT NULL
+		  AND h.password <> ''
+	`
+	if _, err := tx.ExecContext(ctx, snapshotQuery, id); err != nil {
+		debug.Error("[Delete:%d] Failed to snapshot cracked passwords for precheck prune: %v", id, err)
+		return fmt.Errorf("failed to snapshot precheck passwords for hashlist %d: %w", id, err)
+	}
+
 	// 2. Delete junction rows WITH the ref_count decrement (one atomic CTE),
 	// then delete the hashlist row. The junction table is emptied explicitly so
 	// the hashlist CASCADE deletes no junction rows unseen -- otherwise
@@ -826,7 +847,49 @@ func (r *HashListRepository) Delete(ctx context.Context, id int64) error {
 		debug.Info("[Delete:%d] Deleted %d orphaned hashes total.", id, totalOrphansDeleted)
 	}
 
-	// 4. Commit the transaction
+	// 4. PRECHECK RETENTION PRUNE (same tx as the deletions above - a crash
+	// can never leave plaintext in the precheck caches). A password survives
+	// iff ANY surviving live cracked hash still holds it (EXISTENCE rule:
+	// "cracked earlier by another list" still counts as live). Passwords the
+	// deleted list shared with surviving lists are kept; last-source passwords
+	// are removed from both caches.
+	pruneCorpus := `
+		DELETE FROM precheck_corpus c
+		USING deleted_cracked_pwds_sync dp
+		WHERE c.password = dp.password
+		  AND NOT EXISTS (
+			SELECT 1 FROM hashes h
+			WHERE h.is_cracked = TRUE AND h.password = c.password
+		  )
+	`
+	pruneDigests := `
+		DELETE FROM cracked_digests cd
+		USING deleted_cracked_pwds_sync dp
+		WHERE cd.password = dp.password
+		  AND NOT EXISTS (
+			SELECT 1 FROM hashes h
+			WHERE h.is_cracked = TRUE AND h.password = cd.password
+		  )
+	`
+	for _, stmt := range []struct{ name, q string }{
+		{"precheck_corpus", pruneCorpus},
+		{"cracked_digests", pruneDigests},
+	} {
+		// NOTE: no bind parameters in either statement (the temp snapshot is
+		// joined in-SQL), so no args are passed (RS P0: a stray arg against a
+		// zero-placeholder statement fails lib/pq arity validation and would
+		// have crashed every sync delete).
+		result, err := tx.ExecContext(ctx, stmt.q)
+		if err != nil {
+			debug.Error("[Delete:%d] Failed to prune %s (retention): %v", id, stmt.name, err)
+			return fmt.Errorf("failed to prune %s for hashlist %d deletion: %w", stmt.name, id, err)
+		}
+		if pruned, _ := result.RowsAffected(); pruned > 0 {
+			debug.Info("[Delete:%d] Retention prune removed %d %s entries", id, pruned, stmt.name)
+		}
+	}
+
+	// 5. Commit the transaction
 	if err = tx.Commit(); err != nil {
 		debug.Error("[Delete:%d] Failed to commit transaction: %v", id, err)
 		return fmt.Errorf("failed to commit hashlist deletion transaction for %d: %w", id, err)
@@ -885,8 +948,10 @@ func (r *HashListRepository) DeleteWithProgressStreaming(ctx context.Context, id
 	defer func() {
 		dropCtx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
-		if _, derr := conn.ExecContext(dropCtx, `DROP TABLE IF EXISTS deletion_candidates`); derr != nil {
-			debug.Warning("[DeleteWithProgressStreaming:%d] Failed to drop temp candidate table: %v", id, derr)
+		for _, tbl := range []string{"deletion_candidates", "deleted_cracked_pwds"} {
+			if _, derr := conn.ExecContext(dropCtx, `DROP TABLE IF EXISTS `+tbl); derr != nil {
+				debug.Warning("[DeleteWithProgressStreaming:%d] Failed to drop temp table %s: %v", id, tbl, derr)
+			}
 		}
 	}()
 
@@ -933,6 +998,41 @@ func (r *HashListRepository) DeleteWithProgressStreaming(ctx context.Context, id
 		return fmt.Errorf("failed to populate temp table for hashlist %d deletion: %w", id, err)
 	}
 	debug.Info("[DeleteWithProgressStreaming:%d] Temp table populated with hash_ids for orphan detection", id)
+
+	// Step 2b: snapshot the DISTINCT cracked plaintexts this list contributes
+	// to the precheck caches (client data governance). Captured BEFORE any
+	// deletion (the join still sees the candidates' hash rows); pruned in the
+	// final phase below. SESSION temp: must survive the per-batch commits; it
+	// is explicitly dropped in the defer above, honouring the secure-delete
+	// rule (no hash data outlives the operation).
+	_, err = conn.ExecContext(ctx, `
+		CREATE TEMP TABLE IF NOT EXISTS deleted_cracked_pwds (
+			password TEXT PRIMARY KEY
+		) ON COMMIT PRESERVE ROWS
+	`)
+	if err != nil {
+		debug.Error("[DeleteWithProgressStreaming:%d] Failed to create precheck snapshot table: %v", id, err)
+		return fmt.Errorf("failed to create precheck snapshot table for hashlist %d deletion: %w", id, err)
+	}
+	_, err = conn.ExecContext(ctx, `TRUNCATE deleted_cracked_pwds`)
+	if err != nil {
+		debug.Error("[DeleteWithProgressStreaming:%d] Failed to truncate precheck snapshot table: %v", id, err)
+		return fmt.Errorf("failed to truncate precheck snapshot table for hashlist %d deletion: %w", id, err)
+	}
+	_, err = conn.ExecContext(ctx, `
+		INSERT INTO deleted_cracked_pwds (password)
+		SELECT DISTINCT h.password
+		FROM deletion_candidates c
+		JOIN hashes h ON h.id = c.hash_id
+		WHERE h.is_cracked = TRUE
+		  AND h.password IS NOT NULL
+		  AND h.password <> ''
+		ON CONFLICT (password) DO NOTHING
+	`)
+	if err != nil {
+		debug.Error("[DeleteWithProgressStreaming:%d] Failed to snapshot cracked passwords: %v", id, err)
+		return fmt.Errorf("failed to snapshot precheck passwords for hashlist %d deletion: %w", id, err)
+	}
 
 	// Handle empty hashlist case
 	if totalCandidates == 0 {
@@ -1224,6 +1324,77 @@ func (r *HashListRepository) DeleteWithProgressStreaming(ctx context.Context, id
 		return fmt.Errorf("hashlist %d not found for deletion: %w", id, ErrNotFound)
 	}
 	debug.Info("[DeleteWithProgressStreaming:%d] Deleted hashlist record (CASCADE handled jobs, agents, linked)", id)
+
+	// Final phase: PRECHECK RETENTION PRUNE. Physically removes this list's
+	// contributed plaintexts from the precheck caches where NO surviving live
+	// cracked hash still holds them (EXISTENCE rule - same as the sync path).
+	// Batched with deadlock retry, consistent with this function's per-batch
+	// tx architecture: a crash mid-prune leaves at most a bounded window of
+	// plaintext, which precheck.Service.PruneOrphans (reconciler-tick backstop)
+	// converges to zero. Victim password set = the step-2b session snapshot.
+	const pruneBatch = 50000
+	for {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		var batchPruned int64
+		err = withDeadlockRetry(ctx, fmt.Sprintf("precheck-prune-%d", id), func() error {
+			tx, terr := conn.BeginTx(ctx, nil)
+			if terr != nil {
+				return terr
+			}
+			defer tx.Rollback()
+
+			var corpusPruned, digestPruned int64
+			if terr = tx.QueryRowContext(ctx, `
+				WITH victims AS (
+					SELECT dp.password
+					FROM deleted_cracked_pwds dp
+					WHERE NOT EXISTS (
+						SELECT 1 FROM hashes h
+						WHERE h.is_cracked = TRUE AND h.password = dp.password
+					)
+					ORDER BY dp.password
+					LIMIT $1
+				),
+				clear AS (
+					DELETE FROM deleted_cracked_pwds dp
+					USING victims v WHERE dp.password = v.password
+					RETURNING 1
+				),
+				dcorp AS (
+					DELETE FROM precheck_corpus c
+					USING victims v WHERE c.password = v.password
+					RETURNING 1
+				),
+				ddig AS (
+					DELETE FROM cracked_digests cd
+					USING victims v WHERE cd.password = v.password
+					RETURNING 1
+				)
+				SELECT COALESCE((SELECT COUNT(*) FROM dcorp), 0),
+				       COALESCE((SELECT COUNT(*) FROM ddig), 0),
+				       COALESCE((SELECT COUNT(*) FROM clear), 0)
+			`, pruneBatch).Scan(&corpusPruned, &digestPruned, &batchPruned); terr != nil {
+				return terr
+			}
+			if corpusPruned+digestPruned > 0 {
+				debug.Info("[DeleteWithProgressStreaming:%d] Retention prune batch removed %d corpus + %d digest entries", id, corpusPruned, digestPruned)
+			}
+
+			return tx.Commit()
+		})
+		if err != nil {
+			debug.Error("[DeleteWithProgressStreaming:%d] Failed precheck retention prune batch: %v", id, err)
+			// Non-fatal for the delete itself (the data is gone; the backstop
+			// sweeps any residue). Continue to completion.
+			debug.Warning("[DeleteWithProgressStreaming:%d] retention prune incomplete; reconciler backstop will finish it", id)
+			break
+		}
+		if batchPruned < pruneBatch {
+			break // snapshot exhausted
+		}
+	}
 
 	// Deletion is complete. The single-pass in Step 3 already removed every
 	// exclusive hash (and swept any pre-existing ref_count<=1 drift among the

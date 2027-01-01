@@ -527,6 +527,139 @@ func (s *Service) supplementType(ctx context.Context, spec DigestSpec) {
 	debug.Info("[Precheck] supplemental digest pass for type %d complete", spec.ID)
 }
 
+// pruneCursorState tracks the cyclic full-sweep position of PruneOrphans so
+// consecutive ticks never re-examine the same live window forever.
+const statePruneCursor = "prune_cursor"
+
+// pruneBatchRows is the number of precheck_corpus entries examined per prune
+// transaction (each entry costs one index probe into
+// idx_hashes_cracked_password).
+const pruneBatchRows = 20000
+
+// PruneOrphans is the RETENTION BACKSTOP (convergent full-cycle sweep):
+// removes precheck plaintext entries whose password is no longer held by ANY
+// live cracked hash. Covers what inline prunes cannot:
+//   - crash windows between hash deletion and the delete-path prune batches,
+//   - cascade paths that never run repository delete code (e.g. user deletion
+//     cascading hashlists, client data lifecycle).
+//
+// One call examines at most maxRows staging entries (keyset via the
+// prune_cursor state row), deleting matched rows from BOTH caches in the same
+// transaction. The budget counts EXAMINED rows (RS fix: capping on deletes
+// instead made steady-state ticks — where victims are sparse — sweep the full
+// corpus every 15 minutes). When a cycle completes (short window scanned) the
+// cursor resets so the next call starts from the beginning. Idempotent and
+// resumable; call it from the reconciler tick before GrowRecentCorpus.
+func (s *Service) PruneOrphans(ctx context.Context, maxRows int) (pruned, examined int64, err error) {
+	var cursor *string
+	raw, _, err := s.loadState(ctx, statePruneCursor)
+	if err != nil {
+		return 0, 0, err
+	}
+	cursor = raw
+
+	for examined < int64(maxRows) {
+		if err := ctx.Err(); err != nil {
+			return pruned, examined, err
+		}
+
+		s.mu.Lock()
+		for attempt := 1; ; attempt++ {
+			tx, terr := s.db.BeginTx(ctx, nil)
+			if terr != nil {
+				s.mu.Unlock()
+				return pruned, examined, terr
+			}
+
+			var corpusPruned, windowCount int64
+			var tail *string
+			// CTE named pw_window (RG fix): "window" is a RESERVED keyword in
+			// PostgreSQL (kwlist.h) and cannot name a CTE - the first backstop
+			// statement failed to parse, leaving retention layer 3 a no-op.
+			qerr := tx.QueryRowContext(ctx, `
+				WITH pw_window AS (
+					SELECT password FROM precheck_corpus
+					WHERE ($1::text IS NULL OR password > $1)
+					ORDER BY password
+					LIMIT $2
+				),
+				victims AS (
+					SELECT w.password
+					FROM pw_window w
+					WHERE NOT EXISTS (
+						SELECT 1 FROM hashes h
+						WHERE h.is_cracked = TRUE AND h.password = w.password
+					)
+				),
+				dcorp AS (
+					DELETE FROM precheck_corpus c
+					USING victims v WHERE c.password = v.password
+					RETURNING 1
+				),
+				ddig AS (
+					DELETE FROM cracked_digests cd
+					USING victims v WHERE cd.password = v.password
+					RETURNING 1
+				),
+				tailrow AS (
+					SELECT max(password) AS tail_password FROM pw_window
+				)
+				SELECT COALESCE((SELECT COUNT(*) FROM dcorp), 0),
+				       (SELECT COUNT(*) FROM window),
+				       (SELECT tail_password FROM tailrow)
+			`, cursor, pruneBatchRows).Scan(&corpusPruned, &windowCount, &tail)
+			if qerr == nil {
+				// Cursor write rides the SAME tx as the deletes (atomic with
+				// the prune - a crash cannot re-examine or skip a window).
+				if windowCount < pruneBatchRows {
+					qerr = setStateTx(ctx, tx, statePruneCursor, nil, false)
+				} else {
+					qerr = setStateTx(ctx, tx, statePruneCursor, tail, false)
+				}
+			}
+			if qerr == nil {
+				if cerr := tx.Commit(); cerr != nil {
+					_ = tx.Rollback()
+					qerr = cerr
+				}
+			} else {
+				_ = tx.Rollback()
+			}
+
+			if qerr != nil {
+				if isTransient(qerr) && attempt < 3 {
+					s.mu.Unlock()
+					select {
+					case <-ctx.Done():
+						return pruned, examined, ctx.Err()
+					case <-time.After(time.Duration(200*attempt) * time.Millisecond):
+					}
+					s.mu.Lock()
+					continue
+				}
+				s.mu.Unlock()
+				return pruned, examined, fmt.Errorf("precheck prune batch: %w", qerr)
+			}
+
+			pruned += corpusPruned
+			examined += windowCount
+			cycleDone := windowCount < pruneBatchRows
+			if cycleDone {
+				cursor = nil
+			} else {
+				cursor = tail
+			}
+			s.mu.Unlock()
+
+			if cycleDone {
+				return pruned, examined, nil
+			}
+			break
+		}
+	}
+	return pruned, examined, nil
+}
+
 // GrowRecentCorpus ingests passwords cracked within the lookback window into
 // BOTH the staging table (keeps it fresh for future passes) and the digest
 // lookup. Rides idx_hashes_cracked_recent (last_updated) instead of the old
