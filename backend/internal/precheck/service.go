@@ -604,8 +604,12 @@ func (s *Service) PruneOrphans(ctx context.Context, maxRows int) (pruned, examin
 				tailrow AS (
 					SELECT max(password) AS tail_password FROM pw_window
 				)
+				-- ddig is side-effect-only in the projection: its DELETED rows are
+				-- the deliverable; only dcorp feeds the caller's prune tally
+				-- (corpus rows are what the cycle cursor tracks). Both tables
+				-- are pruned by the same victims set in one statement.
 				SELECT COALESCE((SELECT COUNT(*) FROM dcorp), 0),
-				       (SELECT COUNT(*) FROM window),
+				       (SELECT COUNT(*) FROM pw_window),
 				       (SELECT tail_password FROM tailrow)
 			`, cursor, pruneBatchRows).Scan(&corpusPruned, &windowCount, &tail)
 			if qerr == nil {
@@ -870,7 +874,7 @@ func (s *Service) reconcileBatch(ctx context.Context) (bool, int64, error) {
 	var wmTailID *string
 	err = tx.QueryRowContext(ctx, `
 		WITH cand AS MATERIALIZED (
-			SELECT h.id, h.original_hash, h.hash_type_id
+			SELECT h.id, h.original_hash, h.hash_type_id, h.last_updated
 			FROM hashes h
 			WHERE h.is_cracked = FALSE
 			  AND (h.last_updated, h.id) > ($1::timestamptz, $2::uuid)
